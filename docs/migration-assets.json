@@ -554,11 +554,14 @@
       "id": "D09",
       "status": "direction_approved",
       "record_path": "docs/rebuild-plan.md",
-      "approved_engine": "deepseek harness（owner 2026-11-24：OpenHands Software Agent SDK 要改为 deepseek harness；按所有者原话记录，具体是哪个 harness 与版本待补充）",
+      "approved_engine": "仓库内 deepseek-harness-v1（owner 2026-11-27：完全弃用 OpenHands，即刻采用 DeepSeek harness；入口 factory/forge/packer/run_factory.py）",
+      "implementation_commit": "59eb01113fc2ed7c626319b48ebdb975afc6693d",
+      "followup_commit": "74c6f0f1e035a7753365a0539843a88dec2c3858",
+      "verification_note": "DeepSeek harness 离线预算/隔离测试、Ruff、Pylance、JSON、链接、样式与迁移元数据已验证；未调用真实 DeepSeek。CMake/CTest 无已配置目标；旧 Forge commit ca5219e7 缺失使 sources/governance 两项仍阻塞。",
       "pending_details": [
-        "deepseek harness 具体是哪一个、版本/来源、运行环境及薄适配（owner 2026-11-24 决定由 OpenHands 改为 deepseek harness，见 docs/rebuild-plan.md 7.1 与 10.6）",
+        "DeepSeek model/API 的生产 pin、凭据字段、连接入口和版本关系",
         "隔离、权限/外发、费用/轮次预算、取消/恢复/停止和工程验证要求",
-        "连接入口及与设备任务/候选合同的版本关系"
+        "域工具白名单、独立验证与设备任务/候选合同的版本关系"
       ]
     },
     {
@@ -583,6 +586,25 @@
       "record_path": "docs/rebuild-plan.md",
       "pending_details": [
         "参考板、停止/唤醒/并发/长期阈值、外发/云服务"
+      ]
+    },
+    {
+      "id": "D13",
+      "status": "needs_owner_review",
+      "record_path": "docs/hld.md",
+      "implementation_commit": "59eb01113fc2ed7c626319b48ebdb975afc6693d",
+      "followup_commit": "74c6f0f1e035a7753365a0539843a88dec2c3858",
+      "verification_note": "HLD/15 份 LLD、Action/Receipt 公共合同与 DeepSeek 工厂边界已提交；文档链接、clang-format、Ruff、Pylance、离线测试和迁移元数据通过。CMake/CTest 不可用，真实平台/产品/硬件验收未执行。",
+      "pending_details": [
+        "Linux/Windows Full 与 Zephyr Core-Lite 的平台能力矩阵",
+        "L0/L1/L2/L3/L4 时钟、Fast/Slow 仲裁、Global Workspace 与 revision 合同",
+        "Sensorimotor sample/state/prediction/feedback 与 I/O 确认合同",
+        "Working/Episodic/Semantic/Procedural/World Model memory 与 consolidation",
+        "Affect/Drive/Interoception 的有界调制、关闭与安全不可写边界",
+        "AI Core、Action Broker、App/Tool、File/Command/Factory 的控制合同",
+        "Linux/Windows 生产隔离、设备身份、安全启动与 attestation",
+        "Zenoh 1.10.2 keyspace、应用签名、router/TLS 与兼容验证",
+        "Factory EDA/CAD/机械设计、产物证明及 L4/L5 物理制造/复制 permit"
       ]
     }
   ],
@@ -2941,7 +2963,7 @@
       "first_batch": "R12",
       "migration_action": "reference",
       "status": "not_migrated",
-      "constraints": "独立Forge采用OpenHands Software Agent SDK；版本/依赖/许可在获批接入时固定，归档只读；demos/web/skills不默认复制进框架。",
+      "constraints": "独立 Forge 采用仓库内 DeepSeek harness；OpenHands 资产只作历史/归档参考，不再登记为现行依赖；版本/许可/工具入口在获批接入时固定，demos/web/skills 不默认复制。",
       "target_paths": [],
       "verification": {
         "state": "not_run",
@@ -2963,7 +2985,7 @@
       "first_batch": "R12",
       "migration_action": "adapt_external",
       "status": "not_migrated",
-      "constraints": "通用创作循环由OpenHands Software Agent SDK替换，不整迁旧循环；仅按需审查工作区/预算/任务合同/测试，逐源项决定reference/defer/discard；来源不变、归档不删、接入尚未实现。",
+      "constraints": "通用创作循环由仓库内 DeepSeek harness 替代，不整迁旧循环；OpenHands 已退出现行候选；仅按需审查工作区/预算/任务合同/测试，逐源项决定 reference/defer/discard，来源不变、归档不删。",
       "target_paths": [],
       "verification": {
         "state": "not_run",
@@ -2986,7 +3008,7 @@
       "first_batch": "R12",
       "migration_action": "adapt_external",
       "status": "not_migrated",
-      "constraints": "适配OpenHands驱动的Forge领域工具，可信验证/签名/交付与模型循环分离；规格/权限/仿真适用性核验，主链必需simulate实际执行需测试，不复用旧编排冒充闭环。",
+      "constraints": "适配 DeepSeek harness 与 Forge 领域工具，可信验证/签名/交付与模型循环分离；规格/权限/仿真适用性核验，主链必需 simulate 实际执行需测试，不复用旧编排冒充闭环。",
       "target_paths": [],
       "verification": {
         "state": "not_run",
