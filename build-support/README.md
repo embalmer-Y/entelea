@@ -52,7 +52,7 @@ nanopb 生成步骤由 `#!/usr/bin/env python3` 启动的包装脚本执行，�
 | 受管源码 | 仓库忽略的 `.deps/`：`zephyrproject/`（`west init -l` 绑定固定 Zephyr 4.5 提交 41d10b5；模块由 `west update` 按 west.yml 拉取；应用 6 个已批准补丁）、`wamr/`、`esp-hosted-mcu/`、`lua/`、`zephyr-sdk-1.0.1/` |
 | 外部源码与产物 | 仓库外 `/home/emb/project/deps/`：ESP-IDF v5.5.4 与 C5 固件产物（路径写入构建脚本与 `c5-firmware.json`） |
 | 构建产物 | 统一放本仓库 `build/<batch>-<target>`；可再生，不作证据保存 |
-| Python 环境 | 构建：仓库内 `.venv/`（CPython 3.12，`uv venv --seed`；依赖按带哈希的 `requirements-zephyr.lock` 安装，由 `setup-env.sh` 执行，ruff 随之固定为 0.14.2）。west 另放 `/home/emb/project/envs/west`（1.5.0），构建解释器不得可导入 west（否则 Zephyr 继承整个工作区模块集，`build_zephyr.py` 拒绝）。OpenHands：`/home/emb/project/envs/openhands`，由带哈希锁 `factory/forge/requirements-openhands.lock` 同步（该环境已决定不再使用，见规划 10.6） |
+| Python 环境 | 构建：仓库内 `.venv/`（CPython 3.12，`uv venv --seed`；依赖按带哈希的 `requirements-zephyr.lock` 安装，由 `setup-env.sh` 执行，ruff 随之固定为 0.14.2）。west 另放 `/home/emb/project/envs/west`（1.5.0），构建解释器不得可导入 west（否则 Zephyr 继承整个工作区模块集，`build_zephyr.py` 拒绝）。Forge：仓库内 DeepSeek harness 只用系统 Python 3.12+ 标准库，不安装外部 Agent SDK |
 | Zephyr SDK | `.deps/zephyr-sdk-1.0.1/`（仓库忽略），`build_zephyr.py --sdk` 设置 `ZEPHYR_SDK_INSTALL_DIR` 与 `ZEPHYR_TOOLCHAIN_VARIANT=zephyr`（官方方式，不注册 CMake 包、不执行 setup、不修改 shell 配置） |
 
 本机 SDK 为 `sdk_version` `1.0.1`，实际 RISC-V GCC 为 `14.3.0`，
@@ -110,10 +110,11 @@ Zephyr、WAMR、HAL、nanopb、mbedtls、tf-psa-crypto；west 模块修订与清
 
 Forge 工厂已于 2026-11-12 并入 [factory/forge](../factory/forge/)（快照自
 ec24f00；历史 bundle 位于 `/home/emb/project/forge-ec24f00.bundle`）。编程引擎为
-OpenHands Software Agent SDK 1.60.2，环境位于 `/home/emb/project/envs/openhands`，
-由 [带哈希锁](../factory/forge/requirements-openhands.lock) 同步。
-它是工厂的 Python 工程依赖，不是 Zephyr SDK 或 MCU 公共库依赖，不加入固件三项 pin。
-隔离与产品验收仍未闭合；边界见
+现行 Forge 编程入口是仓库内 DeepSeek harness v1
+（[run_factory.py](../factory/forge/packer/run_factory.py)），只用 Python
+标准库调用 DeepSeek 兼容端点，并固定白名单读取与一次性 Wasm 交付。
+它不加入 Zephyr SDK 或 MCU 公共库三项 pin。真实调用、隔离与产品验收
+仍未闭合；边界见
 [工厂引擎决策](../docs/rebuild-plan.md#71-工厂编程引擎已确认决策)。
 
 ```sh

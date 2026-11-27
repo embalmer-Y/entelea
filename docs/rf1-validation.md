@@ -167,8 +167,9 @@ R13 保持 pending。
 - 决策：所有者表单确认受管检出位于 `.deps/`（Zephyr 经 `west init -l` 绑定固定提交 41d10b5，
   模块经 `west update` 按 west.yml 拉取，修订与 `dependencies.json` 逐项一致）；SDK 迁入
   `.deps/zephyr-sdk-1.0.1` 并以 `ZEPHYR_SDK_INSTALL_DIR` 选择；esp-hosted-mcu 复制入 `.deps/`；
-  Forge 并入 `factory/forge/`（推翻 D-M 与 D1 的两仓库约定）；OpenHands 环境迁至
-  `/home/emb/project/envs/openhands` 并由带哈希锁同步。legacy 保持冻结原位。
+  Forge 并入 `factory/forge/`（推翻 D-M 与 D1 的两仓库约定）；当时 OpenHands
+  环境迁入 `/home/emb/project/envs/openhands`，这是历史验证事实，不是现行
+  依赖；该环境/锁已于 2026-11-27 从现行工程退出。legacy 保持冻结原位。
 - 缺陷复现与修复：west 位于构建解释器时，Zephyr 继承整个工作区模块集，`build_zephyr.py`
   preflight 报 `Effective module set differs from the verified set`（gate nsim 首次运行失败）。
   修复：west 移出 `.venv`（单独位于 `/home/emb/project/envs/west`，v1.5.0）；`build_zephyr.py`
@@ -177,7 +178,7 @@ R13 保持 pending。
 - 验证（真实命令与退出码）：
   - 主机 `RunCtest_CMakeTools` 7/7；`python3 -m unittest discover -s tools/tests -v` 退出码 0。
   - `RUN=run004 factory/forge/gate/gate_run.sh nsim`：product、dev、pending 重启三段 `ALL PASS`，退出码 0。
-  - Forge 离线预算单测（`envs/openhands` 解释器）16/16 OK。
+  - Forge 当时的 OpenHands 离线预算单测为 16/16 OK；该结果只保留为历史证据。
   - native_sim 构建与运行退出码均为 0，无 `FAIL -` 行，套件均报告 `succeeded`：wasm、guard、delivery、
     store、r13、pkg、r04、assist、core、media、affect、memory、net、safety、wdt_start、wdt_hardware。
   - 板级交叉编译（`esp32p4c5_core_board/esp32p4/hpcore`，未烧录）：`hw_factory_intake` 退出码 0，
@@ -186,7 +187,8 @@ R13 保持 pending。
   - `python3 tools/check_migration.py --sources`：PASS，800 项，117 资产。
   - 模块与补丁：`check_dependencies.py --dependency zephyr --checkout .deps/zephyrproject/zephyr` PASS；
     `--dependency wamr --checkout .deps/wamr` PASS；esp-hosted-mcu HEAD `2e3f6c8`；SDK `sdk_version` 1.0.1，GCC 14.3.0。
-  - OpenHands 环境：版本集合与旧环境逐行一致（仅少 pip）；`openhands-sdk` / `openhands-tools` 1.60.2，`pynacl` 1.6.2 可导入。
+  - 当时 OpenHands 环境版本集合已逐行核验（已退役）；
+    当前 Forge 依赖改为仓库内 DeepSeek harness + `pynacl`。
 - 证据迁出（2026-11-12）：仓库内日志与笔记迁入 `docs/evidence/`（路径与原 `build/` 子目录同名）；
   仓库外二进制与备份位于 `/home/emb/project/backups/`，逐个 `cmp` 核对一致：
   `hw-gate/p4-full-16m.bin` sha256 `c00800dbc24a43c7876c428bf246cd1da3b56cb47b82c4594c81d996cb33b0d6`；
@@ -788,7 +790,104 @@ cd /home/emb/project/entelea
    框架语义不变。工厂闸板级阶段新加的擦除步骤没有在真板上运行过。
 7. **红线口径（owner 2026-11-24 定案）：libc 分配器的池子不计入总内存需求，
    工具现行口径不变，同时列出“静态占用加池子”。
-8. **Forge 编程引擎**（owner 2026-11-24）：OpenHands 要改为 deepseek harness，
-   已记入规划 §7.1 与 §10.6。具体是哪个 harness、版本、运行环境、隔离与预算
-   待补充；README、AGENTS.md、build-support、wiki 与台账里仍写 OpenHands 的
-   条文，等细节定了再一次同步。
+8. **Forge 编程引擎**（owner 2026-11-27）：OpenHands 已完全退役，现行引擎为
+   仓库内 DeepSeek harness v1。入口、工具白名单、默认 DeepSeek API/model、
+   预算闸与离线边界测试已接入；真实调用、隔离、外发、取消/恢复和产品验收
+   仍待 R12 逐项验证。
+9. **环境重建批次（2026-11-26，独立克隆环境）发现的安装面缺口**：
+   `setup-env.sh` 的 `HOST_PACKAGES` 漏 `make`。Zephyr 自身 CMakeLists 在
+   `CONFIG_BUILD_OUTPUT_EXE`（即 native_sim 目标）下执行
+   `find_program(MAKE make REQUIRED)` 以构建 native_simulator runner，缺它
+   则所有 native_sim configure 直接失败；板级目标不需要它。已在同一批把
+   `make` 补入 `HOST_PACKAGES` 并写明依据。该批同时核实（本机实测，非
+   历史记录）：宿主工具链（gcc 15.2.0 / cmake 4.2.3 / ninja 1.13.2 /
+   dtc 1.7.2）、8 个钉定依赖与 Zephyr SDK 1.0.1 全部经
+   `check_dependencies.py` 校验 PASS；native_sim 18 套件 224 例、板级
+   交叉编译与 D12 三档内存红线、D-3 工厂闭环闸全链均在本机复现通过。
+   范围边界：本机未烧录、未联网、未调用付费模型；板级只做到交叉编译与
+   静态红线测量，物理行为仍需按第 5 条另行验收。
+10. **板级 flash 分区节点名过期**：应用 overlay 把 `storage_partition` 的
+    `reg` 覆盖为 `0x120000`（1 MB，与“烧录与存储分区”规程一致），但节点名
+    仍是上游 `partitions_0x2000_default_16M.dtsi` 的 `partition@fb0000`，
+    dtc 因此报 unit-address 与 reg 首址不一致的告警。`reg` 值本身正确，
+    实际分区表已核实为 slot0 `0x20000`/1 MB 与 storage `0x120000`/1 MB；
+    该节点名不被任何代码引用（全仓检索确认），属命名陈旧而非布局错误。
+    改名与否待 owner 决定：改则消除每次板级 configure 的一条告警，不改
+    则只保留告警、不影响产物。
+11. **历史 v4 自治设计静态审查（2026-11-26，非当前目标架构）**。
+    下表中的现树事实保留审计价值，但表中“职责、角色、R/FM、元能力”等
+    推论已由 [系统 HLD](hld.md) 取代，不得继续作为
+    D13 的实现模型。范围边界：当时只读与静态核实，未修改实现、未上板、
+    未联网；表内现树缺陷本身仍需逐项复核。
+
+    | # | 缺陷 | 位置 | 影响 |
+    | --- | --- | --- | --- |
+    | P1 | `entelea_prov_load()` **不在产品启动路径**：六步启动表无 prov 步 | `platform/zephyr/boot_steps.c:194-205`；`framework/services/config/prov.c:32-35` | 非 TEST 生产镜像的 `root_pubkeys[0]==[1]==32 个零字节`，`entelea_pkg_verify` 的有效信任集退化为零字节根 ⇒ **“产物经工厂根验签”当前不成立** |
+    | P2 | TSAP 签名覆盖 manifest，但**设备从不解析 manifest**；预算与权限取自未签名通道 | `framework/services/package/store.c:212-226`；`framework/services/delivery/delivery.c:127-132`；`framework/services/delivery/contract.md:42-43` | 已登记为 D-D；自治形态须把范围与预算移入签名范围并由设备解析 |
+    | P3 | `entelea_trust_write` **无签名校验、无 ver 单调性**，且无撤销列表（全量替换） | `framework/services/storage/trust.c:192-233`；`framework/include/entelea/trust.h:5-12` | 一次写入即可**复活已撤销的密钥**；信任表当前**只有测试调用者**，生产无写者 |
+    | P4 | 审计环 `actor` 字段**没有任何生产写入者填充** | `framework/execution/safety/commit.c:210-218`；`framework/execution/safety/force.c:188-193` | 无法把一次拒绝归属到具体 App；证据链缺归属维度 |
+    | P5 | “prov 零写”机械检查有三个洞：只覆盖 `prov.c`（不覆盖 `prov_maint.c`）；正则不匹配 `entelea_store_backend.write(...)`（这正是树内存储层惯用拼写）；词法而非调用图 | `tools/check_architecture.py:38-39`、`:122-125` | 授权状态写入路径的“不可从 App/native 可达”**无法保证** |
+    | P6 | 存储端口**无按分区的授权**；`ENTELEA_PERM_FS/KV/SYS` 已解析但无任何存储路径引用 | `framework/services/storage/part.c:271-276`；`framework/include/entelea/principal.h:28-33` | 同上；仅 `PERM_POWER`、`PERM_AV` 真正生效 |
+    | P7 | 审计读**全有或全无**：任一损坏槽使整个读返回 `E_IO` 并置 `ready=false` | `framework/services/storage/audit.c:338-341` | 自动化验收闸的单点故障 |
+    | P8 | 审计 `seq` 在整环擦除或仅含外来内容时**从 1 重启** | `framework/services/storage/audit.c:261` | `seq` 不是跨擦除的防篡改计数，不能作证据新鲜度依据 |
+    | P9 | `entelea_evt_publish` **返回 void** ⇒ 线程侧发布错误不可见 | `framework/include/entelea/events.h:78-79` | 观测事件的送达证据需另寻途径（如 `entelea_evt_queue_dropped()`） |
+    | P10 | prov 每靴一次窗口标志**在写成功后才置位且非原子** ⇒ 写失败不消耗窗口，并发可竞态 | `framework/services/config/prov_maint.c:19`、`:40-47` | 身份/封套安装路径须自身串行化 |
+    | P11 | epoch 是**单向棘轮且无复位路径** | `framework/services/delivery/delivery.c:62-64`；`framework/services/delivery/contract.md:77` | 持续提交的无人值守回路最终会**永久砖化准入路径** |
+    | P12 | 板级无可信墙钟 ⇒ D12 门 fail-closed ⇒ **板级模型调用根本发不出去** | `platform/zephyr/guard_ports.c:42-48`；`framework/services/config/guard.c:292-296`；`framework/services/assistant/model.c:84-88` | `guard_wall_read` 恒 `E_STATE` ⇒ `daily_admit` `E_STATE` ⇒ `model_allow` `E_STATE` ⇒ `model_call` 在触碰传输之前即 `E_STATE`；模型依赖因此永远无法恢复为 UP |
+    | P13 | `entelea_trial_promote()` **不更新“活动槽”事实**（不调用 `entelea_pkg_activate()`），而启动按活动槽装载 | `framework/services/delivery/delivery.c:411-446`；`framework/services/package/store.c:481` | 采纳后若不同时激活新槽，重启回落到旧产物 |
+    | P14 | `admit_check()` 在**任何非 NONE 状态下拒绝新 submit**；PENDING 跨重启存活原为人工确认而设计 | `framework/services/delivery/delivery.c:47-56`；`platform/zephyr/tests/delivery/src/main.c:196-197` | 一条悬挂的 PENDING 会永久堵死准入路径 |
+    | P15 | **产品镜像里没有能力目录**：`entelea_periph_register` 无生产调用者，`framework/execution/capability/desc.c` 未被任何产品 app 链接（仅 `tests/r04`、`tests/assist`、`tests/r13` 链接） | `framework/execution/capability/desc.c:59`；`framework/include/entelea/capability.h:22` | 工厂的“现有硬件能否达成目标”覆盖检查（自治设计 §4.1）没有输入源 |
+    | P16 | **没有设备↔设备/工厂的传输面**：无消息总线（全仓无 `msg_send`/`msg_publish`）；`framework/services/net/queue.c` 未被任何产品 app 链接；pubq 载荷 32 B 定长、8 项、`void` sink、无回执、不保证 at-least-once；`entelea_perm_check_msg` 无生产调用者 | `framework/services/net/contract.md:64-67`；`framework/services/net/queue.c:80`、`:138`；`framework/execution/capability/perm.c:380-415` | 自治设计的 ⑦ 状态上报与 ⑧ 同侪互联两条通道都要新建 |
+    | P17 | **产品镜像里没有设备身份密钥**：仅 `framework/services/assistant/model.c` 被 `hw_cloud_chat` 链接；`assistant.c`、`execution/task/task.c`、`media/media.c`、`resource/power.c`、`capability/desc.c` 均未被任何产品 app 链接；设备侧无任何签名密钥材料（`crypto_sign` 仅测试使用） | `framework/services/package/crypto/tweetnacl.c:711`；`framework/services/assistant/assistant.c:78`；`framework/execution/task/task.c:108` | 工单验签（设备验工厂）与跨设备观测归属都要设备侧签名密钥 |
+    | P18 | **设备侧观测/自治面未接入产品构建**：`assistant.c`、`task.c`、`media.c`、`power.c` 均无产品 app 链接 ⇒ 现役产品镜像不含”感知—上报—响应”闭环 | 同上；`framework/services/media/media.c`（唯一读面，且只有假后端） | 机队的 ⑦ 上报与 ⑨ 本地反应在现役镜像里没有宿主 |
+    | P19 | **没有”职责/角色”这个概念**：`role` 只出现在聊天消息角色里；`profile`/`objective`/`职责`/`适用范围` 全仓零命中；设备侧只有 `node_id`/`cube_id` 两个身份串 | `framework/include/entelea/model.h:30`；`framework/include/entelea/prov.h:29-30` | 自治设计 v3 的锚（角色描述符 R + 职责目录 + 判据库）全部没有载体 |
+    | P20 | **没有度量与判据层**：全仓无评分/评估/成功率/成功判据/结果载荷代码；任务的”成功”由调用方自称；任务记录只有 16 字节名字与截止时间 | `framework/execution/task/task.c:250-255`；`framework/include/entelea/task.h:41-49` | v3 的”设备自评”与职责级验收没有实现基础 |
+    | P21 | **本板无板端推理**：唯一模型是远端 HTTPS，且当前被墙钟闸卡死；本板 SoC 无 NPU | `platform/zephyr/apps/hw_cloud_chat/main.c:347-351`；`platform/zephyr/guard_ports.c:42-48`；`framework/services/config/guard.c:292-296` | owner 要的”硬件内部 AI 自评”在今天的板上没有可执行的载体 ⇒ v3 处置：触发只认确定性裁决（L1），模型降为 advisory |
+    | P22 | **没有应用层签名信封与重放防护**：设备/工厂之间的消息没有统一的签名格式，也没有重放窗口 | 实测（仅 TSAP 自身有 COSE_Sign1，覆盖域是 `manifest‖wasm`）；`framework/services/package/crypto/tweetnacl.c:711` | Zenoh 不提供信任（pico 无 ACL、ZID 无认证）⇒ 签名信封是主控，且 `crypto_sign` 当前被链接期 gc 丢弃 |
+    | P23 | **没有多角色与签发链的概念**：R 是单份、无签发者字段、无链、无租约；没有 FM 这种"可再委托的工厂授权" | 实测（`entelea_prov_t` 只有身份与端点字段）；`framework/include/entelea/prov.h:29-33` | 自治设计 v4 的工厂角色化载体不存在：签发链、深度、租约都要新建 |
+    | P24 | **Wasm 宿主单实例**：一个镜像同时只能有一个活 App | `framework/services/package/wasm_host.c:25`（`#define MAX_INST 1`）；`:221`（已有实例时 `E_BUSY`） | v4 的"工厂在某个设备之上"在今天的宿主里无法实现 ⇒ 需要角色槽或独立宿主层 |
+    | P25 | **没有元能力（meta-capability）概念**：能力目录只描述外围设备，无法表达"会编译程序""会设计硬件" | `framework/include/entelea/capability.h:31-37`；`framework/execution/capability/desc.c:59` | 工厂资格没有可描述、可比较、可证明的对象 |
+    | P26 | **权限类无治理/签发类**：十类权限里没有"请求签发""请求升级""请求协作" | `framework/include/entelea/principal.h:23-35` | 工厂 App 想请求框架代签，需要一个受控的治理操作面 |
+    | P27 | **没有设备侧密钥托管方案**：节点身份私钥无处安放；闪存加密与 Secure Boot 是 SoC 能力但树内未启用 | SoC 能力已核实（ESP32-P4 `soc_caps.h`：HMAC/ECDSA/Key Manager/Secure Boot V2/Flash Encryption）；树内无 `CONFIG_SECURE_BOOT`/`CONFIG_FLASH_ENCRYPTION` | 框架代签与签名信封都要节点私钥；**这是硬件级批次，周期最长** |
+    | P28 | **没有"证明设备状态"的面**：无远程证明、无密钥证明、无测量记录 | 树内只有 TSAP 自身的 COSE_Sign1（覆盖 `manifest‖wasm`）；`framework/services/package/store.c:210-228` | v4 的工厂资格证明（须是设备自产的测量证据，非出厂清单）与嵌套工厂的证据绑定都要它 |
+
+    P1 与 P3 的共同后果：当前**没有任何活的生产路径**能更换或校验工厂信任根，
+    且默认情况下根是零字节。建议作为独立批次先行闭合，再谈自治。
+
+    P15–P18 为自治设计 v2（工厂中枢回路）新增：v2 把”工厂先做能力覆盖检查、
+    机队互联、工厂派工”提到回路主线上，这四项正是它依赖的地基。
+
+    **P19–P22 为自治设计 v3（职责为锚回路）新增**：v3 把权威锚点从”工厂的工单”
+    改回”设备自己的职责”，并加入设备自评与同侪协作。这四项是 v3 的地基：
+    没有职责概念（P19）就没有判据的归属，没有度量层（P20）就没有自评，
+    没有板端推理（P21）就必须把升级触发交给确定性裁决，没有签名信封（P22）
+    则任何传输都只是明文。**P21 与 P12 是一对**：P12 使板级模型调用当前不可用，
+    P21 说明硬件本身也没有推理能力 ⇒ 二者共同决定”自评只能由 L1 触发”。
+
+    **P23–P28 为自治设计 v4（工厂角色化回路）新增**：v4 把”工厂”从节点类型
+    降为角色 ⇒ 节点与角色必须解耦、一个节点可持多角色、工厂可嵌套托管、
+    工厂可有多个。这五项是 v4 的地基：**P24**（宿主单实例）使”工厂在某个设备
+    之上”今天无法落地；**P25** 使工厂资格没有可证明的描述对象；**P26** 使工厂
+    App 没有受控的请求通道；**P23** 使签发链、深度与租约无处安放；
+    **P27**（设备侧密钥托管）是**硬件级批次**，周期最长，建议最先启动；
+    **P28**（无设备状态证明面）则使"工厂资格"这件事目前只能靠人工见证，
+    无法机械化复核。
+
+12. **v5 AI Core / AgentOS 方向对应的当前基础缺口**。v5 不再以职责令牌或
+    工厂授权森林作为架构中心；AI Core 通过统一 Action Broker 管理 App、
+    文件、命令、通信、存储、I/O 和 Factory 工具。现树至少仍有以下阻塞：
+
+    | 基础 | 当前状态 | v5 影响 |
+    | --- | --- | --- |
+    | 生产 provisioning/trust root | 产品启动未形成可靠加载/校验闭环 | AI/设备/产物签名无法形成可信链 |
+    | 设备身份、签名与 attestation | 生产私钥托管、安全启动和状态证明未闭合 | Full/Zenoh/Factory 的身份与来源无法落地 |
+    | native 隔离 | 同址 principal 仅适用于可信原生调用者 | Linux/Windows Tool/Plugin 不能把 C 字段当安全边界 |
+    | Action Broker | 只有分散的 task/permission/safety 机制 | AI Core 必须统一经过 capability、budget、receipt、cancel |
+    | App Manager | 当前单实例 WAMR + 候选/稳定集门 | Full 多 App 需独立实例、生命周期和权限 |
+    | 文件/命令工具 | Linux 仍非完整 Agent；Windows 平台不存在 | Full profile 的 namespace/AppContainer/Job Object 等需新建 |
+    | 通信控制面 | 小发布队列 sink 无送达回执 | Zenoh 需明确 schema、签名、seq、幂等与 Task/Receipt |
+    | Factory | 现有 Forge 只覆盖软件候选打包/验证 | EDA/CAD、HBOM、制造/试验 workcell 与产物图未实现 |
+    | 物理安全 | 现树不等于真实停止、长期、掉电和真网验收 | 任何 L4/L5 制造/复制必须独立硬件评审 |
+
+    v5 的完整论证、迁移顺序和待裁决项见
+    [AI 运行核心与自治设备架构](hld.md)。

@@ -3,6 +3,10 @@
 新-only（N-MEMORY）；方向与未决项以[执行规划](../../../docs/rebuild-plan.md)
 第 7 节为准。
 
+本文只约束当前 64 项 RAM Episodic 机制。未来
+Working/Sensory/Semantic/Procedural/World Model memory 与 consolidation
+分域见 [存储/记忆 LLD](../../../docs/lld/storage-memory.md)；它们尚未实现。
+
 ## 写入与同意
 
 - `write(consent, e)`：consent=false → `E_PERM`——**采集≠记忆**（采集

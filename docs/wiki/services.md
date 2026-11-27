@@ -34,6 +34,9 @@ WiFi/HTTPS 诊断的具体观测和失败清理是平台装配；成功解析凭
 经过能力、资源和 safety 门；任务受理不等于任务完成。仅当传输明确
 保证请求未发送时才自动重试，I/O/超时的未知效果不自动重试。
 目前这些是可测试机制及诊断，不能推断完整常驻认知产品已经组装。
+目标态的 Fast/Slow Loop、Global Workspace、Sensorimotor、分层记忆与
+Affect 调制见 [AI Core LLD](../lld/ai-core.md)；不要把现有 16 项
+context 窗口解释为完整大脑模型。
 
 ## 媒体
 
@@ -47,7 +50,11 @@ PCM、显示类别分别绑定的采集接口与生命周期，采集权限独�
 [经历合同](../../framework/services/memory/contract.md)目前是有界 RAM
 链：写入要同意，保存来源，删除用墓碑与写入序号防止误复活。它不是
 可断电恢复的经历库；持久 schema、巩固、介质恢复和满盘策略未完成。
+目标态的 Working/Episodic/Semantic/Procedural/World Model 分域见
+[存储/记忆 LLD](../lld/storage-memory.md)。
 
 [情感/适应合同](../../framework/services/affect/contract.md)提供有界、
 可回放的示例演进与参数版本回滚；不应修改授权或安全规则。实际长期
-体验和经历驱动的完整产品装配仍未验收。
+体验和经历驱动的完整产品装配仍未验收。目标态 Affect 只作为 attention、
+Fast/Slow route、验证与 memory consolidation 的有限调制，见
+[Affect/Drive LLD](../lld/affect.md)。

@@ -3,6 +3,11 @@
 新-only（N-ADAPTATION）；方向与未决项以[执行规划](../../../docs/
 rebuild-plan.md)第 7 节为准。
 
+本文只约束当前四维 `level[4]` tick 与 versioned adaptation。未来
+Interoception/Affect vector 与 AI Core 的 attention/route/consolidation
+调制见 [Affect/Drive LLD](../../../docs/lld/affect.md)；它们未实现，且
+永远不能授予权限、修改安全或确认效果。
+
 ## 驱力/情感（单写者）
 
 - **单写者**：`affect_tick` 独占写（调用方串行——合同 9 确定性）；

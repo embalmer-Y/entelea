@@ -102,7 +102,7 @@ def validate(data, root, sources=False):
     batches = index(data["batches"], "batch")
     decisions = index(data["design_decisions"], "decision")
     require(
-        set(decisions) == {f"D{i:02}" for i in range(1, 13)}, "Missing design decisions"
+        set(decisions) == {f"D{i:02}" for i in range(1, 14)}, "Missing design decisions"
     )
     for decision in decisions.values():
         require(

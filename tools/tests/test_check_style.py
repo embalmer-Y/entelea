@@ -121,6 +121,12 @@ class StyleTests(unittest.TestCase):
         self.add("artifacts/app.wasm", "binary \n")
         self.assertEqual(self.errors(), [])
 
+    def test_deleted_tracked_file_is_not_scanned(self):
+        self.setUp_repo()
+        self.add("docs/retired.md", "retired\n")
+        (self.root / "docs/retired.md").unlink()
+        self.assertEqual(self.errors(), [])
+
     def test_formatting_deviation_is_reported(self):
         self.setUp_repo()
         self.add("platform/c.c", "/* UNFORMATTED */\nint c(void) { return 0; }\n")

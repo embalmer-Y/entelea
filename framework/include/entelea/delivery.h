@@ -4,8 +4,8 @@
 
 /* R12 factory / trial / promotion contract: see
  * framework/services/delivery/contract.md.
- * The programming loop is the OpenHands Software Agent SDK (an owner-confirmed
- * decision); the SDK-side loop is not inside the firmware. The Forge-side
+ * The programming loop is the in-repo DeepSeek harness (an owner-confirmed
+ * decision); the model loop is not inside the firmware. The Forge-side
  * integration contract (a narrow interface) and the firmware trial state
  * machine live here. Single-candidate, content-bound trial confirmation and
  * stable-set admission (D-E) are implemented; promotion of trial data (D05

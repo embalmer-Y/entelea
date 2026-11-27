@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <entelea/action.h>
 #include <entelea/app.h>
 #include <ts/common.h>
 #include <ts/err.h>
@@ -399,6 +400,115 @@ test_app_representation(void)
 	CHECK(wasm.budget.deadline.ms == 133 && wasm.budget.deadline.valid);
 }
 
+static void
+test_action_contract(void)
+{
+	entelea_action_request_t request = {
+		.request_id = 42,
+		.level = ENTELEA_ACTION_WORKSPACE,
+		.idempotent = true,
+	};
+	entelea_source_t source = {
+		.id = 7,
+		.kind = ENTELEA_SOURCE_MODEL,
+	};
+	entelea_action_receipt_t receipt;
+	entelea_action_receipt_t unchanged;
+	entelea_action_request_t wrong_id;
+
+	CHECK(ENTELEA_ACTION_OBSERVE == 1 && ENTELEA_ACTION_REPLICATION == 6);
+	CHECK(ENTELEA_ACTION_ACCEPTED == 1 && ENTELEA_ACTION_CANCELLED == 5);
+	CHECK(entelea_action_request_valid(&request) == ENTELEA_OK);
+	request.request_id = 0;
+	CHECK(entelea_action_request_valid(&request) == ENTELEA_E_PARAM);
+	request.request_id = 42;
+	request.level = (entelea_action_level_t) 0;
+	CHECK(entelea_action_request_valid(&request) == ENTELEA_E_PARAM);
+	request.level = ENTELEA_ACTION_WORKSPACE;
+	request.deadline.ms = 1;
+	CHECK(entelea_action_request_valid(&request) == ENTELEA_E_PARAM);
+	request.deadline = (entelea_instant_t) {
+		.ms = 1,
+		.clock_id = 9,
+		.valid = true,
+	};
+	CHECK(entelea_action_request_valid(&request) == ENTELEA_OK);
+	request.deadline = (entelea_instant_t) { 0 };
+
+	receipt = (entelea_action_receipt_t) {
+		.request_id = 999,
+		.state = ENTELEA_ACTION_FAILED,
+		.result = ENTELEA_E_IO,
+		.effect = ENTELEA_EFFECT_UNKNOWN,
+	};
+	unchanged = receipt;
+	source.id = 0;
+	CHECK(entelea_action_begin(&request, source, &receipt) ==
+		      ENTELEA_E_PARAM &&
+	      receipt.request_id == unchanged.request_id &&
+	      receipt.state == unchanged.state);
+	source.id = 7;
+	CHECK(entelea_action_begin(&request, source, &receipt) == ENTELEA_OK);
+	CHECK(entelea_action_begin(&request, source, NULL) == ENTELEA_E_PARAM);
+	CHECK(receipt.request_id == request.request_id &&
+	      receipt.state == ENTELEA_ACTION_ACCEPTED &&
+	      receipt.result == ENTELEA_PENDING &&
+	      receipt.effect == ENTELEA_EFFECT_NONE);
+	CHECK(entelea_action_run(&request, &receipt) == ENTELEA_OK);
+	CHECK(entelea_action_run(&request, NULL) == ENTELEA_E_PARAM);
+	CHECK(receipt.state == ENTELEA_ACTION_RUNNING);
+	unchanged = receipt;
+	CHECK(entelea_action_run(&request, &receipt) == ENTELEA_E_STATE &&
+	      receipt.state == unchanged.state &&
+	      receipt.result == unchanged.result);
+	CHECK(entelea_action_finish(&request, &receipt,
+				    ENTELEA_ACTION_SUCCEEDED, ENTELEA_OK,
+				    ENTELEA_EFFECT_CONFIRMED) == ENTELEA_OK);
+	CHECK(receipt.state == ENTELEA_ACTION_SUCCEEDED &&
+	      receipt.result == ENTELEA_OK &&
+	      receipt.effect == ENTELEA_EFFECT_CONFIRMED &&
+	      entelea_action_terminal(receipt.state));
+	CHECK(entelea_action_cancel(&request, &receipt) == ENTELEA_E_STATE);
+
+	CHECK(entelea_action_begin(&request, source, &receipt) == ENTELEA_OK);
+	CHECK(entelea_action_cancel(&request, &receipt) == ENTELEA_OK);
+	CHECK(receipt.state == ENTELEA_ACTION_CANCELLED &&
+	      receipt.effect == ENTELEA_EFFECT_NONE &&
+	      receipt.result == ENTELEA_OK);
+
+	CHECK(entelea_action_begin(&request, source, &receipt) == ENTELEA_OK);
+	wrong_id = request;
+	wrong_id.request_id++;
+	unchanged = receipt;
+	CHECK(entelea_action_run(&wrong_id, &receipt) == ENTELEA_E_STATE &&
+	      receipt.request_id == unchanged.request_id &&
+	      receipt.state == unchanged.state);
+	CHECK(entelea_action_run(&request, &receipt) == ENTELEA_OK);
+	CHECK(entelea_action_cancel(&request, &receipt) == ENTELEA_OK);
+	CHECK(receipt.state == ENTELEA_ACTION_CANCELLED &&
+	      receipt.effect == ENTELEA_EFFECT_UNKNOWN);
+
+	CHECK(entelea_action_begin(&request, source, &receipt) == ENTELEA_OK);
+	CHECK(entelea_action_run(&request, &receipt) == ENTELEA_OK);
+	unchanged = receipt;
+	CHECK(entelea_action_finish(
+		      &request, &receipt, ENTELEA_ACTION_SUCCEEDED, ENTELEA_OK,
+		      ENTELEA_EFFECT_UNKNOWN) == ENTELEA_E_PARAM &&
+	      receipt.state == unchanged.state);
+	CHECK(entelea_action_finish(&request, &receipt, ENTELEA_ACTION_FAILED,
+				    ENTELEA_OK, ENTELEA_EFFECT_UNKNOWN) ==
+		      ENTELEA_E_PARAM &&
+	      receipt.state == unchanged.state);
+	CHECK(entelea_action_finish(&request, &receipt, ENTELEA_ACTION_FAILED,
+				    ENTELEA_E_IO,
+				    ENTELEA_EFFECT_UNKNOWN) == ENTELEA_OK);
+	CHECK(receipt.state == ENTELEA_ACTION_FAILED &&
+	      receipt.result == ENTELEA_E_IO &&
+	      receipt.effect == ENTELEA_EFFECT_UNKNOWN);
+	CHECK(!entelea_action_terminal(ENTELEA_ACTION_ACCEPTED));
+	CHECK(!entelea_action_terminal((entelea_action_state_t) 99));
+}
+
 int
 main(void)
 {
@@ -406,6 +516,7 @@ main(void)
 	test_cbor();
 	test_contracts();
 	test_app_representation();
-	puts("PASS: SHA/CBOR/compat/time/App representation contracts");
+	test_action_contract();
+	puts("PASS: SHA/CBOR/compat/time/App/Action representation contracts");
 	return 0;
 }

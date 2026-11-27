@@ -12,6 +12,13 @@
 3. [框架服务](services.md)：存储、配置、网络、模型、媒体、记忆与情感。
 4. [包、试用与工厂](delivery.md)：签名包、Wasm、用户确认、Forge 及缺口。
 
+总架构见 [系统 HLD](../hld.md)（D13，2026-11-26）。它定义 AI Core、Device
+Control/Action Broker、App/通信/
+存储/Factory 系统服务，Linux/Windows Full 与 Zephyr Core-Lite 的平台差异、
+Zenoh 设备协作，以及 EDA/CAD/具身扩展/受控复制的长期路线。模块细节见
+[LLD 目录](../lld/)。HLD 方向待 owner 评审；隔离合同和实验可先按模块验证，
+不得接入产品行为。
+
 每页链接已有模块合同；修改 API 或行为时先核对对应合同，不复制一份新的
 规格。历史验证文档仅证明当时记录的配置和执行范围。
 

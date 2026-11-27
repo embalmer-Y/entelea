@@ -1,9 +1,10 @@
 # Forge 工作区 — Agent 记忆
 
 ## 环境
-- 无 wat2wasm/wasm-tools/wasmtime；仅 Python（系统 + openhands 环境 3.12）。
+- 无 wat2wasm/wasm-tools/wasmtime；DeepSeek harness 只依赖 Python 3.12+ 标准库。
   wasm 模块须用 Python 手写字节产出（工厂任务书明确允许）。
-- 工具链 venv：`/home/emb/project/envs/openhands`。
+- 编程入口：`packer/run_factory.py`；无任意 shell，唯一写面是本次
+  `artifacts/<run>/app.wasm`。
 
 ## app.wasm 手写字节布局（run004 现行，96B；packer/wasm_gen.py 为准）
 段序：type(1) → func(3) → export(7) → code(10)；无 import/memory/table/

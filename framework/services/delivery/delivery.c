@@ -2,8 +2,8 @@
 /*
  * R12 trial state machine and Forge integration contract (new-only; see
  * contract.md in this directory).
- * The programming loop is the OpenHands Software Agent SDK (owner-approved);
- * the SDK-side loop is not inside the firmware. This layer is the firmware
+ * The programming loop is the in-repo DeepSeek harness (owner-approved);
+ * the model loop is not inside the firmware. This layer is the firmware
  * trial state machine (single candidate, object-bound confirmation, execution
  * gate, fail-closed timeout and recovery) plus factory artifact intake
  * (out-of-domain and unknown payloads are refused).

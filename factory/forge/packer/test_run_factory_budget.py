@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""run_factory 预算闸离线单测（RF1 #10；不导入 SDK、不联网）。"""
+"""run_factory 预算闸离线单测（RF1 #10；不调用 DeepSeek、不联网）。"""
 
+import base64
 import io
+import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_factory as rf  # noqa: E402
@@ -89,7 +93,165 @@ class Gate(unittest.TestCase):
             rf.budget_gate(0, 0)
 
 
-class MainRefusesBeforeSdk(unittest.TestCase):
+class DeepSeekConfigTest(unittest.TestCase):
+    def test_requires_explicit_deepseek_credential(self):
+        with tempfile.TemporaryDirectory() as directory:
+            credentials = Path(directory) / "credentials.json"
+            credentials.write_text(json.dumps({"llm_api_key": "wrong-provider"}))
+            with mock.patch.dict(os.environ, {}, clear=True):
+                with self.assertRaises(rf.HarnessError):
+                    rf.load_deepseek_config(credentials)
+
+    def test_deepseek_fields_and_https(self):
+        with tempfile.TemporaryDirectory() as directory:
+            credentials = Path(directory) / "credentials.json"
+            credentials.write_text(
+                json.dumps(
+                    {
+                        "deepseek_api_key": "test-key",
+                        "deepseek_model": "test-model",
+                    }
+                )
+            )
+            with mock.patch.dict(os.environ, {}, clear=True):
+                config = rf.load_deepseek_config(credentials)
+            self.assertEqual(config.model, "test-model")
+            self.assertEqual(config.base_url, rf.BASE_URL_DEFAULT)
+            self.assertEqual(config.api_key, "test-key")
+
+    def test_rejects_non_deepseek_host_to_prevent_key_exfiltration(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "DEEPSEEK_API_KEY": "test-key",
+                "DEEPSEEK_BASE_URL": "https://attacker.example",
+            },
+            clear=True,
+        ):
+            with self.assertRaises(rf.HarnessError):
+                rf.load_deepseek_config(Path("/nonexistent"))
+
+    def test_allows_localhost_only_for_offline_tests(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "DEEPSEEK_API_KEY": "test-key",
+                "DEEPSEEK_BASE_URL": "http://127.0.0.1:9",
+            },
+            clear=True,
+        ):
+            config = rf.load_deepseek_config(Path("/nonexistent"))
+        self.assertEqual(config.base_url, "http://127.0.0.1:9")
+
+
+class HarnessBoundaryTest(unittest.TestCase):
+    def test_action_shape_is_strict(self):
+        self.assertEqual(
+            rf.parse_action('{"action":"abort","reason":"stop"}'),
+            {"action": "abort", "reason": "stop"},
+        )
+        for malformed in (
+            "",
+            "```json\n{}\n```",
+            '{"action":"unknown"}',
+            '{"action":"read_file","path":"tasks/factory-brief.md","extra":1}',
+        ):
+            with self.subTest(malformed=malformed):
+                with self.assertRaises(rf.HarnessError):
+                    rf.parse_action(malformed)
+
+    def test_read_path_stays_in_allowed_roots(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory)
+            with self.assertRaises(rf.HarnessError):
+                rf.read_harness_file("../../README.md", run_dir)
+            with self.assertRaises(rf.HarnessError):
+                rf.read_harness_file("/etc/passwd", run_dir)
+
+    def test_wasm_delivery_is_create_only(self):
+        wasm = b"\0asm\x01\0\0\0"
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "run"
+            size, digest = rf.deliver_wasm(base64.b64encode(wasm).decode(), run_dir)
+            self.assertEqual(size, len(wasm))
+            self.assertIn("sha256=", digest)
+            with self.assertRaises(rf.HarnessError):
+                rf.deliver_wasm(base64.b64encode(wasm).decode(), run_dir)
+
+    def test_harness_read_then_deliver_without_network(self):
+        wasm = b"\0asm\x01\0\0\0"
+        replies = iter(
+            (
+                rf.ChatReply(
+                    '{"action":"read_file","path":"tasks/factory-brief.md"}',
+                    123,
+                    "stop",
+                ),
+                rf.ChatReply(
+                    json.dumps(
+                        {
+                            "action": "deliver_wasm",
+                            "wasm_b64": base64.b64encode(wasm).decode(),
+                            "note": "offline proof",
+                        }
+                    ),
+                    234,
+                    "stop",
+                ),
+            )
+        )
+
+        def complete(config, _messages, max_output_tokens, _timeout):
+            self.assertEqual(config.model, "deepseek-flash")
+            self.assertLessEqual(max_output_tokens, rf.MAX_OUTPUT_TOKENS_DEFAULT)
+            return next(replies)
+
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "run"
+            tokens, note = rf.run_deepseek_harness(
+                rf.DeepSeekConfig("key", "https://example.test", "deepseek-flash"),
+                "task",
+                run_dir,
+                run_tokens=1000,
+                max_iter=2,
+                max_output_tokens=rf.MAX_OUTPUT_TOKENS_DEFAULT,
+                timeout=1.0,
+                complete=complete,
+            )
+            self.assertEqual(tokens, 357)
+            self.assertIn("offline proof", note)
+            self.assertEqual((run_dir / "app.wasm").read_bytes(), wasm)
+
+    def test_missing_usage_blocks_follow_up_network_turn(self):
+        calls = 0
+
+        def complete(config, messages, max_output_tokens, timeout):
+            nonlocal calls
+            calls += 1
+            return rf.ChatReply(
+                '{"action":"read_file","path":"tasks/factory-brief.md"}',
+                None,
+                "stop",
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(rf.HarnessError):
+                rf.run_deepseek_harness(
+                    rf.DeepSeekConfig(
+                        "key", "https://api.deepseek.com", "deepseek-flash"
+                    ),
+                    "task",
+                    Path(directory) / "run",
+                    run_tokens=1000,
+                    max_iter=2,
+                    max_output_tokens=1,
+                    timeout=1.0,
+                    complete=complete,
+                )
+        self.assertEqual(calls, 1)
+
+
+class MainRefusesBeforeHarness(unittest.TestCase):
     def run_main(self, ledger_text, argv):
         with tempfile.TemporaryDirectory() as d:
             led = Path(d) / "ledger.md"
@@ -97,14 +259,23 @@ class MainRefusesBeforeSdk(unittest.TestCase):
                 led.write_text(ledger_text)
             saved = rf.LEDGER
             rf.LEDGER = led
+            calls = []
+
+            def complete(*args, **_kwargs):
+                calls.append(args)
+                raise AssertionError("DeepSeek request must not run")
+
+            saved_complete = rf.deepseek_complete
+            rf.deepseek_complete = complete
             try:
                 with redirect_stderr(io.StringIO()):
                     rc = rf.main(argv)
             finally:
                 rf.LEDGER = saved
-            return rc, ("openhands.sdk" in sys.modules)
+                rf.deepseek_complete = saved_complete
+            return rc, bool(calls)
 
-    def test_exhausted_budget_no_sdk_import(self):
+    def test_exhausted_budget_no_deepseek_request(self):
         text = HDR + row("工厂 big", f"{rf.FACTORY_CAP_TOKENS}")
         rc, imported = self.run_main(text, [str(rf.FORGE / "artifacts/runX")])
         self.assertEqual(rc, 2)
@@ -133,8 +304,8 @@ class MainRefusesBeforeSdk(unittest.TestCase):
         self.assertFalse(imported)
 
 
-class ModuleImportIsSdkFree(unittest.TestCase):
-    def test_import_does_not_load_sdk(self):
+class ModuleImportIsRuntimeFree(unittest.TestCase):
+    def test_import_does_not_load_old_sdk(self):
         code = (
             "import sys; sys.path.insert(0, %r); import run_factory; "
             "print('openhands' in ' '.join(sys.modules))"

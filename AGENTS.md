@@ -12,10 +12,11 @@ product acceptance remains pending. See `docs/rf1-validation.md`.
 - D01-D12 have owner-approved directions, not fully frozen details. Read section 7
   of the plan before implementing unresolved boundaries. D03 requires first-phase
   Lua contracts and feasibility validation, not first-phase production support.
-- Forge uses owner-approved OpenHands Software Agent SDK, not the legacy generic
-  creation loop. The factory is merged into `factory/forge/` (owner decision,
-  2026-11-12); its SDK environment is `/home/emb/project/envs/openhands`, synced
-  from a hashed lock. Isolation, egress and product acceptance remain to be verified.
+- Forge uses the owner-selected in-repo DeepSeek harness, not OpenHands or the
+  legacy generic creation loop. The factory is merged into `factory/forge/`
+  (owner decision, 2026-11-12); its entry point is
+  `factory/forge/packer/run_factory.py`. No external agent SDK is installed.
+  Isolation, tool egress and product acceptance remain to be verified.
 - Distinguish framework contracts from product requirements. Use auxiliary
   intelligence / simulated intelligence at framework level; companion only in
   the companion product context.

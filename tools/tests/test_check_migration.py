@@ -196,6 +196,14 @@ class MigrationChecks(unittest.TestCase):
         decision["record_path"] = "missing/approval.md"
         self.rejected("Missing target/evidence file")
 
+    def test_missing_d13_decision(self):
+        self.data["design_decisions"] = [
+            decision
+            for decision in self.data["design_decisions"]
+            if decision["id"] != "D13"
+        ]
+        self.rejected("Missing design decisions")
+
     def test_new_asset_with_fake_source(self):
         asset = self.data["assets"][-1]
         asset["source_selector"] = {"kind": "exact", "path": "memory.c"}

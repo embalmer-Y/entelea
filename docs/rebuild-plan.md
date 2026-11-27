@@ -24,9 +24,10 @@
 - 用户已 review D01–D12 并认可建议方向，D03 调整为首期设计覆盖 Lua。
   这是方向认可，不是全部细节冻结；当前批次的未决边界仍须接口评审，
   不能把架构考虑误记为正式运行支持。具体结论见第7节。
-- 后续补充已确认：Forge 保持独立工程，编程引擎采用 OpenHands Software
-  Agent SDK，替换旧通用自研创作循环。后续独立工作区已有接入试验；
-  版本锚点、隔离等产品保障仍需复核，见第7.1、10.4节和 RF1 复核。
+- owner 于 2026-11-27 再次确认完全弃用 OpenHands；Forge 现行编程引擎为
+   仓库内 `deepseek-harness-v1`，通过 DeepSeek 官方 OpenAI 兼容端点运行，
+   不安装外部 Agent SDK。模型白名单、隔离、取消、外发和产品保障仍须验证，
+   见第 7.1、10.4 节和 RF1 复核。
 
 ### 工作目录关系与可恢复性
 
@@ -165,7 +166,7 @@ gitlink 用子模块 commit，不编造 SHA256。工作区路径只是本机定�
 | net session/cmd/lease/avq | 传输、任务适配、租约准入、媒体外发，禁止万能网络管理器 |
 | hal AV/fs 单全局绑定 | 新多实例配置/命名空间必须重新设计，不能透过单例串权 |
 | S3 es8311/PDM 与 P4诊断 | 历史后端为 reference，新 P4 后端另有硬件验收 |
-| Forge creation/domain/tools | 通用创作循环替换为 OpenHands Software Agent SDK；按需复用领域工具/合同/测试，保持独立仓库 |
+| Forge creation/domain/tools | 通用创作循环由仓库内 DeepSeek harness 提供；按需复用领域工具/合同/测试，OpenHands 仅作迁移历史，不再是依赖或候选 |
 | affect 算法/独立 reference | 可移植机制与产品参数分离，oracle 不根据被测实现改值 |
 
 ## 5. 每批统一执行规程
@@ -311,9 +312,9 @@ succeeded/failed/cancelled 与未知效果明确；有界准入、截止时间�
 包接收/验证/存储事实与实例生命周期分离。
 输出：一个签名 App 的装载/执行/失败/停止闭环及设备/Forge字节对拍。
 同时冻结工厂任务/候选合同的目标 profile、ABI/能力/权限/预算、
-Wasm/Lua 载荷版本和验证证据边界，为 OpenHands 驱动的 Forge 接入准备。
-固定工具/夹具可独立验证，不要求先完成整个 OpenHands 工厂；
-不新增 R05 对 R12 的反向依赖，也不提前宣布 SDK 接入或工程闭环通过。
+Wasm/Lua 载荷版本和验证证据边界，为 DeepSeek harness 的 Forge 接入准备。
+固定工具/夹具可独立验证，不要求先完成整个工厂；
+不新增 R05 对 R12 的反向依赖，也不提前宣布 harness 接入或工程闭环通过。
 首期同时交付 Lua 接入合同与关键可行性验证：载荷/版本识别、宿主调用与
 可信身份、内存预算、执行预算与有界中断/停止、错误/回执、数据隔离及工厂
 产物描述。用代表性验证检验资源与停止约束，不要求与 Wasm 采用同一种计量。
@@ -361,11 +362,20 @@ Wasm 是首个运行闭环，不得把共享包/授权/生命周期永久锁死�
 允许面：M-CONTEXT/M-DELIBERATION、独立云模型适配与测试配置。
 步骤：事件来源/上下文汇聚 -> 有界触发/思考 -> 结构化候选 ->
 能力解析/权限批准 -> Task执行 -> 来源化反馈；模型只是建议者。
-输出：不启用经历/情感也可由测试工具完整验证的辅助配置。
-正测：可追溯建议、正确任务/完成反馈、固定App独立运行。
-负测：恶意模型输出/虚构能力/缺必需字段/模型超时/依赖关闭/
-上下文外发越界；不伪造本地离线智能。
-闸：D08模型可用判据、D09工程边界；云调用先受控授权。
+本批目标升级为：传感/事件/内状态/peer 输入汇入有界 CognitiveFrame
+-> state estimate、attention/salience -> Fast Loop 生成 ActionIntent 或
+升级到异步 Slow Loop -> Slow 使用受限 context/memory 生成 Plan/ToolRequest
+-> Action Broker 能力/预算/安全闸 -> Task/Service -> Receipt 与 prediction
+error 反馈。Fast/Slow 共享 goal/state/safety/capability revision；Slow 结果
+过期不得覆盖新状态。
+输出：不启用经历/情感也可工作的确定性 Fast 基线，以及可选 Slow 面。
+正测：Slow/cloud 不可用时 Fast 维持获准固定任务；stale Plan 拒绝；
+可追溯候选/Action/Receipt；固定App独立运行。
+负测：恶意模型/peer 输出、虚构能力、Fast/Slow 冲突、workspace 溢出、
+stale revision、模型超时/依赖关闭、context 外发越界、prediction error 被
+解释为完成；不伪造本地离线智能。
+闸：D08模型可用判据、D09工程边界、快慢环时间预算、attention/workspace
+上限和 state revision；云调用先受控授权。
 回退：停止智脑与触发，保留安全/独立App和有界诊断。
 
 ### R09：可选媒体接口和适用后端
@@ -387,13 +397,18 @@ Wasm 是首个运行闭环，不得把共享包/授权/生命周期永久锁死�
 
 输入：N-MEMORY、R03故障存储端口、R08来源情境；Galatea仅语义参考。
 允许面：M-MEMORY及适用后端，不借旧250B KV冒充。
-步骤：确定最低类型/写入同意/来源/巩固/检索/删除和不记住；
-比较MCU日志/索引方案的内存与恢复成本，Linux后端单独选型；
-巩固事务、删除tombstone/并发模型输出与恢复一致性设计。
-输出：可恢复经历链与健康状态；删除后衍生索引/待写入不能复活内容。
-正测：写/检索/巩固/断电恢复，长期记录可追溯来源。
-负测：满盘/只读/缺卡/坏段/取消写/删除与巩固竞态/纠正冲突/
-备份恢复内容复活；无同意不保存，不自动开空角色。
+步骤：区分 Sensor Buffer、Working Memory、Episodic、Semantic、Procedural
+Skill、World Model、AffectTag、Audit/Evidence 与 SecretStore；确定 consent、
+来源、projection、巩固、检索、删除和不记住；比较MCU摘要/日志/索引与
+Linux/Windows后端；巩固事务覆盖 source/index/delete/restore，模型结果
+不得在事务失败时被标 validated。
+输出：可恢复、可追溯、可删除的分层记忆；Working Context 失效不破坏
+固定控制；删除后派生索引、训练队列和长期摘要不得复活内容。
+正测：各记忆域写/读/检索/巩固/断电恢复；Fast Skill 从 Procedural memory
+装载；Semantic/Episodic 来源可追溯；AffectTag 与父记录绑定。
+负测：满盘/只读/缺卡/坏段、取消写、删除与巩固竞态、索引提前提交、
+纠正冲突、备份复活、模型未经 evidence 写 semantic truth、secret 进入
+模型上下文；无同意不保存，不自动开空角色。
 闸：D06/D07最低特性/后端成本比较；TF要求属于启用配置/产品。
 回退：冻结相关认知、保留安全/修复入口和原介质，不假装恢复。
 
@@ -401,36 +416,42 @@ Wasm 是首个运行闭环，不得把共享包/授权/生命周期永久锁死�
 
 输入：A-AFFECT/A-REFERENCE、N-ADAPTATION，R08/R10。
 允许面：M-AFFECT/M-ADAPTATION和模拟智能装配，不增加输出旁路。
-步骤：驱力/情感单写者与时间演进；经历驱动适应来源/版本/回滚；
-常驻触发和候选仍走同一执行门，产品参数与共享机制分开。
-输出：有经历与可选情感的模拟智能配置，变化可解释但不硬编码几周成熟。
-正测：原独立数值oracle、回放轨迹、倾向长期演变和角色连续性。
-负测：异常时间/模型输出/来源丢失/反复恢复、适应试图改变授权或安全；
+步骤：Affect/Drive 单写者有界演进；输入来自内感受、prediction error、
+Action/Receipt、资源和经 consent 的交互摘要。输出只可调制 attention、
+Fast/Slow route、验证强度、memory consolidation 与交互语气。经历驱动
+adaptation 只生成版本化候选，须 replay/evaluation/trial/rollback；常驻
+触发和候选仍走 Action Broker。
+输出：可解释的内部估值/唤醒/驱力状态，能关闭或回中性，不宣称主观体验；
+产品参数与共享机制分开。
+正测：数值 oracle、回放、Fast/Slow 偏置边界、长期演变、参数版本与角色
+连续性；Affect 开关不改变安全拒绝。
+负测：异常时间、模型文本直接改 Affect、来源丢失、prediction error 被当
+完成、适应改变授权/安全、Affect 提升 ActionLevel、删除后标签复活；
 情感关闭不破坏辅助配置。
 闸：D06/D12长期/资源方法先冻结；加速回放证明机制，不冒充真实数月体验。
 回退：回退已版本化参数，不删经历掩盖错误；安全规则不可被适应修改。
 
 ### R12：工厂、候选试用与正式晋升
 
-输入：OpenHands Software Agent SDK 已冻结版本/适配合同、按需复用的
-Forge固定领域工具/测试、A-PACKAGE/A-INTERACT，R03/R05/R06。
+输入：DeepSeek harness v1、DeepSeek API/model 配置、按需复用的 Forge
+固定领域工具/测试、A-PACKAGE/A-INTERACT，R03/R05/R06。
 允许面：M-FACTORY独立契约、M-DELIVERY及持久试用状态。
 步骤：需求 -> 自动开发/验证 -> 具体签名候选 -> 隔离trial ->
 用户对hash/权限/版本确认 -> 稳定启用；明确单/多候选、数据晋升和重启。
-编程循环由 OpenHands Software Agent SDK 承担；Forge 负责有界任务输入、
+编程循环由 DeepSeek harness v1 承担；Forge 负责有界任务输入、
 受限工作区/工具适配、可信独立验证与受控签名/交付，不迁旧通用创作循环。
 工厂契约描述运行时类型、产物与验证适用性；首期设计需覆盖 Lua 接入，
 已有 Wasm 编译/打包工具不因共用交付契约而被宣称支持 Lua。
 输出：工厂产物证据包、版本匹配、设备试用状态机、内容绑定确认。
-正测：SDK 驱动主链确实开发并调用必需构建/仿真、产物与证据版本一致、
+正测：DeepSeek harness 主链确实开发并调用必需构建/仿真、产物与证据版本一致、
 任务取消/中断/预算停止；完整工具链、退出/晋升/重启恢复；
 本地用户确认具体候选。
 负测：工程“通过”但用户未确认、确认后包变更、越权、失败/取消/
 断电/stop超时、试用数据污染stable、旧超时重试误晋升；
 验证主调用链确实执行要求的仿真，而不只是函数存在。
-SDK 的完成自述或结构化输出不能代替可信验证；模型/候选代码不能改验收
+harness 的完成自述或结构化输出不能代替可信验证；模型/候选代码不能改验收
 标准、取签名私钥或获得部署/用户确认权。工具权限、外发、费用预算及
-隔离负测必须通过；无适用隔离不能以 SDK 默认本机执行冒充受限工作区。
+隔离负测必须通过；无适用隔离不能以 harness 默认本机执行冒充受限工作区。
 闸：D04/D05/D09/D10；开发配置标明不具备产品用户验收效力。
 Forge代码修改在获批的新独立工作区单独提交并记录版本/集成来源，
 不修改冻结 `entelea-legacy/agent`；新树需要 gitlink 时另显式登记，
@@ -469,10 +490,67 @@ D03 另确认“首期设计覆盖 Lua 的接入合同与关键可行性验证�
 | D06 | 经历/语义/工作上下文优先，逐步增加类型 | 最低特性、删除/不记住/纠正、只读/满盘产品处置 |
 | D07 | MCU有界日志/索引候选，Linux可独立后端 | 实测成本/恢复比较、后端与新依赖选择 |
 | D08 | 智脑需云及所需记忆健康，独立App独立判依赖 | 失效/恢复阈值、防抖、日志容量/保留 |
-| D09 | 独立 Forge 工厂采用 OpenHands Software Agent SDK；人工负责授权/验收/受控设施 | SDK 版本、适配/隔离、连接入口、预算与工程验证要求 |
+| D09 | 独立 Forge 工厂采用仓库内 DeepSeek harness；OpenHands 已完全退出，人工负责授权/验收/受控设施 | DeepSeek model/API 生产 pin、工具适配/隔离、连接入口、预算、外发与工程验证要求 |
 | D10 | 安全/身份与用户配置分开，按数据类别重置 | 撤销/解绑、保留/删除、备份与物理擦除合同 |
 | D11 | 图像/音频/显示独立可选，只宣传可用后端 | 单帧视觉、打断/AEC、代表任务/App及固定功能 |
 | D12 | 平台预算与验收阈值先冻结再测量 | 参考板、停止/唤醒/并发/长期阈值、外发/云服务 |
+| D13 | AI 运行核心 / AgentOS：设备包含独立 L0 Safety/Servo，以及由 L1 Fast、L2 Slow、L3 Consolidation、L4 Development 构成的 AI Core，通过 App Manager、通信、存储、命令/文件/模型工具与受控 I/O 操作设备。Linux/Windows ARM/x86 提供 Full profile；Zephyr/MCU 提供 Core-Lite；设备经 Zenoh 协作；Factory 可设计软件/EDA/CAD/结构；最终目标是自管理、自扩展、自组装和受控复制 | 见 [系统 HLD](hld.md) 与 [模块 LLD](lld/)；待冻结平台矩阵、Fast/Slow/Workspace 时序、Sensorimotor/World Model、分层记忆/Affect/Drive、Action Broker/API、Linux/Windows 隔离、Zephyr 最低能力、Zenoh schema/TLS/router、Factory 工具与来源证明、L4/L5 permit |
+
+### 7.2 AI 运行核心、Factory 与具身设备（D13，2026-11-26 v5，尚未裁决）
+
+owner 再次明确：旧“职责为锚、角色森林、工厂授权”设计没有表达目标。
+v5 把架构中心改为 **AI Core + Device Control/Action Broker + 系统服务**：
+
+1. AI Core 由 L1 Fast Loop、L2 Slow Loop、L3 Consolidation 和 L4 Development
+   构成；L0 Safety/Servo 是独立 Safety/Platform Plane。模型后端可替换，
+   模型文本不是权限或完成证据。
+2. 传感与内感受经 Sensor Fusion、State Estimation、World Model、Prediction
+   Error 与 Attention 进入有界 Global Workspace；Fast/Slow 共享 revision，
+   动作候选经仲裁后进入同一 Action Broker。
+3. App、文件、命令、网络、存储、更新、I/O 和 Factory 工具统一经
+   Action Broker；所有动作经 principal/capability/scope、资源预算、风险级、
+   平台沙箱和 Receipt 处理，不能把模型直接接到 OS/硬件。
+4. ARM/x86 Linux/Windows 为 Full profile，拥有受控文件和命令能力。Linux
+   生产面要求 namespace/Landlock/seccomp/cgroup 与最小身份；Windows
+   使用 Restricted Token/Job Object/AppContainer/Sandbox。
+5. MCU/Zephyr 为 Core-Lite，平台提供独立 L0，AI Core 只运行有限 L1
+   Fast Loop；再叠加固定工具、受限 Wasm/Lua、有界记忆和 Zenoh-Pico；
+   无任意 shell、任意文件或密钥。
+6. Affect/Drive 是可关闭、有界的内部调制状态，只影响 attention、Fast/Slow
+   route、验证强度、memory consolidation 与交互语气，不能授权或确认。
+7. Zenoh 只承担能力发现、状态、任务、Receipt 和产物引用的传输；应用层
+   签名、schema、目标、seq、幂等和本地 capability 裁决仍是必需。
+8. Factory 是 Full 节点可装载的工具域，可设计源码、固件、PCB、结构件、
+   BOM、测试与制造作业；它能生成候选，但不持生产签名根、不直接部署，
+   不擅自控制物理 workcell。
+9. 自扩展与复制分 E0–E6 阶段。数字设计可渐进自动化；烧录、装配、产线
+   和 L5 复制需要 work permit、安全区域、身份注入、数量/能量预算与独立停止。
+
+v5 与既有决策：
+
+- **D01–D04、D06–D11 不被推翻**：公共契约、安全、存储、Lua、Linux、
+  记忆、媒体和数据类别仍是实现底座。
+- **D05 保留候选/stable 分离与试用状态**；AI Core 只能提出安装、试用或
+  晋升请求，不能自造确认语义。
+- **D09 已选引擎，隔离仍未验收**：Forge 只采用仓库内 DeepSeek harness；
+  OpenHands 已退出。后续冻结的是具体 DeepSeek model/API 生产 pin、独立
+  Workspace、工具权限、外发、预算、验证、取消/恢复和隔离合同。
+- **D12 继续约束所有平台资源**；v5 另外要求进程树、文件、网络、模型和
+  物理工作单预算，但数值不得凭计划推测。
+- **新增依赖不是自动批准项**：Zenoh、CDDL 工具链、Windows 隔离或 CAD/EDA
+  只有进入获批实现批次时才登记依赖并实测。
+
+当前首要基础不是职责/角色，而是：可靠 provisioning/trust root、强身份与
+attestation、统一 Action Broker、Sensorimotor Frame/State Estimate、Fast/Slow
+Loop schema、分层记忆/Consolidation、Affect/Drive 单写者、Full
+Linux/Windows 沙箱、App Manager、Zenoh 应用信封、多实例运行面、Factory
+artifact/evidence graph 和物理 workcell 隔离。HLD §21–§23 汇总迁移、验证
+与当前阻塞。
+
+**边界声明**：D13 总方向仍为 `needs_owner_review`；具体接口、平台数值和
+物理权限逐批确认。AIC-1 只能先建立隔离公共合同、负测和诊断目标，不接入
+生产镜像或改变运行行为。
+
 
 不再重复请求方向批准；逐批确认尚未冻结的接口/行为/数值。
 方向认可不表示实现或验收完成，也不自动批准新依赖。
@@ -485,23 +563,22 @@ D03 另确认“首期设计覆盖 Lua 的接入合同与关键可行性验证�
 
 ### 7.1 工厂编程引擎：已确认决策
 
-用户已确认采用 [OpenHands Software Agent SDK](https://docs.openhands.dev/sdk)。
-这是引擎选定，不是待比较候选；不继续开发或完整迁入旧通用编程 Agent，
-也不擅自改用其他引擎或在 SDK 不适用时静默回退旧循环。
-具体版本、平台资源和接入验证仍未冻结；问题须报告并重新评审，不报假通过。
+owner 于 2026-11-27 确认完全弃用 OpenHands，并即刻采用仓库内
+**DeepSeek harness v1**。入口为 `factory/forge/packer/run_factory.py`，
+只依赖 Python 标准库，调用 DeepSeek 官方 OpenAI 兼容
+`/chat/completions`；默认 model 为 `deepseek-flash`。这不是另一个可选候选，
+旧 OpenHands imports、工具 pin、锁文件、venv 引用均从现行依赖退出。
 
-- **编程引擎（2026-11-24 所有者决定）**：OpenHands 要改为 deepseek harness。
-  按所有者原话记录；具体是哪个 harness、版本与来源、运行环境、接入与隔离
-  验证尚未给出，待补充后落实。本节其余按 OpenHands 写的内容、§7 表的 D09、
-  §10.4-D1、README、AGENTS.md、build-support、wiki 以及台账里 D09 之外的条目，
-  等细节定了再一次同步；在那之前它们描述的是 11-09 确认的旧引擎。
+- **编程引擎（2026-11-27 所有者决定）**：DeepSeek 是唯一现行编程引擎。
+  OpenHands 只允许作为旧日志、历史决策和迁移审计证据出现，不可重新接入
+  或作为无隔离时的回退。
 - **仓库边界**（2026-11-12 所有者决定更新）：Forge 工厂已并入 Entelea 仓库的
   `factory/forge/`（快照自 ec24f00；完整历史保存在
   `/home/emb/project/forge-ec24f00.bundle`），推翻此前"两仓库"约定；
   `integrations/forge` 不再需要。Forge 仍不进入固件公共库或三项 pin，
   设备侧工厂合同仍位于 `framework/services/delivery`。
   本决定不批准推送或改远端；推送仍按 D-O 待 RF1 完成后单独授权。
-- **职责边界**：SDK 承担通用代码探索/编辑/规划/上下文及工具调用循环。
+- **职责边界**：DeepSeek harness 承担结构化上下文、有限读取和候选生成。
   Forge 自己掌握设备能力/ABI、Wasm/Lua 产物约束、预算、工程证据、
   签名隔离与受控交付；设备保留权限/保护、试用和用户验收。
   工厂 Agent、设备常驻认知与开发本项目的聊天助手不是同一角色，
@@ -510,19 +587,18 @@ D03 另确认“首期设计覆盖 Lua 的接入合同与关键可行性验证�
   旧通用循环只作参考；逐源项决定 reference/defer/discard，不删归档。
   F-DOMAIN/F-TSAP/F-SIM/F-TESTS 等只提取适用领域机制与独立 oracle，
   不把旧 Pydantic AI 编排或仿真接线不足原样带进新工厂。
-- **依赖方式**：优先固定上游 SDK 版本/来源、配置、工具或 MCP 扩展和薄适配。
-  不默认深度 fork、不引入整套 OpenHands 平台/UI/调度集群，也不先造
-  多引擎万能适配框架。新增来源/许可/锁文件在实际接入时登记，
-  不把 OpenHands 冒称为旧800项迁移来源。
+- **依赖方式**：harness 实现、工具边界和默认 model 写入
+  `build-support/factory-tools.json`；Python 标准库不需要外部 Agent SDK。
+  禁止把 OpenHands lock/venv/工具重新当作 DeepSeek 的依赖或静默回退。
 - **可信边界**：Agent 在有界、隔离候选工作区执行，不能修改可信验收标准、
   接触签名密钥、直连生产设备或自批部署/晋升。
   必需构建/仿真由可信工具实际运行并绑定源/产物/版本摘要；
   结构化结果和 Agent 自述都不等于验证通过。
-- **推进顺序**：接口设计与 SDK 版本/适配可行性应在获批工厂准备范围内
+- **推进顺序**：接口设计与 DeepSeek API/model 适配可行性应在获批工厂准备范围内
   提前验证；R05 至少冻结任务/候选与运行时契约，正式工厂闭环仍在 R12。
   不因此新增 R05↔R12 循环依赖。这是当时的设计/交接顺序；后续已在
-  独立工作区开展 SDK 试验，不修改冻结旧 Forge。
-- **待冻结/验收**：SDK 版本及 Python/工具依赖、工作区隔离、权限/外发、
+  独立工作区开展 harness 试验，不修改冻结旧 Forge。
+- **待冻结/验收**：DeepSeek model/API 生产 pin、工作区隔离、权限/外发、
   费用/轮次/上下文预算、取消/恢复/停止、能力快照有效性与产物验证。
   使用固定代表任务实测成功率/费用/恢复与越权拒绝；开源引擎选定不代表
   性能必然优于旧实现，更不能以通用 benchmark 关闭嵌入式工程验收。
@@ -618,12 +694,13 @@ R02-R12 各验证文档"自行决策（建议值，待追认）"节所列全部�
 
 ### 10.4 授权记录（D 部分）
 
-- **D1**：OpenHands Software Agent SDK 接入启动（R12 获批工厂任务
+- **D1（历史，已被 2026-11-27 owner 决策替代）**：OpenHands 接入启动（R12 获批工厂任务
   范围）。owner 2026-11-09 指定：安装网络=PyPI 直连（实测 200/0.27s
   ——无需代理/镜像）；SDK 装入独立 venv（不触碰冻结 .venv）。
   2026-11-12 更新：Forge 工作区并入 `factory/forge/`（见 §7 仓库边界）；
   SDK 环境迁至 `/home/emb/project/envs/openhands`，由带哈希锁
-  `factory/forge/requirements-openhands.lock` 同步（旧 venv 已删除前逐项核对版本集合一致）。
+  `factory/forge/requirements-openhands.lock` 同步；该锁文件与现行 OpenHands
+  依赖已随 2026-11-27 决定移除。
   执行参数（owner 2026-11-09 定案：**法律范围内尽可能放宽**）：
   外发边界=互联网目的地不设白名单（合法用途即可：文档/检索/代码
   托管/依赖源）；可发上下文=仓库任意非密钥材料 + 台面公开信息；
@@ -658,7 +735,7 @@ R02-R12 各验证文档"自行决策（建议值，待追认）"节所列全部�
 | --- | --- |
 | 提交与推送 | 本地提交保留；每次推送前单独请示；远端默认分支改为 `rebuild`（由所有者在 GitHub 上操作），rebuild 完成后才并入 `main`；不恢复 CI |
 | 硬件与云 | 板子接到新环境，按实验清单逐次授权；真网/真云/付费调用延续 10.4-D2 的授权与额度纪律，凭据仍放仓库外。2026-11-24 所有者补充：**烧录验证随时允许**（libc 分配器批次起）；真网、真云与付费调用不在此列，仍需单独授权。同日稍后 owner 为板子断电重启，并明确其余产品镜像不要上板 |
-| 环境 | 不再使用 OpenHands 环境（后续编程引擎待定，见 7.1）；不装 ESP-IDF；系统级 IPv4 优先已启用；搭建脚本入仓库；`.venv` 依赖加锁；clang-format 钉 23.1.5（实测与现有格式一致）；本地基线标签已重建 |
+| 环境 | OpenHands 已完全退出；现行使用仓库内 DeepSeek harness 和 Python 标准库（见 7.1）；不装 ESP-IDF；系统级 IPv4 优先已启用；搭建脚本入仓库；`.venv` 依赖加锁；clang-format 钉 23.1.5（实测与现有格式一致）；本地基线标签已重建 |
 | 旧仓库与 Forge 历史 | 已永久丢失。旧主仓库 554 项可由 `e54047b` 完整恢复；Forge 基线 245 项中 220 项可从公开 `entelea-forge` 按字节取回，25 项无副本。`check_migration.py --sources` 的后续处理待确认 |
 | 顺序 | 先做质量债，其次 Lua 真实可行性验证 |
 | 阈值（D12） | Wasm 绝对上限追认为 1×10^8；运行时堆余量 ≥64 KB 以诊断镜像的 heap 余量观测实现（待实现）；事件丢弃“连续 3 周期”仅为验收判据；复位循环保护追认为连续计数；24 h soak 并入 R13；模型阈值维持到 R13；停止路径不使用仪器，验收方法待确认。详见阈值方案 §6、§9、§11 |
@@ -672,4 +749,4 @@ R02-R12 各验证文档"自行决策（建议值，待追认）"节所列全部�
 | PSRAM 与内存布局（owner 2026-11-24） | 有 PSRAM 则必须开启；有 PSRAM 时内部 SRAM 只放驱动固定缓冲区、内核核心、main 线程栈等，其余全部放 PSRAM。2026-11-24 已实测可用：根因是板级定义漏了叠封 PSRAM 的供电（芯片内部 LDO 通道 2），已按上游做法补进板级定义（设备树 `ldo2@2` + `CONFIG_REGULATOR=y`）并真机验证，Zephyr 与 ESP-IDF 6.1 均正常。上游现成机制仍只能搬动 `.bss`，`.noinit` 对象须另行处理。见 docs/board-osptek-p4c5-resource-budget.md §6。补充：PSRAM 现在整块是 libc 分配器的池子（见下一行）；`.noinit` 对象与线程栈进 PSRAM 仍待做；池子是否计入红线需求待确认。 |
 | libc 分配器与 PSRAM 池（owner 2026-11-24） | 走“设备树声明池子”的通用分配器（每块板只写一个设备树节点和一行配置，换芯片不重写代码）；libc 入口用 `-Wl,--wrap`；P4 的池子“PSRAM 有多大就给多大”。已实现并真机验证：`platform/zephyr/libc_heap.c`、板级设备树节点 `psram_heap`、五个产品镜像接入、`tests/heap` 真机与仿真器各 8 项全过（整块 32 MB 可分配、可写可读），见 docs/board-osptek-p4c5-resource-budget.md §6.7。红线口径已定案（owner 2026-11-24）：池子是运行期堆，不计入总内存需求，工具同时列出“静态占用加池子”。上板时发现的既有启动缺陷已按 owner 裁决修复，见下一行 |
 | 启动缺陷修复（owner 2026-11-24） | 按建议修复上板时暴露的既有启动缺陷：审计环里没有本环标记的槽当作不存在（不可见、不复用、不阻止启动）；`guard_bootguard` 提到启动表首步；守卫判定 SAFE-HALT 的那次启动只运行建立安全态的步骤；启动步骤失败或未运行时控制台点出步骤名。修复后的镜像只在仿真器上验证（含用板上读回的真实存储数据做的离线回放），没有上板。META 与 KV 里的厂商残留，owner 同日裁决按规程处置：烧录产品镜像之前先擦除存储分区，框架的失效保护语义不变（build-support/README.md“烧录与存储分区”；工厂闸板级阶段已带这一步，未在真板上运行） |
-| Forge 编程引擎（owner 2026-11-24） | OpenHands 要改为 deepseek harness，11-23 的“后续编程引擎待定”至此有了方向。按所有者原话记录；具体是哪个 harness、版本与来源、运行环境、隔离、外发与预算尚未给出，待补充。7.1 已加日期标注；其余仍写 OpenHands 的条文等细节定了一次改完，清单见 7.1 |
+| Forge 编程引擎（owner 2026-11-27） | 完全弃用 OpenHands，即刻采用仓库内 DeepSeek harness v1。具体引擎已落为 `factory/forge/packer/run_factory.py`，默认 API/model、白名单读取和一次性 Wasm 交付已固定；隔离、取消、外发、真实调用与产品验收仍待 R12 验证。 |

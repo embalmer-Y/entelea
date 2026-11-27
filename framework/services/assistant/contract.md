@@ -3,6 +3,11 @@
 新-only（N-CONTEXT/N-DELIBERATION）；方向与未决项以
 [执行规划](../../../docs/rebuild-plan.md)第 7 节为准。
 
+本文只约束当前 16 项 context、触发、候选和执行门机制。未来 AI Core
+的 Fast/Slow Loop、Global Workspace、Attention、Sensorimotor 与分层记忆
+见 [HLD](../../../docs/hld.md) 和 [AI Core LLD](../../../docs/lld/ai-core.md)；
+未接入前不得宣称本合同已实现这些能力。
+
 ## 上下文汇聚
 
 - 有界窗（16 条建议值）；窗满**弃最旧+dropped 计数**（不阻塞发布方、

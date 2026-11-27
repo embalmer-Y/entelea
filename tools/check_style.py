@@ -56,7 +56,11 @@ DEVIATION = re.compile(r"^(.+?):\d+:\d+: error:", re.MULTILINE)
 
 def tracked(root):
     out = subprocess.check_output(["git", "-C", str(root), "ls-files", "-z"])
-    return [name for name in out.decode().split("\0") if name]
+    return [
+        name
+        for name in out.decode().split("\0")
+        if name and (root / name).is_file()
+    ]
 
 
 def whitespace_errors(root, names):

@@ -60,6 +60,23 @@ init后串行使用；final消耗上下文，后续update/final报错，init重�
 新接口失败不修改上下文/输出；调用者保证上下文已初始化且未篡改，
 输入不与ctx/out重叠。SHA不是验签，不能独自证明包可信。
 
+## Action / Receipt（AIC-1 公共合同）
+
+- `request_id` 必须非零；动作级别固定为 `OBSERVE`、`WORKSPACE`、
+  `MANAGED_SYSTEM`、`DEVICE_IO`、`PHYSICAL_PROCESS`、`REPLICATION`。
+  无 deadline 时 instant 三字段必须为零；有效 deadline 必须带非零 clock_id。
+- `begin` 只建立 `ACCEPTED + PENDING + NONE`；`run` 只允许
+  `ACCEPTED -> RUNNING`。终态为 `SUCCEEDED`、`FAILED`、`CANCELLED`，
+  终态不能再次迁移。
+- `SUCCEEDED` 必须携带 `OK`；effect 只能是 `NONE/CONFIRMED`。
+  `FAILED` 必须携带非零且非 `PENDING` 的错误；effect 只能是
+  `NONE/UNKNOWN`。`UNKNOWN` 不自动提供可重试结论。
+- ACCEPTED 取消为 `effect=NONE`；RUNNING 取消为 `effect=UNKNOWN`，不能
+  以取消语义声称已回滚实际效果。
+- 本批函数为无分配、无全局状态的公共状态合同，不持有 principal、不判权、
+  不执行工具、不访问 I/O，也未接入产品 Broker。
+  完整契约见 [Action Broker LLD](../../docs/lld/action-broker.md)。
+
 ## 旧子集兼容与明确行为调整
 
 compat提供旧CBOR/SHA真实ts_*链接符号、原参数/布局和err.h数值；

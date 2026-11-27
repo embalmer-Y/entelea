@@ -1,6 +1,7 @@
 {
   "common": [
     "framework/common/time.c",
+    "framework/common/action.c",
     "framework/common/cbor.c",
     "framework/common/sha256.c"
   ],
