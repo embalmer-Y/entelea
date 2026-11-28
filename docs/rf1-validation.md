@@ -214,6 +214,16 @@ R13 保持 pending。
   `p4c2`（ASan/UBSan）PASS；`cloud-diagnostic` 需 mbedtls/PSA 源码树，本次未复跑。
   不经脚本重建 `netmon` 并发测试（仓库根目录）：
   `cc -D_POSIX_C_SOURCE=200809L -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -pthread -Iplatform/linux/zephyr_inc -Iplatform/linux -Iplatform/zephyr -Iframework/include framework/services/net/netmon.c platform/linux/tests/netmon_concurrency.c -Wl,--gc-sections -o /tmp/netmon-concurrency && /tmp/netmon-concurrency`。
+- 旧云/Wi-Fi 工具删除（2026-11-29，owner 决定）：删除四个无调用方的工具——
+  `tools/model_smoke.py`（R08 BigModel 冒烟，凭据格式与现行 DeepSeek Forge 不兼容；
+  仓库内现无模型真调用冒烟入口）、`build-support/build-f2-cloud.sh`（仅用于编译
+  Linux 云诊断 `cloud_main.c`；上文三处“仅编译链接，退出码 0”是历史事实，
+  其 mbedtls/PSA pin 校验与库构建流程是否保留为通用片段随 Linux 云诊断批次再定）、
+  `factory/forge/gate/cloud_inject_board.py` 与 `wifi_inject.py`（向串口注入明文
+  Wi-Fi/API 凭据以驱动 `hw_cloud_chat`、`hw_wifi_netmon`，不在 `gate_run.sh`
+  调用链内；`P4C1`/`P4C2` 注入格式随板级凭据解析一并废弃，新架构凭据走
+  SecretBroker/Zenoh 配对）。本批未触碰板子；被驱动的两个板级 app 与
+  `cloud_main.c` 留待各自批次处理。
 - 未测与边界：
   1. `build-support/build-c5-firmware.sh` 未运行（它会对 IDF 副本执行 patch-idf，并覆盖产物与 sha256）；
      仅路径已改，需授权后再执行。
