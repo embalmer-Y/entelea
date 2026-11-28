@@ -206,6 +206,14 @@ R13 保持 pending。
   归档中仍保留全部 25 个文件以便回溯。提交 `371c349` 及更早的 Git 历史也可用
   `git show 371c349:docs/evidence/<path>` 读取。各次运行证明的内容以本记录的
   结论为准；`r14-evidence/tf-v3-nc-pins-INITFAIL.log` 是负结果，归档未剔除。
+- 诊断入口精简（2026-11-29，owner 决定）：删除 `platform/linux/tests/` 下三个无调用方的
+  运行脚本 `run-cloud-diagnostic.sh`、`run-netmon-concurrency.sh`、`run-p4c2.sh`。
+  它们是上面“离线主机”三条结论的运行入口，RF1 结论不变；被编译的 `.c` 本批不动，
+  随所属批次处理（`cloud_diagnostic.c`→Linux 云诊断，`p4c2.c`→板级云/Wi-Fi 诊断，
+  `netmon_concurrency.c`→通信模块，保留）。删除前复跑：`netmon-concurrency` PASS、
+  `p4c2`（ASan/UBSan）PASS；`cloud-diagnostic` 需 mbedtls/PSA 源码树，本次未复跑。
+  不经脚本重建 `netmon` 并发测试（仓库根目录）：
+  `cc -D_POSIX_C_SOURCE=200809L -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -pthread -Iplatform/linux/zephyr_inc -Iplatform/linux -Iplatform/zephyr -Iframework/include framework/services/net/netmon.c platform/linux/tests/netmon_concurrency.c -Wl,--gc-sections -o /tmp/netmon-concurrency && /tmp/netmon-concurrency`。
 - 未测与边界：
   1. `build-support/build-c5-firmware.sh` 未运行（它会对 IDF 副本执行 patch-idf，并覆盖产物与 sha256）；
      仅路径已改，需授权后再执行。
