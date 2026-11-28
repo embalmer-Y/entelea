@@ -33,6 +33,8 @@
   },
   "build": {
     "verified": "2026-11-09 真机：C5 slave 启动 log + P4 WiFi 闸全链 ALL PASS",
-    "evidence": "docs/evidence/f1-wifi-gate/gate-wifi-allpass.log"
+    "result": "P4 WiFi 闸全链 ALL PASS（2026-11-09，C5 slave 启动 log 同批）",
+    "evidence": "gate-wifi-allpass.log",
+    "evidence_archive": "/home/emb/project/entelea-archive/evidence/docs/evidence/f1-wifi-gate/gate-wifi-allpass.log（仓库外；sha256 见同目录 MANIFEST.sha256；原提交 371c349 之前的 docs/evidence/ 亦可用 git show 读取）"
   }
 }

@@ -98,7 +98,6 @@ class StyleTests(unittest.TestCase):
         self.setUp_repo()
         # Patches are pinned by SHA-256 and some context lines are one space.
         self.add("patches/x.patch", " context line\n+next \n")
-        self.add("docs/evidence/run.txt", "captured output \n")
         self.add(
             "framework/services/package/crypto/tweetnacl.c",
             "int unformatted(void) { return 0; } /* UNFORMATTED */ \n",
@@ -117,7 +116,7 @@ class StyleTests(unittest.TestCase):
 
     def test_binary_and_unknown_suffixes_are_not_scanned_for_whitespace(self):
         self.setUp_repo()
-        self.add("docs/evidence/board.log", "captured output \n")
+        self.add("artifacts/board.log", "captured output \n")
         self.add("artifacts/app.wasm", "binary \n")
         self.assertEqual(self.errors(), [])
 

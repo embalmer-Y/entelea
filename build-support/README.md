@@ -171,6 +171,7 @@ R01 本身不覆盖完整 TSAP/COSE、运行时隔离、Lua VM 或物理输出�
 其他版本会被拒绝）：`python3 tools/check_style.py` 对全部第一方 C/H 做
 clang-format 只检查，并检查所有受跟踪文本文件的行尾空白、缩进中的
 空格后制表符、回车、BOM 与末尾换行。精确排除 `patches/*.patch`、
-`docs/evidence/`、上游 TweetNaCl 源码和生成的工厂产物（打包器输出，
-SHA-256 钉在固件构建里）。它是提交前的手动检查，不登记进 CTest；
+上游 TweetNaCl 源码和生成的工厂产物（打包器输出，
+SHA-256 钉在固件构建里）。历史运行日志已迁出仓库，见
+[RF1 复核](../docs/rf1-validation.md)“证据归档”。它是提交前的手动检查，不登记进 CTest；
 选择规则与豁免由 `tools/tests/test_check_style.py` 覆盖。

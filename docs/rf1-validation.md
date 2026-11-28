@@ -197,6 +197,15 @@ R13 保持 pending。
   `r14-tf-final/zephyr/zephyr.bin` `269ee7e25570afcf115fd4941aafb92813d4be1b5c491d21327427fc79b3ae51`；
   `r15-cloud/zephyr/zephyr.bin` `d12b32456ac2db926a03e5a1a4eea468c48db1fbab5e56410d407caac36cd9b0`。
   `build/` 中其余内容均为可再生构建树，删除不影响证据。
+- 证据归档（2026-11-29，owner 决定）：`docs/evidence/` 下 25 个历史运行日志全部迁出主树——
+  仓库只保留结果，不再跟踪原始串口/闸门日志。归档位置
+  `/home/emb/project/entelea-archive/evidence/`（仓库外，保留原相对路径；
+  `MANIFEST.sha256` 逐文件列出哈希；迁出前已与提交逐一 `cmp` 一致）。
+  其中 4 个不再保留为独立证据：`boot4-quiet-8s.log`（0 字节，当时未捕获到输出）、
+  `boot3-reset-{1,2,3}.log`（与 `boot2-first-run.log` 字节相同的重复副本）；
+  归档中仍保留全部 25 个文件以便回溯。提交 `371c349` 及更早的 Git 历史也可用
+  `git show 371c349:docs/evidence/<path>` 读取。各次运行证明的内容以本记录的
+  结论为准；`r14-evidence/tf-v3-nc-pins-INITFAIL.log` 是负结果，归档未剔除。
 - 未测与边界：
   1. `build-support/build-c5-firmware.sh` 未运行（它会对 IDF 副本执行 patch-idf，并覆盖产物与 sha256）；
      仅路径已改，需授权后再执行。
