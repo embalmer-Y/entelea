@@ -224,6 +224,17 @@ R13 保持 pending。
   调用链内；`P4C1`/`P4C2` 注入格式随板级凭据解析一并废弃，新架构凭据走
   SecretBroker/Zenoh 配对）。本批未触碰板子；被驱动的两个板级 app 与
   `cloud_main.c` 留待各自批次处理。
+- Linux 云诊断删除（2026-11-29，owner 决定）：删除 `platform/linux/cloud_main.c`、
+  `platform/linux/https_chat.c`、`platform/linux/https_chat.h` 和
+  `platform/linux/tests/cloud_diagnostic.c`。它们的调用方（`build-f2-cloud.sh`、
+  `run-cloud-diagnostic.sh`）已在前两批删除，删除时仓库内无任何目标编译它们。
+  上文“Linux 云诊断 6 项通过”“HTTPS 各 46 种故障模式”是历史结论，被测的 Linux
+  侧代码已不在树中。共享头 `platform/{https_http,https_json,https_time,secure_zero}.h`
+  本批保留——仍被 `platform/zephyr/https_chat.c` 与两个板级 app 使用，随板级云/Wi-Fi
+  批次处理；其中积累的 HTTPS 故障模式清单应转为新 Model transport 的测试用例，
+  不随文件丢弃。`source-policy.json` 已摘除三个对应条目，Linux LLD 映射同步。
+  Zephyr 侧 `https_chat.{c,h}` 与 `hw_cloud_chat/CMakeLists.txt` 里“与
+  `platform/linux/https_chat` 同合同”的注释随该批改写。
 - 未测与边界：
   1. `build-support/build-c5-firmware.sh` 未运行（它会对 IDF 副本执行 patch-idf，并覆盖产物与 sha256）；
      仅路径已改，需授权后再执行。

@@ -146,7 +146,7 @@ readback 必须在 Separate safety domain；模型进程没有 `/dev` 或 GPIO e
 | --- | --- | --- |
 | clock/host/diagnostic | `platform/linux/{clock,host_main,zephyr_shim}.c` | 同源与诊断基础 |
 | action/task/capability | `framework/common`、execution modules | host 可编译，未装配 service |
-| net/model/diagnostic | `platform/linux/{https_chat,cloud_main}.c` | 非生产 Agent 面 |
+| net/model/transport | 已删除：原 `platform/linux/{https_chat,cloud_main}.c`（2026-11-29） | 生产 Model transport 未开始；须走受控 outbound policy 与 Secret broker |
 | package/delivery/storage | common framework | 需 Full 多实例/文件后端 |
 | safety | framework execution | Linux 输出后端未形成产品 |
 | concurrency tests | `platform/linux/tests/` | 机制级，不等于 sandbox acceptance |
