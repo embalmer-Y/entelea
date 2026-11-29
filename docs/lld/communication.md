@@ -192,7 +192,7 @@ sample observation -> local estimator -> predicted trend
 | 心跳/依赖状态 | `framework/services/net/netmon.c` | 假/真实观测源需装配 |
 | 有界发送队列 | `framework/common/queue.c`（2026-11-29 由 `services/net/queue.c` 下沉到 common；待重构） | sink 无送达回执，不保证至少送达一次；重构前不得承载需要回执的控制消息 |
 | 幂等 LRU | net contract 机制 | 只覆盖有限 receipt/cache 语义 |
-| TLS/云诊断 | `platform/zephyr/https_chat.c`（待重构；Linux 版与驱动它的两个板级 app 已于 2026-11-29 删除，当前无目标编译它） | 非 Zenoh，不能扩成控制面 |
+| TLS/云诊断 | 已删除（2026-11-29）：原 `platform/{linux,zephyr}/https_chat.c` 与驱动它的两个板级 app | Model transport 随 AI Core 重新实现；非 Zenoh，不能扩成控制面 |
 | 事件/丢失计数 | supervision event bus | 需映射到通信 health |
 | Action 语义 | `framework/include/entelea/action.h` | Zenoh 适配尚未实现 |
 | 安全/身份 | safety/provision/trust 机制 | 需跨设备 key/revocation |

@@ -84,8 +84,6 @@
     "platform/zephyr/tests/delivery/src/main.c",
     "platform/zephyr/tests/r13/src/main.c",
     "platform/zephyr/apps/tf_probe/main.c",
-    "platform/zephyr/https_chat.c",
-    "platform/zephyr/ca_roots.c",
     "platform/zephyr/guard_bootguard.c",
     "platform/zephyr/tests/guard/src/main.c",
     "platform/zephyr/tests/guard/src/bootguard.c",
