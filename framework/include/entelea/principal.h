@@ -2,6 +2,12 @@
 #ifndef ENTELEA_PRINCIPAL_H
 #define ENTELEA_PRINCIPAL_H
 
+/* FROZEN, TO BE REPLACED (owner decision 2026-11-29). Do not add callers or
+ * extend this interface; see the note in framework/execution/capability/perm.c
+ * and the status block at the top of the contract below. The target identity
+ * and capability model lives under framework/control/ and replaces this one.
+ */
+
 /* R04 trusted caller and capability decision contract: see
  * framework/execution/capability/contract.md.
  * Only the trusted host can bind and pass a principal; integers from Wasm or

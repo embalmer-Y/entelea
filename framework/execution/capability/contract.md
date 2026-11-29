@@ -1,8 +1,22 @@
 # R04 能力/裁决合同（principal / 能力注册 / 资源 / 任务）
 
-新实现（N-CAPABILITY/N-RESOURCE/N-TASK 新-only；perm/desc 迁自旧
-hal/periph 语义面）；方向与未决项以[执行规划](../../../docs/rebuild-plan.md)
-第 7 节为准。
+> **现状（2026-11-29，owner 决定）**：本合同只有“principal 与能力文法”一节仍在树中
+> 对应代码（`framework/execution/capability/perm.c`、`entelea/principal.h`）。
+> 能力注册（`desc.c`）、资源（`power.c`）、任务状态机（`task.c`）已删除，
+> 三节保留为历史记录。
+>
+> **`perm.c` 冻结，不得扩展**：它是写死的 10×6 位图加 4 个主体槽，无法表达目标
+> 架构的身份（OWNER/DEVICE/AI_CORE/APP/TOOL/PEER/FACTORY…）与能力
+> （filesystem/process/network/tool/device…）。现在保留的唯一原因是
+> `framework/services/delivery/delivery.c` 与 `framework/services/package/wasm_host.c`
+> 的试用授权仍调用 `entelea_perm_check` / `entelea_perm_parse_list`，而
+> `hw_factory_intake` 是唯一链接它的产品镜像——此时删除会使产品镜像失去全部 App
+> 权限检查。待 `framework/control/` 的身份与能力模型落地、这两处产品路径换接后，
+> 本文件与 `perm.c`、`principal.h` 一并删除。在此之前不得向 `perm.c` 添加新类、
+> 新操作或新调用方。
+
+原为新实现（N-CAPABILITY/N-RESOURCE/N-TASK）；perm/desc 迁自旧 hal/periph
+语义面。方向与未决项以[执行规划](../../../docs/rebuild-plan.md)第 7 节为准。
 
 ## principal 与能力文法
 
@@ -28,7 +42,10 @@ hal/periph 语义面）；方向与未决项以[执行规划](../../../docs/rebu
   裁决仅比较 1–39 字节、符合文法且有结束符的名称；无结束符的表项、
   超长或非法输入不授权并留痕（`E_PERM`），`NULL` 为 `E_PARAM`。
 
-## 能力注册（描述符）
+## 能力注册（描述符）——已删除，历史记录
+
+> `desc.c` 与 `entelea/capability.h` 已于 2026-11-29 删除；目标架构的能力目录在
+> `framework/control/` 重新实现。
 
 - 静态批量注册（boot 期）：**原子**——任一非法/已注册撞名/批内撞名/
   超限 → 整批拒绝零注册（回滚不留半注册）。输出类必带 safety uid。
@@ -37,7 +54,10 @@ hal/periph 语义面）；方向与未决项以[执行规划](../../../docs/rebu
   属调用方违约**（评审面；机械强制待 R05 natives 统一面）。
 - `detach` = safety 单通道 fault（机制面复用；A2 资格语义适用）。
 
-## 资源（功率预算）
+## 资源（功率预算）——已删除，历史记录
+
+> `framework/execution/resource/` 已于 2026-11-29 删除；多资源配额在
+> `framework/execution/resource/` 重新实现。
 
 - 预算源 = prov（运行时只读，合同 10；未配置=0=一切供电请求拒绝——
   缺省安全侧）。记账单源 = Σ safety readback（不设影子账本）。
@@ -46,7 +66,11 @@ hal/periph 语义面）；方向与未决项以[执行规划](../../../docs/rebu
   锁序复用无新锁）。超预算整笔拒绝（无在线降额）；关闭不受预算限。
 - 峰值观测顺带更新；快照面 slots=POWER 通道数。
 
-## 任务状态机
+## 任务状态机——已删除，历史记录
+
+> `framework/execution/task/` 已于 2026-11-29 删除（与 `common/action.c` 重复）；
+> 队列、预算与 Adapter 由 Action Broker 重新实现。下列规则中“时钟不可知时拒绝受理/
+> 开始”“取消不撤回已发生效果”仍是 Broker 的合同。
 
 - 有界表（4）；受理去重（同 principal+同 seq 非终态 = `E_BUSY`，
   不静默合并；重启重试用新 seq——幂等键归上层）；submit 仅成功时写

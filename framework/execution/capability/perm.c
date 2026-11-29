@@ -1,5 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
+ * FROZEN, TO BE REPLACED (owner decision 2026-11-29). Do not extend this file:
+ * no new permission classes, operations or callers. The fixed 10x6 bitmap and
+ * the 4 principal slots cannot express the identities and capabilities of the
+ * target architecture; that model is implemented under framework/control/.
+ * It is still here only because delivery.c and wasm_host.c authorise trial
+ * execution through entelea_perm_check / entelea_perm_parse_list and
+ * hw_factory_intake is the only product image that links it. It is deleted
+ * once those two product paths are moved to the new model.
+ */
+/*
  * Capability grammar parsing and caller authorization (migrated from the
  * authorization surface of the old hal/perm.c; R04 contract:
  * framework/execution/capability/contract.md).
