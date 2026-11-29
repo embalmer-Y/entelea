@@ -6,7 +6,7 @@
 #include <zephyr/ztest.h>
 #include <entelea/events.h>
 #include <entelea/netmon.h>
-#include <entelea/netqueue.h>
+#include <entelea/queue.h>
 #include <entelea/safety.h>
 #include <entelea/wdt.h>
 

@@ -77,6 +77,23 @@ init后串行使用；final消耗上下文，后续update/final报错，init重�
   不执行工具、不访问 I/O，也未接入产品 Broker。
   完整契约见 [Action Broker LLD](../../docs/lld/action-broker.md)。
 
+## 有界队列（2026-11-29 由 R06 网络面下沉到公共层）
+
+- 两个静态有界环，无分配、无时基；flush 由调用方驱动。
+  `avq`（帧环）满时丢最旧并计数，帧超限整笔拒绝不截断；
+  `pubq`（发布环）满时显式 `E_BUSY`，topic/payload 超限 `E_PARAM`。
+- 传输面是可注册的 sink 回调。**sink 没有返回值，不表示已传输或已送达**：
+  flush 的返回值只是回调次数。在重构为带回执的发送路径之前，
+  `pubq` 不得承载需要送达确认的控制消息或回执。
+- sink 回调内只允许入队（`pubq_post`/`avq_push`），禁止重入 flush 或直接 pop。
+- 未绑定 sink 时：`avq` 不排空，`pubq` 保留条目不弹出、不丢弃。
+- 队列容量与 512 字节帧上限是 R06 的建议值，未经目标负载实测。
+- 本层不持 principal、不判权、不访问网络；标识符沿用 `entelea_pubq_*` /
+  `entelea_avq_*` / `entelea_netqueue_*`，文件由 `services/net/queue.c`、
+  `entelea/netqueue.h` 移入，属纯移动。
+- 现状：`avq` 原本的帧生产方（媒体接口）已于同日删除，
+  目前没有生产者；`pubq` 只有测试使用。
+
 ## 旧子集兼容与明确行为调整
 
 compat提供旧CBOR/SHA真实ts_*链接符号、原参数/布局和err.h数值；

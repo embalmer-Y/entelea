@@ -684,7 +684,7 @@ E5/E6 是长期目标，不是本轮实现。复制必须：
 | `framework/execution/task` | Action state/receipt | 接入 Action Broker |
 | `framework/services/package` | App runtime/package | 接入 App Manager |
 | `framework/services/delivery` | candidate/stable | 接入 Update Manager |
-| `framework/services/net` | 依赖、队列 | 增加 Zenoh adapter |
+| `framework/services/net` | 依赖状态（队列已下沉到 common） | 增加 Zenoh adapter |
 | `framework/services/storage` | KV/meta/audit | 增加对象/产物后端 |
 | `framework/services/assistant` | 旧模型/候选 | 渐进拆成 AI Core |
 | `framework/services/memory` | 有界经历 | Memory 后端之一 |

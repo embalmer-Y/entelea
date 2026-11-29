@@ -1,7 +1,22 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
+ * REFACTOR PENDING (owner decision 2026-11-29). Moved here from
+ * framework/services/net/queue.c: these are pure bounded queues with no
+ * dependency beyond result.h and the C library, so they belong to the common
+ * layer rather than to the network service. Open work before reuse as the
+ * communication module's send path:
+ *   - the sink is a void callback; there is no transport result, so
+ *     at-least-once delivery is not guaranteed. pubq must not carry control
+ *     messages that need a receipt until this changes;
+ *   - the queue sizes and the 512-byte frame limit are R06 suggested values;
+ *   - avq is a media-frame ring, and the media module that fed it was removed
+ *     the same day, so nothing produces frames for it right now.
+ * entelea_pubq_* / entelea_avq_* names are unchanged; see queue.h.
+ */
+/*
  * R06 avq/pubq bounded transport queue implementation (B-1; contract
- * net/contract.md).
+ * framework/common/contract.md, section "bounded queues"; the R06 wording is
+ * kept in framework/services/net/contract.md as history).
  * avq = drop-oldest media frame ring (frames are copied into a static pool,
  * so borrowed lifetimes never escape). pubq = reject-new publish ring (full =
  * E_BUSY; an entry is popped after the sink callback, which does not confirm
@@ -9,7 +24,7 @@
  * No timers: flush is driven by the caller (deterministic).
  */
 #include <string.h>
-#include <entelea/netqueue.h>
+#include <entelea/queue.h>
 
 /* ---- avq ---- */
 

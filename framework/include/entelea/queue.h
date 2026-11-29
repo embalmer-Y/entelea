@@ -1,6 +1,13 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#ifndef ENTELEA_NETQUEUE_H
-#define ENTELEA_NETQUEUE_H
+#ifndef ENTELEA_QUEUE_H
+#define ENTELEA_QUEUE_H
+
+/* REFACTOR PENDING (owner decision 2026-11-29). Common-layer bounded queues,
+ * moved from entelea/netqueue.h (the file name loses the "net" prefix; the
+ * entelea_pubq_* / entelea_avq_* / entelea_netqueue_* symbols are unchanged
+ * so this is a pure move). The sink returns no transport result, so nothing
+ * here acknowledges delivery; see the note in framework/common/queue.c.
+ */
 
 /* R06 avq/pubq bounded transport queues (B-1 delivery, completed after the
  * board-level batch; contract framework/services/net/contract.md, section
@@ -107,4 +114,4 @@ entelea_netqueue_test_pub_delivered(void);
 }
 #endif
 
-#endif /* ENTELEA_NETQUEUE_H */
+#endif /* ENTELEA_QUEUE_H */
