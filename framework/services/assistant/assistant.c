@@ -1,5 +1,10 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
+ * REFACTOR PENDING (owner decision 2026-11-29): see the note in
+ * framework/include/entelea/assistant.h. This file is the R08 loop that the
+ * AI Core L1 Fast Loop grows out of; it is kept and will be extended.
+ */
+/*
  * R08 minimal assistant loop (new-only N-CONTEXT/N-DELIBERATION; see
  * contract.md in this directory). Event -> bounded context -> trigger ->
  * candidate -> permission -> execution -> feedback.

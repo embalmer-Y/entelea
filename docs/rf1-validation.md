@@ -266,6 +266,24 @@ R13 保持 pending。
   而 `netmon_concurrency.c` 按决定保留，故移到该使用方旁边。主机侧的 `k_spinlock`
   由 `platform/linux/zephyr_shim.h` 提供，与移动前相同。上面 netmon 并发测试的
   重建命令已去掉不再需要的 `-Iplatform/zephyr`，两种形式均复跑通过。
+- assistant/model/context 审查（2026-11-29，owner 决定）：这一批**没有删除**。
+  与前几批的旧云端诊断不同，它们是框架核心机制，有测试与台账验证记录。
+  - `framework/include/entelea/context.h`：与 AI 无关，只定义主体前向声明
+    `entelea_principal_t` 与来源标签 `entelea_source_t`，被 action/app/assistant/
+    memory/principal 及整个执行层使用；台账为 R01 `N-CONTRACT`（已迁移、已验证）。
+    本批不动；后续可改名移到 `framework/common/`（纯移动，单独提交）。
+  - `framework/services/assistant/model.c`、`framework/include/entelea/model.h`：
+    保留不改。它已是可插拔传输层（`entelea_model_transport_t` 注入，框架不含
+    网络栈），并已实现每次传输尝试过 D12 守卫、仅 `E_NOT_SENT` 重试、用量饱和
+    累加——即 AI Core LLD 的 `ModelAdapter` 形状；C 组保留的
+    `platform/zephyr/https_chat.c` 重构后即插入此处。`assist` 测试有专项用例覆盖。
+  - `framework/services/assistant/assistant.c`、`framework/include/entelea/
+    assistant.h`：保留并标为待重构（文件头已加 `REFACTOR PENDING`）。它是 R08
+    的最小辅助智能闭环，`assist` 测试 12 个用例和多条 RF1 安全反例修复以它为
+    证据；台账为 `N-CONTEXT`/`N-DELIBERATION`（已迁移、已验证）。它尚不是 AI Core
+    （无快慢环、CognitiveFrame、计划与状态 revision），重构方向是**扩展为 L1 Fast
+    Loop**，不重写；模型仅为建议者、模型输入不能构造主体/来源/能力、动作必须过
+    权限闸与保护层、云不可用只停智能不停独立 App——这四条不变量必须在重构后保持。
 - 未测与边界：
   1. `build-support/build-c5-firmware.sh` 未运行（它会对 IDF 副本执行 patch-idf，并覆盖产物与 sha256）；
      仅路径已改，需授权后再执行。

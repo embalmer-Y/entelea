@@ -2,6 +2,19 @@
 #ifndef ENTELEA_ASSISTANT_H
 #define ENTELEA_ASSISTANT_H
 
+/* REFACTOR PENDING (owner decision 2026-11-29). Kept, not removed: this is the
+ * R08 mechanism that the assist test (12 cases) and several RF1 safety
+ * counter-example fixes are evidenced against. It is not the D13 AI Core yet:
+ * it has no Fast/Slow loops, no CognitiveFrame, no plan or state revision. It
+ * is the starting point for the AI Core L1 Fast Loop, to be extended rather
+ * than rewritten. See docs/lld/ai-core.md and docs/rf1-validation.md.
+ *
+ * Invariants below must survive the refactor: the model is an advisor; model
+ * input cannot construct a principal, a source or a capability; every action
+ * passes the permission gate and the protection layer; when the model or the
+ * network is DOWN only intelligence stops, standalone Apps keep running.
+ */
+
 /* R08 minimal auxiliary-intelligence loop contract: see
  * framework/services/assistant/contract.md.
  * Event -> bounded context aggregation -> trigger -> structured candidate ->
