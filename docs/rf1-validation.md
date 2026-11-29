@@ -213,7 +213,7 @@ R13 保持 pending。
   `netmon_concurrency.c`→通信模块，保留）。删除前复跑：`netmon-concurrency` PASS、
   `p4c2`（ASan/UBSan）PASS；`cloud-diagnostic` 需 mbedtls/PSA 源码树，本次未复跑。
   不经脚本重建 `netmon` 并发测试（仓库根目录）：
-  `cc -D_POSIX_C_SOURCE=200809L -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -pthread -Iplatform/linux/zephyr_inc -Iplatform/linux -Iplatform/zephyr -Iframework/include framework/services/net/netmon.c platform/linux/tests/netmon_concurrency.c -Wl,--gc-sections -o /tmp/netmon-concurrency && /tmp/netmon-concurrency`。
+  `cc -D_POSIX_C_SOURCE=200809L -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -pthread -Iplatform/linux/zephyr_inc -Iplatform/linux -Iframework/include framework/services/net/netmon.c platform/linux/tests/netmon_concurrency.c -Wl,--gc-sections -o /tmp/netmon-concurrency && /tmp/netmon-concurrency`。
 - 旧云/Wi-Fi 工具删除（2026-11-29，owner 决定）：删除四个无调用方的工具——
   `tools/model_smoke.py`（R08 BigModel 冒烟，凭据格式与现行 DeepSeek Forge 不兼容；
   仓库内现无模型真调用冒烟入口）、`build-support/build-f2-cloud.sh`（仅用于编译
@@ -260,6 +260,12 @@ R13 保持 pending。
   结论本身不变（当时产品镜像没有设备身份密钥、没有板端推理）。
   `tf_probe`（板级 dts 注释的 SDMMC 引脚对拍验证工具）与 `platform/secure_zero.h`
   按同日决定保留。
+- 观察者移动（2026-11-29）：`platform/zephyr/wifi_observer.h` →
+  `platform/linux/net_observer.h`（纯移动，`entelea_wifi_*` 标识符未改）。它在两个
+  板级 app 删除后只剩 `platform/linux/tests/netmon_concurrency.c` 一个使用方，
+  而 `netmon_concurrency.c` 按决定保留，故移到该使用方旁边。主机侧的 `k_spinlock`
+  由 `platform/linux/zephyr_shim.h` 提供，与移动前相同。上面 netmon 并发测试的
+  重建命令已去掉不再需要的 `-Iplatform/zephyr`，两种形式均复跑通过。
 - 未测与边界：
   1. `build-support/build-c5-firmware.sh` 未运行（它会对 IDF 副本执行 patch-idf，并覆盖产物与 sha256）；
      仅路径已改，需授权后再执行。

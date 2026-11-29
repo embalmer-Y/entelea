@@ -1,6 +1,18 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#ifndef ENTELEA_ZEPHYR_WIFI_OBSERVER_H
-#define ENTELEA_ZEPHYR_WIFI_OBSERVER_H
+#ifndef ENTELEA_LINUX_NET_OBSERVER_H
+#define ENTELEA_LINUX_NET_OBSERVER_H
+
+/* Host-side observation source for the netmon dependency state machine. It is
+ * used by platform/linux/tests/netmon_concurrency.c to exercise concurrent
+ * entelea_dep_report()/entelea_dep_state() calls on the real framework source.
+ *
+ * History: this was platform/zephyr/wifi_observer.h, the association/DHCP
+ * observer of the board apps hw_wifi_netmon and hw_cloud_chat. Both apps were
+ * removed on 2026-11-29 and nothing on Zephyr includes it any more, so it moved
+ * here next to its only user. The entelea_wifi_* names are kept unchanged to
+ * keep the move a pure rename; a production network adapter for the new
+ * communication module would need its own reviewed contract rather than this
+ * test helper. k_spinlock comes from platform/linux/zephyr_shim.h on the host. */
 
 #include <stdbool.h>
 #include <stdint.h>

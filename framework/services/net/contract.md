@@ -46,8 +46,10 @@
 - （历史）原 Zephyr WiFi 诊断 app `hw_wifi_netmon`（已于 2026-11-29 删除）把
   关联和 DHCP 作为本地观测：两次间隔采样才上报两条 good；断链、地址
   删除、DHCP 停止或接口 down 置 DOWN。采样与回调同步，已处理的断链不能
-  被旧采样覆盖；本地关联不证明云端可达。该观测源与下面的 `wifi_observer`
-  已不再随任何产品镜像链接；`netmon` 状态机本身保留并由主机并发测试覆盖。
+  被旧采样覆盖；本地关联不证明云端可达。该观测源已不再随任何产品镜像链接；
+  其观察者逻辑现仅作主机并发测试的输入源（`platform/linux/net_observer.h`，
+  原 `platform/zephyr/wifi_observer.h`，2026-11-29 移动改名）。
+  `netmon` 状态机本身保留并由主机并发测试覆盖。
 - （历史，已废弃）原 P4C1/P4C2 串口凭据注入帧随 `wifi_credentials.h`、
   `p4c2.h` 与两个板级 app 一并删除。设备凭据改走 SecretBroker/Zenoh 配对，
   不再经串口注入明文。下列旧约束仅作记录：SSID 最多 32 字节、密码最多

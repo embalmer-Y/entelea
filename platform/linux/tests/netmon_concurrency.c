@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <entelea/netmon.h>
-#include "wifi_observer.h"
+#include "../net_observer.h"
 
 static pthread_barrier_t barrier;
 static int failed;
