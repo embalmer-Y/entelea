@@ -14,7 +14,6 @@ target_sources(app PRIVATE
   ${ENTELEA_ROOT}/framework/services/memory/memory.c
   ${ENTELEA_ROOT}/framework/services/affect/affect.c
   ${ENTELEA_ROOT}/framework/services/delivery/delivery.c
-  ${ENTELEA_ROOT}/framework/services/media/media.c
   ${ENTELEA_ROOT}/framework/services/storage/part.c
   ${ENTELEA_ROOT}/framework/services/storage/meta.c
   ${ENTELEA_ROOT}/framework/services/storage/noinit.c

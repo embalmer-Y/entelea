@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* R13 框架合同验收（native_sim 面）：配置矩阵自洽 + 已交付机制的关键
- * 合同跨面复验（监督/保护/存储/能力/任务/资源/网络/辅助/媒体/经历/
- * 情感/试用——每面一项代表性断言；硬件/产品验收归 owner 闸）。 */
+ * 合同跨面复验（监督/保护/存储/能力/任务/资源/网络/辅助/经历/
+ * 情感/试用——每面一项代表性断言；硬件/产品验收归 owner 闸）。
+ * 媒体面已于 2026-11-29 删除：Sensorimotor 将另行实现，不复用旧媒体接口。 */
 #include <string.h>
 #include <zephyr/ztest.h>
 #include <entelea/affect.h>
@@ -9,7 +10,6 @@
 #include <entelea/assistant.h>
 #include <entelea/config_matrix.h>
 #include <entelea/delivery.h>
-#include <entelea/media.h>
 #include <entelea/memory.h>
 #include <entelea/netmon.h>
 #include <entelea/principal.h>
@@ -29,7 +29,6 @@ r13_setup(void)
 	entelea_mem_test_reset();
 	entelea_affect_test_reset();
 	entelea_trial_test_reset();
-	entelea_media_test_reset();
 	return NULL;
 }
 

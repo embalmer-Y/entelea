@@ -380,6 +380,10 @@ stale revision、模型超时/依赖关闭、context 外发越界、prediction e
 
 ### R09：可选媒体接口和适用后端
 
+> 现状（2026-11-29）：本批迁入的 `framework/services/media/` 接口面已按 owner
+> 决定删除——它只有假后端，按“可选媒体”设计；Sensorimotor 另行实现、不复用。
+> `A-AV` 改为 `deferred`，旧 `av.c` 源项留作参考。以下为当时的批次定义，保留作记录。
+
 输入：A-AV/A-PDM/A-CODEC、H-*诊断和媒体测试。
 允许面：M-MEDIA/具体Zephyr或Linux后端及受限外发适配。
 步骤：独立定义图像/PCM/显示描述、buffer持有/释放、时间戳/时基、

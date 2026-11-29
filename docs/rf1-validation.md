@@ -284,6 +284,24 @@ R13 保持 pending。
     （无快慢环、CognitiveFrame、计划与状态 revision），重构方向是**扩展为 L1 Fast
     Loop**，不重写；模型仅为建议者、模型输入不能构造主体/来源/能力、动作必须过
     权限闸与保护层、云不可用只停智能不停独立 App——这四条不变量必须在重构后保持。
+- net/memory/affect/media 审查（2026-11-29，owner 决定）：
+  - **media 删除**：`framework/services/media/{media.c,contract.md}`、
+    `framework/include/entelea/media.h`、`platform/zephyr/tests/media/`（3 个）。
+    它只有假后端，从未接入真硬件，按“可选媒体”设计；台账 `A-AV` 为
+    `in_progress`、验证 `not_run`。owner 决定 **Sensorimotor 重写、不复用旧媒体
+    接口**。配套：`tests/r13` 去掉 media 的 include/reset/源文件（它在该测试里
+    只有这两行，没有专项断言）；`source-policy.json` 摘除 2 个条目；HLD 源码
+    映射表、服务表、Sensorimotor LLD 进度表、wiki、规划 R09 节同步；
+    `A-AV` 状态改为 `deferred` 并清空 `target_paths`，旧 `av.c` 源项仍为
+    `pending_review`（参考，待 Sensorimotor 外感受输入合同冻结后再定迁入方式）。
+    现树内目前没有任何图像/音频/显示的采集面。
+  - **queue.c 下沉到 common 并待重构**（见下一提交）：它是两个有界环
+    （`pubq` 发布环、`avq` 帧环），只依赖 `result.h` 与标准库，是纯机制，
+    应属 common 层而非 net 服务。待重构原因：sink 是 `void` 回调，没有传输结果，
+    不保证至少送达一次——适合承载数据，不适合承载需要回执的控制消息。
+  - `netmon`（依赖状态机）与 `affect`（有界调制原型）保留不改；
+    `memory`（RAM 有界链）保留待重构，方向是分层记忆与持久化，
+    “写入需同意”“删除用墓碑且派生面不复活”两条语义必须保持。
 - 未测与边界：
   1. `build-support/build-c5-firmware.sh` 未运行（它会对 IDF 副本执行 patch-idf，并覆盖产物与 sha256）；
      仅路径已改，需授权后再执行。

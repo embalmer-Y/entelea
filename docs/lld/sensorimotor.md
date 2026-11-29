@@ -364,7 +364,8 @@ CONFIRMED。跨设备协作必须同时保留各自 Receipt。
 | 项目 | 状态 |
 | --- | --- |
 | LLD | 已完成 |
-| media/safety/resource sample 基础 | 部分实现 |
+| safety/resource 内部状态采样 | 部分实现（可复用的只有安全通道与资源余量这类设备自身状态） |
+| 外感受输入面（图像/PCM/显示） | 未开始：旧 `framework/services/media` 已于 2026-11-29 删除，按本 LLD 从零实现，不复用旧接口 |
 | 统一 SensorSample/StateEstimate | 未开始 |
 | Efference/Prediction/Feedback | 未开始 |
 | Fast Sensorimotor Skill | 未开始 |

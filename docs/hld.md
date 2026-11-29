@@ -322,7 +322,7 @@ device.update/rollback()
 | Memory | 工作记忆、经历、检索、删除、来源 | memory |
 | Cognitive State | Workspace、Attention、World Model、Prediction Error | assistant + 新接口 |
 | Affect/Drive | bounded valence/arousal/urgency/内感受调制 | affect/adaptation |
-| Sensorimotor | sample/state/prediction/feedback/effector closed loop | media/safety/capability |
+| Sensorimotor | sample/state/prediction/feedback/effector closed loop | 从零实现（旧 media 接口已删除；safety/capability 的输出路径可复用） |
 | Update | 验签、A/B、stable/rollback | package/delivery |
 | Capability | 真实设备接口、实例、健康 | capability |
 | Resource | CPU/内存/功耗/模型/Factory 配额 | resource/guard |
@@ -689,7 +689,7 @@ E5/E6 是长期目标，不是本轮实现。复制必须：
 | `framework/services/assistant` | 旧模型/候选 | 渐进拆成 AI Core |
 | `framework/services/memory` | 有界经历 | Memory 后端之一 |
 | `framework/services/affect` | 四维驱力/适应原型 | 接入 Affect/Drive service |
-| `framework/services/media` | 图像/PCM/显示边界 | Sensorimotor Adapter 之一 |
+| `framework/services/media` | 已删除（2026-11-29）：只有假后端的可选采集接口 | Sensorimotor 另行实现，不复用它 |
 | `platform/linux` | Linux baseline | 扩展 Full profile |
 | `platform/zephyr` | MCU baseline | 实现 Core-Lite |
 | `platform/windows` | 尚不存在 | 独立平台批次 |

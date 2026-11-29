@@ -926,12 +926,9 @@
       ],
       "first_batch": "R09",
       "migration_action": "extract",
-      "status": "in_progress",
-      "constraints": "单全局配置；图像/PCM 参数、驱动/网络发布拆分，保留清理失败回归。 R09接口面已迁（独立可选/权限门/生命周期/取消不复活/失败显式+假后端）；真AV后端随板级批。",
-      "target_paths": [
-        "framework/services/media/media.c",
-        "framework/include/entelea/media.h"
-      ],
+      "status": "deferred",
+      "constraints": "单全局配置；图像/PCM 参数、驱动/网络发布拆分，保留清理失败回归。R09 曾迁入按图像/PCM/显示分类的可选采集接口（只有假后端，真 AV 后端未接入）；owner 2026-11-29 决定删除该接口面，Sensorimotor 另行实现、不复用它。旧 av.c 源项保留为参考，待 Sensorimotor 的外感受输入合同冻结后再定迁入方式；本资产在此之前为 deferred。",
+      "target_paths": [],
       "verification": {
         "state": "not_run",
         "evidence_paths": [

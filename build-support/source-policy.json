@@ -40,7 +40,7 @@
     "framework/services/net/queue.c",
     "framework/services/assistant/assistant.c",
     "framework/services/assistant/model.c",
-    "framework/services/media/media.c",
+
     "framework/services/memory/memory.c",
     "framework/services/affect/affect.c",
     "framework/services/delivery/delivery.c",
@@ -76,7 +76,7 @@
     "platform/linux/tests/netmon_concurrency.c",
     "platform/linux/tests/principal_concurrency.c",
     "platform/zephyr/tests/assist/src/main.c",
-    "platform/zephyr/tests/media/src/main.c",
+
     "platform/zephyr/tests/memory/src/main.c",
     "platform/zephyr/tests/affect/src/main.c",
     "platform/zephyr/tests/affect/src/cold_start.c",
