@@ -235,6 +235,31 @@ R13 保持 pending。
   不随文件丢弃。`source-policy.json` 已摘除三个对应条目，Linux LLD 映射同步。
   Zephyr 侧 `https_chat.{c,h}` 与 `hw_cloud_chat/CMakeLists.txt` 里“与
   `platform/linux/https_chat` 同合同”的注释随该批改写。
+- 板级云/Wi-Fi 诊断删除（2026-11-29，owner 决定）：删除 11 个文件——
+  `platform/zephyr/apps/hw_cloud_chat/`（5 个）、`platform/zephyr/apps/hw_wifi_netmon/`
+  （4 个）、`platform/zephyr/wifi_credentials.h`、`platform/linux/tests/p4c2.c`。
+  两个 app 是旧云端伴侣与网络闸的板级装配面：凭据经串口明文注入（P4C1/P4C2），
+  新架构的设备凭据走 SecretBroker/Zenoh 配对，设备间通信走 Zenoh，均不再需要。
+  它们此前是 `platform/zephyr/https_chat.c` 的唯一编译方。
+  **保留并标为待重构（6 个）**：`platform/https_json.h`、`platform/https_time.h`、
+  `platform/zephyr/https_chat.{c,h}`、`platform/zephyr/ca_roots.{c,decl.h}`。
+  保留理由：新架构的 Model transport 走 DeepSeek Chat Completions（HTTPS+JSON），
+  而 Zephyr 自带的 `lib/utils/json.c` 词法器不校验字符串内 UTF-8、未转义控制字符
+  与 `\u` 代理项配对，`https_json.h` 会拒绝这三类（模型输出是不可信输入）。
+  `https_chat.c` 保留作新传输层的起点。**这 6 个文件当前没有任何目标编译**，
+  文件头已加 `REFACTOR PENDING` 标注并列出待办（可插拔 transport、改用 Zephyr
+  `http_client`、信任根来源与轮换、独立测试）。`platform/https_http.h` 不在本批
+  清单内，仅因 `https_chat.c` 仍 include 它而保留，随该重构删除（Zephyr 自带的
+  nodejs `http-parser` 移植覆盖其全部能力）。
+  二次确认记录：首批建议曾把三个 `platform/https_*.h` 一并列为删除；owner 指出
+  HTTP 文件与云端模型调用有关，复核后更正。
+  配套：`source-policy.json` 摘除 3 个条目；`build-support/README.md` 烧录前擦除
+  适用镜像由 5 个改为 3 个；`boot_steps.h`、`apps/minimal/prj.conf` 注释、网络
+  合同三条 app 行为条款、通信与 Zephyr LLD、资源预算表同步（测量数字保留为历史）。
+  上文 P17/P21 引用的 `platform/zephyr/apps/hw_cloud_chat/main.c` 行号指向已删文件，
+  结论本身不变（当时产品镜像没有设备身份密钥、没有板端推理）。
+  `tf_probe`（板级 dts 注释的 SDMMC 引脚对拍验证工具）与 `platform/secure_zero.h`
+  按同日决定保留。
 - 未测与边界：
   1. `build-support/build-c5-firmware.sh` 未运行（它会对 IDF 副本执行 patch-idf，并覆盖产物与 sha256）；
      仅路径已改，需授权后再执行。
@@ -301,8 +326,9 @@ R13 保持 pending。
 1. 阈值方案 §5 运行时堆余量、§6 事件丢弃判定、§2 停止路径时间戳打印的落地。
 2. 引导程序未定型：`Kconfig.sysbuild` 缺省 MCUboot，`image.cmake` 仅在
    simple-boot 下生效，应用目录没有 sysbuild 文件。
-3. estop 仅在 `minimal` 的 overlay 绑定；`hw_flash_persist`、`hw_wifi_netmon`
-   未链接启动保护。
+3. estop 仅在 `minimal` 的 overlay 绑定；`hw_flash_persist` 未链接启动保护。
+   （原同列的 `hw_wifi_netmon` 已于 2026-11-29 删除；该项对 `hw_flash_persist`
+   仍未闭合。）
 4. `tests/contracts/main.c` 第 273、274、278 行的断言不经过框架代码；21 个
    公共函数没有测试直接调用。
 

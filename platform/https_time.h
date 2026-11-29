@@ -2,6 +2,13 @@
 #ifndef ENTELEA_HTTPS_TIME_H
 #define ENTELEA_HTTPS_TIME_H
 
+/* REFACTOR PENDING (owner decision 2026-11-29). Kept as a generic bounded
+ * timer that also refuses a clock that moves backwards. Not compiled by any
+ * target today; platform/https_http.h (its only other user besides
+ * https_json/https_chat) is still present only because
+ * platform/zephyr/https_chat.c includes it and goes with that refactor.
+ */
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <entelea/result.h>

@@ -27,9 +27,10 @@ extern const entelea_boot_step_t
  * true = do not start business, keep outputs at the safe initial state, feed
  * the watchdog continuously (exit only via POR). On such a boot the executor
  * has already run only the steps flagged ENTELEA_BOOT_STEP_SAFE_STATE.
- * Business board images must link the guard: minimal, hw_cloud_chat and
- * hw_factory_intake do; hw_flash_persist and hw_wifi_netmon currently do not
- * (open item, see docs/rf1-validation.md). */
+ * Business board images must link the guard: minimal and
+ * hw_factory_intake do; hw_flash_persist currently does not
+ * (open item, see docs/rf1-validation.md; hw_wifi_netmon, which also did
+ * not, was removed on 2026-11-29). */
 bool
 entelea_platform_guard_bootguard(void);
 bool

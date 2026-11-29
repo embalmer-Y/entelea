@@ -2,7 +2,8 @@
 #ifndef ENTELEA_CA_ROOTS_DECL_H
 #define ENTELEA_CA_ROOTS_DECL_H
 
-/* Embedded trust roots from ca_roots.c, consumed by the on-board https_chat. */
+/* Embedded trust roots from ca_roots.c, consumed by the on-board https_chat
+ * (REFACTOR PENDING, see ca_roots.c). */
 #include <stddef.h>
 
 extern const char *const entelea_ca_roots[];

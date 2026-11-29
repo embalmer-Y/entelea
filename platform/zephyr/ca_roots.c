@@ -1,4 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/* REFACTOR PENDING (owner decision 2026-11-29). Kept only because
+ * platform/zephyr/https_chat.c includes ca_roots_decl.h; not compiled by any
+ * target today. A fixed root set compiled into the image cannot be rotated
+ * without a firmware update and cannot be scoped per endpoint. The trust
+ * store for the new Model transport is undecided and belongs with the
+ * SecretBroker / outbound-policy design.
+ */
 /* r15 on-board TLS trust roots (embedded surface; the board has no CA bundle
  * filesystem).
  * Root selection: the peer chain measured in the F-2 host-side real-cloud run

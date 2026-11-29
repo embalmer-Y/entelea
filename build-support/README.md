@@ -95,8 +95,9 @@ nanopb 生成步骤由 `#!/usr/bin/env python3` 启动的包装脚本执行，�
   esptool --chip esp32p4 -p <端口> erase-region 0x120000 0x100000
   ```
 
-- 适用范围：五个产品镜像（`minimal`、`hw_flash_persist`、`hw_wifi_netmon`、
-  `hw_factory_intake`、`hw_cloud_chat`）。不碰存储分区的测试镜像不需要。
+- 适用范围：三个镜像（`minimal`、`hw_flash_persist`、
+  `hw_factory_intake`）。不碰存储分区的测试镜像不需要。
+  （原 `hw_wifi_netmon`、`hw_cloud_chat` 已于 2026-11-29 删除。）
   工厂闸的板级阶段已带这一步。
 - 擦除会清掉设备上的持久状态：试用与稳定集、模型日额、审计环、信任表、配置
   与包槽。需要保留时先读回到仓库之外再擦。

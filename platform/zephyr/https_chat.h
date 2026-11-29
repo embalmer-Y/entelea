@@ -2,11 +2,14 @@
 #ifndef ENTELEA_HTTPS_CHAT_ZEPHYR_H
 #define ENTELEA_HTTPS_CHAT_ZEPHYR_H
 
-/* r15 on-board model transport (same contract as platform/linux/https_chat.h;
- * the MCU-side port after the F-2 host-side loop closed. Differences: CA = an
- * embedded root array (the board has no filesystem), socket = Zephyr POSIX,
- * RNG = Zephyr mbedtls module PSA). Credentials are injected by the caller
- * (P4C2 serial protocol); they are never written to disk or logged. */
+/* r15 on-board model transport (it shared its contract with
+ * platform/linux/https_chat.h, removed on 2026-11-29; see the REFACTOR
+ * PENDING note in https_chat.c). Differences: CA = an embedded root array
+ * (the board has no filesystem), socket = Zephyr POSIX, RNG = Zephyr mbedtls
+ * module PSA. Credentials were injected by the caller over the P4C2 serial
+ * protocol, which was removed with the board apps; the replacement credential
+ * path (SecretBroker / Zenoh pairing) is not designed yet. They are never
+ * written to disk or logged. */
 
 #include <stddef.h>
 #include <stdint.h>

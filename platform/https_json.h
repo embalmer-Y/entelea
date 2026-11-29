@@ -2,6 +2,15 @@
 #ifndef ENTELEA_HTTPS_JSON_H
 #define ENTELEA_HTTPS_JSON_H
 
+/* REFACTOR PENDING (owner decision 2026-11-29). Kept for one reason: unlike
+ * Zephyr's lib/utils/json.c lexer, https_json_decode_string rejects invalid
+ * UTF-8, unescaped control characters and unpaired \u surrogates, which
+ * matters because model output is untrusted input. Not compiled by any target
+ * today. Before reuse: give it standalone tests, and decide whether the new
+ * Model transport uses this code or a library on Linux/Windows (no library
+ * chosen there yet). Depth is capped at 24; Zephyr's parser allows 64.
+ */
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>

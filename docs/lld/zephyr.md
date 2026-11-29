@@ -148,6 +148,8 @@ Working/Episodic/Semantic/Procedural/Affect/Audit/Artifact 分域；MCU 可选�
 | 责任 | 当前路径 |
 | --- | --- |
 | boot/safety/WDT | supervision、safety、`platform/zephyr/boot_steps.c` |
+| 板级镜像 | `minimal`、`hw_flash_persist`、`hw_factory_intake`、`tf_probe`（`hw_wifi_netmon`、`hw_cloud_chat` 已于 2026-11-29 删除） |
+| Model transport | `platform/zephyr/https_chat.c`、`ca_roots`、`platform/https_{json,time}.h`：待重构，当前无目标编译 |
 | clock/flash/provision | `platform/zephyr/{clock,flash_store,guard_*}.c`、apps |
 | WAMR/package | `framework/services/package/wasm_host.c`、zephyr wasm tests |
 | Lua feasibility | `lua_contract`/`lua_feasibility` 与 `tests/lua_vm` |

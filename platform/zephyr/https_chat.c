@@ -1,14 +1,25 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/* REFACTOR PENDING (owner decision 2026-11-29). This file is kept as the
+ * starting point for the new Model transport and is NOT currently compiled by
+ * any target: platform/linux/https_chat.c and the two board apps that linked
+ * this file (hw_cloud_chat, hw_wifi_netmon) were removed the same day.
+ * Known work before it can be reused: it is written as one synchronous
+ * request for a single app rather than a pluggable entelea_model_transport_t;
+ * the response is buffered whole via platform/https_http.h instead of using
+ * Zephyr's http_client; trust roots are the fixed set in ca_roots.c with no
+ * rotation path; and the "same contract as platform/linux/https_chat.c"
+ * statement below is historical. See docs/rf1-validation.md.
+ */
 /* r15 on-board model transport, real implementation (platform/zephyr assembly
- * surface; the framework has no network stack). Same contract as
- * platform/linux/https_chat.c. Porting differences (all other lines are
- * identical): socket = getaddrinfo + Zephyr POSIX, CA = embedded root array,
- * BIO = self-managed fd callbacks, clock = k_uptime_get. All F-2 refinements
- * are kept: value-aware JSON key lookup (the model may write a literal
- * "content": inside reasoning text), TLS 1.3 ticket read continuation,
- * SO_RCVTIMEO 1 s time slices plus an overall deadline, status code on the
- * first line (401/403 -> E_PERM, 429 -> E_BUSY), and explicit truncation
- * (-2/-3 -> E_RANGE, never reported as success). */
+ * surface; the framework has no network stack). It shared its contract with
+ * platform/linux/https_chat.c, which was removed on 2026-11-29. Porting
+ * differences (all other lines were identical): socket = getaddrinfo + Zephyr
+ * POSIX, CA = embedded root array, BIO = self-managed fd callbacks, clock =
+ * k_uptime_get. All F-2 refinements are kept: value-aware JSON key lookup
+ * (the model may write a literal "content": inside reasoning text), TLS 1.3
+ * ticket read continuation, SO_RCVTIMEO 1 s time slices plus an overall
+ * deadline, status code on the first line (401/403 -> E_PERM, 429 -> E_BUSY),
+ * and explicit truncation (-2/-3 -> E_RANGE, never reported as success). */
 #include <errno.h>
 #include <string.h>
 #include <zephyr/kernel.h>
