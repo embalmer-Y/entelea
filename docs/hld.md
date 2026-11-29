@@ -317,15 +317,15 @@ device.update/rollback()
 | 服务 | 责任 | 现树可复用基础 |
 | --- | --- | --- |
 | App Manager | 安装、运行、停止、权限、试用、回滚 | package、Wasm、delivery |
-| Communication | Zenoh、状态、任务、回执、重连 | net、依赖状态 |
+| Communication | Zenoh、状态、任务、回执、重连 | 从零实现（旧 net/依赖状态已删除） |
 | Storage | config、KV、对象、产物、审计 | storage/config |
 | Memory | 工作记忆、经历、检索、删除、来源 | memory |
-| Cognitive State | Workspace、Attention、World Model、Prediction Error | assistant + 新接口 |
+| Cognitive State | Workspace、Attention、World Model、Prediction Error | 从零实现（旧 assistant 已删除） |
 | Affect/Drive | bounded valence/arousal/urgency/内感受调制 | affect/adaptation |
 | Sensorimotor | sample/state/prediction/feedback/effector closed loop | 从零实现（旧 media 接口已删除；safety/capability 的输出路径可复用） |
 | Update | 验签、A/B、stable/rollback | package/delivery |
-| Capability | 真实设备接口、实例、健康 | capability |
-| Resource | CPU/内存/功耗/模型/Factory 配额 | resource/guard |
+| Capability | 真实设备接口、实例、健康 | 从零实现（旧 capability/desc 已删除；perm.c 暂留待替换） |
+| Resource | CPU/内存/功耗/模型/Factory 配额 | 从零实现（旧 resource 只做电流预算，已删除）；guard 的日额与风暴闩锁可复用 |
 | Safety Gateway | 输出状态、限幅、停止、驱动提交 | safety |
 | Factory | 数字设计、构建、验证、workcell 提交 | factory/forge |
 
@@ -677,16 +677,19 @@ E5/E6 是长期目标，不是本轮实现。复制必须：
 
 | 现有模块 | v5 角色 | 迁移原则 |
 | --- | --- | --- |
-| `framework/common` | 公共类型与协议原语 | 保留 |
+| `framework/common` | 公共类型与协议原语（time、action、cbor、sha256） | 保留 |
 | `framework/runtime/supervision` | DeviceState/故障底座 | 暴露给 AI Core |
 | `framework/execution/safety` | Safety Plane | 保持独立 |
-| `framework/execution/capability` | Capability Registry | 扩展 file/process/tool |
-| `framework/execution/task` | Action state/receipt | 接入 Action Broker |
+| `framework/execution/capability` | `perm.c` 暂留：`delivery`/`wasm_host` 的权限检查仍依赖它 | 待 `control/` 身份与能力模型落地、产品路径换接后删除重写 |
+| `framework/execution/task` | 已删除（2026-11-29）：旧 task 状态机与 `common/action.c` 重复 | Action Broker 从零实现 |
+| `framework/execution/resource` | 已删除（2026-11-29）：只做电流预算 | 多资源配额从零实现 |
 | `framework/services/package` | App runtime/package | 接入 App Manager |
 | `framework/services/delivery` | candidate/stable | 接入 Update Manager |
-| `framework/services/net` | 依赖状态（队列已下沉到 common） | 增加 Zenoh adapter |
+| `framework/services/net` | 已删除（2026-11-29）：依赖状态并入 Communication | Communication 从零实现 |
+| `framework/common/queue.c` | 已删除（2026-11-29）：有界队列 | 随 Communication 重新实现 |
 | `framework/services/storage` | KV/meta/audit | 增加对象/产物后端 |
-| `framework/services/assistant` | 旧模型/候选 | 渐进拆成 AI Core |
+| `framework/services/assistant` | 已删除（2026-11-29）：旧辅助智能闭环与模型策略层 | AI Core 从零实现 |
+| `platform/{,zephyr/}https_*` | 已删除（2026-11-29）：手写 HTTP/JSON 解析与板端 TLS 传输 | Model transport 随 AI Core 重新实现 |
 | `framework/services/memory` | 有界经历 | Memory 后端之一 |
 | `framework/services/affect` | 四维驱力/适应原型 | 接入 Affect/Drive service |
 | `framework/services/media` | 已删除（2026-11-29）：只有假后端的可选采集接口 | Sensorimotor 另行实现，不复用它 |

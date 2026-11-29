@@ -26,7 +26,7 @@ R13 保持 pending。
 | # | 原反例及受影响调用链 | 处理与直接证据 | 范围 |
 |---|---|---|---|
 | 1 | principal 解绑后复用槽，旧副本或字段不匹配的句柄仍可判权或解绑新主体 | 绑定代数、退役和同步；[R04 测试](../platform/zephyr/tests/r04/src/main.c)测过期、穷尽与消息权限 | 代数只在本次运行有效；C 层完全匹配的伪造仍会通过，见下 |
-| 2 | assistant 校验外设描述符后，以别名而非描述符绑定的 safety UID 输出 | 使用受检 `safety_uid`；[assist 测试](../platform/zephyr/tests/assist/src/main.c)验证另一同名通道未被驱动 | `safety_commit` 本身不检查 principal |
+| 2 | assistant 校验外设描述符后，以别名而非描述符绑定的 safety UID 输出 | （历史）原修复经 assist 测试验证；**该测试与 assistant 已于 2026-11-29 删除，本条目前在树内无验证**，待 Action Broker/AI Core 重新实现时重写负例 | `safety_commit` 本身不检查 principal；安全通道与提交机制仍在 |
 | 3 | estop 强停写失败仅停喂 WDT，`clear_fault` 仍能恢复输出 | 升级全局失败并阻止清除；[PWM 测试](../platform/zephyr/tests/safety/src/pwm_real.c)注入强停失败 | 假设备不能证明物理停止 |
 | 4 | 时钟回退被夹到旧值后仍被当作可知，另一通道速率门放行 | 以不可知拒绝提交；[safety 测试](../platform/zephyr/tests/safety/src/main.c)覆盖回退与速率基准 | 真实时钟和 ISR 随机交错未穷尽 |
 | 5 | KV 满页重启后压实先擦含其他 App 唯一记录的页，数据丢失 | 重启保持活动满页；先读取并确认活动页拥有全部待保留记录，否则拒绝擦除；[store 测试](../platform/zephyr/tests/store/src/main.c)覆盖满页、唯一目标页和故障 | 非安全布局返回 `E_STATE`；维护恢复尚未定义 |
@@ -35,11 +35,11 @@ R13 保持 pending。
 | 8 | Wasm 调用者可替换实例 principal；宽返回类型有单槽缓冲越界风险 | 装载时绑定主体并检查导出 ABI；[Wasm 测试](../platform/zephyr/tests/wasm/src/main.c)测换主体和参数/返回类型 | 试用确认权限已与运行时 natives 授权取交集（WP2）；稳定集准入见下。 |
 | 9 | 待确认包可执行；展示字段与确认、装载无关联；诊断自确认冒充用户 | 候选槽在装载/调用时核对状态和摘要，确认核对字段与纪元；[Wasm 测试](../platform/zephyr/tests/wasm/src/main.c)、[试用测试](../platform/zephyr/tests/delivery/src/main.c)覆盖待确认、改字节、过期确认和恢复 | **部分修复**：摘要由设备计算、授权与步数已绑定（WP2）；非候选槽及 `trial_end` 后的稳定集准入（D-E）未实施，纯计算仍可执行但无 natives 权限；串行存储假设下的并发改槽未证明。API 不验证真实用户身份/交互，诊断自动确认不是用户验收 |
 | 10 | Forge 组装的 `spin(N)` 在 `N>=1` 死循环，SDK 工厂隔离/预算不符合承诺 | 独立 Forge 工作区修正生成循环并用真实 Wasm 执行、限额负测；当前 WAMR 回归覆盖指令配额 | **部分修复**：该工作区非 Git 仓库、无独立提交锚点；产品隔离、外发限制和 SDK 精确 token 硬上限未证明；SDK 直产替换为确定性组装的方向仍需确认 |
-| 11 | 每次模型请求仅计一次却可多次传输；未知 I/O 自动重试；云诊断绕过门；时间窗/冷却失效；HTTPS 等待读取无总预算 | 每次尝试单独过门，仅 `E_NOT_SENT` 自动重试；云诊断接入模型门；修复时间回退、零时刻、冷却及读写共享预算；[assist](../platform/zephyr/tests/assist/src/main.c)、[D12](../platform/zephyr/tests/guard/src/main.c)与离线 HTTPS 故障测试 | 同步 DNS、连接及 TLS 后端内部仍可能阻塞，不能称端到端硬截止；200 次/日已由 WP4a 实现（持久预留，见下） |
+| 11 | 每次模型请求仅计一次却可多次传输；未知 I/O 自动重试；云诊断绕过门；时间窗/冷却失效；HTTPS 等待读取无总预算 | 每次尝试单独过门，仅 `E_NOT_SENT` 自动重试；云诊断接入模型门；修复时间回退、零时刻、冷却及读写共享预算；[D12](../platform/zephyr/tests/guard/src/main.c)；原 assist 测试与 HTTPS 传输已于 2026-11-29 删除，其中“重试逐次过门”目前在树内只由 guard 测试间接覆盖，模型传输侧的验证待 AI Core 重新实现 | 同步 DNS、连接及 TLS 后端内部仍可能阻塞，不能称端到端硬截止；200 次/日已由 WP4a 实现（持久预留，见下） |
 | 12 | 复位风暴第 3 次未停，retained RAM 失败被忽略；业务镜像用弱桩或忽略 SAFE-HALT | 更正阈值、故障保守处理，并将保护装入对应镜像；[bootguard 测试](../platform/zephyr/tests/guard/src/bootguard.c)注入读写/复位原因故障 | 连续异常复位不是“一小时内三次”；当前源码的物理复位与 retained RAM 未在真机验证 |
 | 13 | WAMR `register_natives` 返回 `false` 仍报告成功 | 按 bool 检查；[Wasm 测试](../platform/zephyr/tests/wasm/src/main.c)注入注册失败 | 生产与测试初始化路径应保持一致 |
-| 14 | 带 deadline 的任务在启动前时钟失败仍进入 RUNNING | 未知时钟拒绝启动；[R04 测试](../platform/zephyr/tests/r04/src/main.c)复现后验证 | 已运行任务的实际效果不因取消而撤回 |
-| 15 | 网络队列 256 字节帧经 `uint8_t` 长度回调截成零 | sink 长度改 `uint32_t`；[net 测试](../platform/zephyr/tests/net/src/main.c)验证长帧 | 公开 C 回调签名/ABI 改变，调用方需重编译；sink 无回执，不证明远端送达 |
+| 14 | 带 deadline 的任务在启动前时钟失败仍进入 RUNNING | （历史）原修复经 R04 测试验证；**任务状态机与该测试已于 2026-11-29 删除**，规则本身仍是 Action Broker 的合同（时钟不可知时拒绝受理/开始），待其实现时重写负例 | 已运行任务的实际效果不因取消而撤回 |
+| 15 | 网络队列 256 字节帧经 `uint8_t` 长度回调截成零 | （历史）原修复经 net 测试验证；**网络队列与该测试已于 2026-11-29 删除**，Communication 重新实现时须保持“长度字段不窄于帧上限” | 公开 C 回调签名/ABI 改变，调用方需重编译；sink 无回执，不证明远端送达 |
 | 16 | 媒体采集中重绑覆盖旧后端，旧采集无法停止 | 采集中拒绝重绑；[media 测试](../platform/zephyr/tests/media/src/main.c)验证旧后端仍可停止 | 真实媒体后端未实现/验证 |
 | 17 | 墓碑仅按时间戳过滤，删除后相同时间戳的新写入被吞 | 加写入顺序；[memory 测试](../platform/zephyr/tests/memory/src/main.c)覆盖新旧顺序 | 经历链仍仅在 RAM，不具断电恢复 |
 | 18 | affect 中位初值仅测试重置后生效，生产冷启动为零 | 生产静态初值与合同一致；[非测试构建用例](../platform/zephyr/tests/affect/src/cold_start.c)覆盖冷启动 | 非长期体验验收 |
@@ -302,6 +302,42 @@ R13 保持 pending。
   - `netmon`（依赖状态机）与 `affect`（有界调制原型）保留不改；
     `memory`（RAM 有界链）保留待重构，方向是分层记忆与持久化，
     “写入需同意”“删除用墓碑且派生面不复活”两条语义必须保持。
+- **按目标架构清理（2026-11-29，owner 原则）**：owner 明确——只保留未来架构里有同名同职责
+  模块的代码；不因“将来也许用得上”而保留；名字相同但结构不同的也删除重写，
+  以免后续开发被现有结构带偏。据此推翻此前几批“保留待重构”的结论，分两次提交：
+  - **删除旧 HTTPS 传输与解析（提交 `e9e9b24`，8 个文件）**：`platform/{https_http,https_json,
+    https_time,secure_zero}.h`、`platform/zephyr/https_chat.{c,h}`、`ca_roots.{c,decl.h}`。
+    `https_json.h` 对非法 UTF-8/未转义控制字符/孤立代理项的拒绝是**对新 Model transport 的
+    要求**，不是保留这份文件的理由；信任根固定编译进镜像的问题随该工作处理。
+  - **删除 queue / netmon / assistant / model / task / desc / resource（提交见下，30 个文件）**：
+    `framework/common/queue.c` 与 `entelea/queue.h`（上周才由 net 下沉到 common，一并删除）、
+    `framework/services/net/`（含 `entelea/netmon.h`）、`framework/services/assistant/`
+    （含 `entelea/{assistant,model}.h`）、`framework/execution/task/`（含 `task.h`）、
+    `execution/capability/desc.c` 与 `capability.h`、`execution/resource/`（含 `resource.h`），
+    以及测试 `tests/{assist,r04,net}/`、`platform/linux/tests/{netmon_concurrency,
+    principal_concurrency}.c`、`run-principal-concurrency.sh`、`platform/linux/net_observer.h`。
+    依据：`task.c` 与 `common/action.c` 是同一状态机的两份实现；`principal.h` 是写死的
+    10×6 位图加 4 个主体槽，无法表达目标架构的身份与能力；`resource` 只做电流预算；
+    `assistant` 的目标位置是 `ai_core/`；目标目录的 `common/` 下没有队列。
+  - **保留并说明理由（非“将来会用到”）**：`execution/safety/`（目标目录有同名模块、
+    唯一受保护输出路径、四个产品镜像链接、有真机与仿真记录）、`runtime/supervision/`
+    （HLD 明确保留）、`common/{time,action,cbor,sha256}.c`。
+  - **`perm.c` + `principal.h` 暂留，标为待替换、不得扩展**：`delivery.c` 与 `wasm_host.c`
+    的试用授权仍调用 `entelea_perm_check`/`entelea_perm_parse_list`，`hw_factory_intake`
+    是唯一链接它的产品镜像。现在删除会使产品镜像失去全部 App 权限检查（WP2 的基础），
+    因此保留到 `control/` 的身份与能力模型落地、产品路径换接之后。
+  - **证据影响（如实）**：随测试删除，反例 #2（别名绑定的 safety UID）、#11 的模型传输侧
+    （重试逐次过门）、#14（时钟不可知拒绝启动）、#15（帧长度字段宽度）目前在树内没有验证；
+    上表已逐条标注。其中 #2、#11 测的是**保留下来的** safety/guard 行为，新模块实现时
+    必须重写这些负例。
+  - **台账**：`N-CAPABILITY`、`N-RESOURCE`、`N-TASK`、`N-DEPENDENCY`、`N-CONTEXT`、
+    `N-DELIBERATION` 六个新实现资产改为 `deferred` 并清空目标路径，约束里写明目标位置；
+    旧树 `net/{cmd,lease,linkmon}.c`、`periph/desc.c`、`power/{budget,slots}.c` 六个源项
+    的迁移目标全部消失，退回 `pending_review`；`hal/perm.c` 源项的迁移目标去掉已删的
+    R04 测试，`perm.c`/`principal.h` 仍在。
+  - **现状**：仓库内目前没有 Action Broker、任务、资源配额、能力目录、设备间通信、
+    依赖状态、认知/模型调用、HTTPS 传输、有界队列、媒体采集。`tests/r13` 去掉了对应的
+    代表性断言。
 - 未测与边界：
   1. `build-support/build-c5-firmware.sh` 未运行（它会对 IDF 副本执行 patch-idf，并覆盖产物与 sha256）；
      仅路径已改，需授权后再执行。

@@ -565,8 +565,7 @@ Action Broker。
 
 | 当前模块 | 在 AI Core 中的角色 | 迁移 |
 | --- | --- | --- |
-| `assistant.c` | 16 条 context + trigger 候选 | 拆为 Workspace/Trigger/Fast interface |
-| `model.c` | 慢环模型适配原型 | 统一 ModelAdapter/health/budget |
+| `assistant.c`、`model.c` | 已删除（2026-11-29）：旧辅助智能闭环与模型策略层 | AI Core 与 ModelAdapter 从零实现，不复用旧代码 |
 | `memory.c` | episode RAM 原型 | 多记忆 facade 后端之一 |
 | `affect.c` | 单 writer internal state | Affect/Drive service 原型 |
 | `task.c` + Action | 计划执行/Receipt | 接入 PlanExecutor |
@@ -638,7 +637,7 @@ Action Broker。
 | 项目 | 状态 | 证据 |
 | --- | --- | --- |
 | 详细 LLD | 已完成 | 本文 |
-| 现有 context/model/candidate 原型 | 部分基础 | `framework/services/assistant/` |
+| 现有 context/model/candidate 原型 | 已删除（2026-11-29） | 原 `framework/services/assistant/`；AI Core 从零实现 |
 | Action 状态合同 | 首批已实现 | `framework/common/action.c` |
 | Workspace/Attention | 未开始 | 等 schema 与平台预算 |
 | Fast Loop | 未开始 | 可优先在 host 实验实现 |

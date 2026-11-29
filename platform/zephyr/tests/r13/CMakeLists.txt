@@ -9,8 +9,6 @@ zephyr_include_directories(${ENTELEA_ROOT}/framework/include
 target_sources(app PRIVATE
   src/main.c
   ${ENTELEA_ROOT}/framework/services/config/config_matrix.c
-  ${ENTELEA_ROOT}/framework/services/assistant/assistant.c
-  ${ENTELEA_ROOT}/framework/services/net/netmon.c
   ${ENTELEA_ROOT}/framework/services/memory/memory.c
   ${ENTELEA_ROOT}/framework/services/affect/affect.c
   ${ENTELEA_ROOT}/framework/services/delivery/delivery.c
@@ -32,9 +30,6 @@ target_sources(app PRIVATE
   ${ENTELEA_ROOT}/framework/execution/safety/force.c
   ${ENTELEA_ROOT}/framework/execution/safety/drivers.c
   ${ENTELEA_ROOT}/framework/execution/capability/perm.c
-  ${ENTELEA_ROOT}/framework/execution/capability/desc.c
-  ${ENTELEA_ROOT}/framework/execution/resource/power.c
-  ${ENTELEA_ROOT}/framework/execution/task/task.c
   ${ENTELEA_ROOT}/framework/common/time.c
 )
 target_compile_definitions(app PRIVATE ENTELEA_TEST=1)

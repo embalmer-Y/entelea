@@ -267,7 +267,7 @@ purpose 查询 Episodic/Semantic/Artifact。查询不得一次拉取所有历史
 | --- | --- |
 | `framework/services/storage/` | 底层 domain/transaction port |
 | `framework/services/memory/memory.c` | Episodic RAM prototype |
-| `framework/services/assistant/assistant.c` | Working Memory/context prototype |
+| `framework/services/assistant/assistant.c` | 已删除（2026-11-29）：旧 Working Memory/context 原型，AI Core 从零实现 |
 | `framework/services/affect/affect.c` | Affect state/tag prototype |
 | package/delivery | Artifact/Update facts |
 | audit ring | Evidence 子域 |

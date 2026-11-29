@@ -186,7 +186,7 @@ private key 分域。Memory/Plan/日志只可记录 key id、digest 和操作结
 | 唯一 commit 路径 | `framework/execution/safety/commit.c` |
 | e-stop/system_fail | `framework/execution/safety/force.c` |
 | 产品驱动写点 | `framework/execution/safety/drivers.c` |
-| principal/capability | `framework/execution/capability/{perm,desc}.c` |
+| principal/capability | `framework/execution/capability/perm.c`（暂留；`desc.c` 已于 2026-11-29 删除，待 `control/` 落地后删除重写） |
 | WDT/boot/event | `framework/runtime/supervision/` |
 | trust/config/provision | `framework/services/storage/trust.c`、`config/` |
 | Action effect semantics | `framework/include/entelea/action.h` |

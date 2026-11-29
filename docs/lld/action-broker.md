@@ -206,12 +206,12 @@ CONFIRMED。预测误差是全局工作态和 Planner 的输入，但不能自�
 | Broker 子系统 | 当前机制 | 当前边界 |
 | --- | --- | --- |
 | Action/Receipt | `framework/include/entelea/action.h`、`framework/common/action.c` | 已有纯状态合同，未含完整请求面 |
-| identity/capability | `framework/execution/capability/{perm,desc}.c` | C 同址主体仅适合可信 native |
-| deadline/task | `framework/execution/task/task.c` | 有界表、惰性过期，未接入 Broker 实例 |
-| resource | `framework/execution/resource/power.c` | 当前仅验证功率预算；后续扩展多资源 |
+| identity/capability | `framework/execution/capability/perm.c`（暂留：`delivery`/`wasm_host` 仍依赖；`desc.c` 与 `capability.h` 已于 2026-11-29 删除） | 10×6 位图与 4 主体槽的结构不符合本 LLD，待 `control/` 落地后删除重写 |
+| deadline/task | 已删除（2026-11-29）：原 `framework/execution/task/task.c` | 与 `action.c` 重复；队列、预算、Adapter 由 Broker 从零实现 |
+| resource | 已删除（2026-11-29）：原 `framework/execution/resource/power.c` 只做电流预算 | CPU/内存/进程/模型/Factory 配额从零实现；guard 的日额与风暴闩锁可复用 |
 | safety | `framework/execution/safety/` | 真实输出最终提交，不能绕过 |
 | App | `framework/services/package/`、`delivery/` | 通过 Action Adapter 接入 |
-| network | `framework/services/net/` | pubq/sink 无控制送达确认，须新适配 |
+| network | 已删除（2026-11-29）：原 `framework/services/net/` 与 `common/queue.c` | Communication 从零实现；控制消息必须有送达回执 |
 | observability | `framework/runtime/supervision/events.c` | 提供事件基础，不是完整 Receipt ledger |
 
 ## 12. 负向测试

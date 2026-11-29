@@ -170,7 +170,7 @@ QueryPlane 要求观测/审计/证据/管理的独立 capability。默认输出�
 | --- | --- | --- |
 | volatile event | `framework/runtime/supervision/events.c` | 借用寿命、ISR 队列和 dropped count |
 | persistent audit | `framework/services/storage/audit.c` | 两页乒乓、异常写入、无 Actor Graph |
-| dependency network | `framework/services/net/netmon.c` | 只覆盖依赖状态观察 |
+| dependency network | 已删除（2026-11-29）：原 `framework/services/net/netmon.c` | 随 Communication 重新实现 |
 | Action receipt/source/effect | `framework/include/entelea/action.h` | 尚无统一 trace ledger |
 | trust/storage errors | storage/safety/config contracts | 只记录现有错误，不是证据图 |
 | Factory evidence | `factory/forge/` candidate/build outputs | 尚无统一 Evidence Store |

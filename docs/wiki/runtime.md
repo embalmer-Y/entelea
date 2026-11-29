@@ -27,10 +27,16 @@ WDT 时钟持续不可知会进入故障，`system_fail` 使新的巡检不再�
 
 ## principal 与能力
 
-[principal/能力合同](../../framework/execution/capability/contract.md)
-由可信宿主绑定具体权限表；模型输入和 App 整数不构成身份。能力描述符
-把可操作目标映射到实际安全通道，判权应使用真实类和实例，而不是
-仅比较上层的名字。
+[principal/权限合同](../../framework/execution/capability/contract.md)仍在：
+`perm.c` 由可信宿主绑定具体权限表，模型输入和 App 整数不构成身份；
+`delivery` 与 Wasm 宿主的试用授权仍依赖它。它是 10×6 位图加 4 个主体槽的
+旧结构，不符合目标架构（身份含 OWNER/DEVICE/AI_CORE/APP/TOOL/PEER 等，
+能力含 filesystem/process/network/tool），已标为待替换、不得扩展，
+待 `control/` 的身份与能力模型落地并换接产品路径后删除重写。
+
+外设描述符注册（`desc.c`）、任务状态机（`task.c`）与资源预算（`power.c`）
+已于 2026-11-29 删除：描述符与任务跟 Action Broker 重复，资源只做电流预算。
+对应的 R04 测试随之删除。
 
 句柄在解绑后失效：同一槽的 16 位代数耗尽后该槽本次运行退役，
 所有槽耗尽返回 `E_NOMEM`；句柄不能持久化或跨重启复用。试用确认的权限
@@ -45,6 +51,6 @@ WDT 时钟持续不可知会进入故障，`system_fail` 使新的巡检不再�
 电源请求在同一保护锁序内完成预算检查和安全提交，计账使用安全
 readback；它不是独立的物理电流测量。任务机区分 ACCEPTED、RUNNING
 和终态：取消不会撤回已发生的效果，`UNKNOWN` 的非幂等动作不可自动
-重试。带截止时间的任务在时钟不可知时拒绝受理或开始；已运行任务的
-效果仍由上层如实处理。接口与并发前提见
-[能力/资源/任务合同](../../framework/execution/capability/contract.md)。
+重试。带截止时间的任务在时钟不可知时拒绝受理或开始——该规则对
+Action Broker 仍然适用；原任务状态机已删除，接口前提见
+[权限合同](../../framework/execution/capability/contract.md)（仅 perm 部分）。

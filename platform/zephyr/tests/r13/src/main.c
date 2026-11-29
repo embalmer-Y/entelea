@@ -1,31 +1,26 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* R13 框架合同验收（native_sim 面）：配置矩阵自洽 + 已交付机制的关键
- * 合同跨面复验（监督/保护/存储/能力/任务/资源/网络/辅助/经历/
- * 情感/试用——每面一项代表性断言；硬件/产品验收归 owner 闸）。
- * 媒体面已于 2026-11-29 删除：Sensorimotor 将另行实现，不复用旧媒体接口。 */
+ * 合同跨面复验（监督/保护/存储/权限/经历/情感/试用——每面一项代表性断言；
+ * 硬件/产品验收归 owner 闸）。
+ * 2026-11-29：媒体、任务、网络依赖状态、辅助智能四个面已按 owner 决定删除
+ * （Sensorimotor、Action Broker、Communication、AI Core 均重新实现，不复用旧代码），
+ * 对应的代表性断言随之移除；新模块实现时须重新补上跨面复验。 */
 #include <string.h>
 #include <zephyr/ztest.h>
 #include <entelea/affect.h>
 #include <entelea/appstore.h>
-#include <entelea/assistant.h>
 #include <entelea/config_matrix.h>
 #include <entelea/delivery.h>
 #include <entelea/memory.h>
-#include <entelea/netmon.h>
 #include <entelea/principal.h>
-#include <entelea/resource.h>
 #include <entelea/safety.h>
 #include <entelea/supervision.h>
-#include <entelea/task.h>
 
 static void *
 r13_setup(void)
 {
 	entelea_safety_test_reset();
 	entelea_perm_test_reset();
-	entelea_task_test_reset();
-	entelea_power_test_reset();
-	entelea_net_test_reset();
 	entelea_mem_test_reset();
 	entelea_affect_test_reset();
 	entelea_trial_test_reset();
@@ -72,38 +67,6 @@ ZTEST(framework_r13, test_cross_mechanism_contract_representative)
 					 ENTELEA_PERM_GPIO, ENTELEA_PERM_WRITE,
 					 0),
 		      ENTELEA_E_PERM, "R04 域外句柄");
-
-	/* R04 任务：取消效果域。 */
-	entelea_perm_table_t t;
-
-	entelea_perm_table_init(&t);
-	entelea_principal_t ctx;
-
-	zassert_equal(entelea_principal_bind(&ctx, 1, &t), ENTELEA_OK);
-	entelea_task_id_t id = 0;
-
-	zassert_equal(entelea_task_submit(ctx, "x", 1, 0, &id), ENTELEA_OK);
-	zassert_equal(entelea_task_start(ctx, id), ENTELEA_OK);
-	zassert_equal(entelea_task_cancel(ctx, id), ENTELEA_OK);
-	entelea_task_t out;
-
-	zassert_equal(entelea_task_get(id, &out), ENTELEA_OK);
-	zassert_equal(out.effect, ENTELEA_EFFECT_UNKNOWN,
-		      "R04 RUNNING 取消=UNKNOWN");
-
-	/* R06 网络：恢复防抖。 */
-	zassert_equal(entelea_dep_report(ENTELEA_DEP_MODEL, true, 1),
-		      ENTELEA_OK);
-	zassert_equal(entelea_dep_state(ENTELEA_DEP_MODEL),
-		      ENTELEA_DEP_DEGRADED, "R06 单次不恢复");
-	zassert_equal(entelea_dep_report(ENTELEA_DEP_MODEL, true, 2),
-		      ENTELEA_OK);
-	zassert_equal(entelea_dep_state(ENTELEA_DEP_MODEL), ENTELEA_DEP_UP);
-
-	/* R08 辅助：模型不可用停智能。 */
-	zassert_equal(entelea_dep_report(ENTELEA_DEP_NET, false, 3),
-		      ENTELEA_OK);
-	zassert_false(entelea_assistant_available(), "R08 云停用");
 
 	/* R10 经历：无同意不保存。 */
 	entelea_mem_entry_t e;
