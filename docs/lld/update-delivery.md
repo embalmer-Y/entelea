@@ -15,7 +15,7 @@ affect 倾向或工程测试视为 owner 确认，也不直接启动 App。数�
 
 ```text
 慢环规划 -> stage/verify/compare candidate
-快环 -> 使用已确认 stable/active slot 的确定性 skill
+快环 -> 依据本地规则请求已准入版本的 App 操作
 Global Working State -> 兼容性、回滚风险、确认过期提示
                 |
                 v
@@ -119,7 +119,7 @@ trial/stable gate 查询当前摘要。包签名不包含权限时，权限和�
 
 ## 7. 时序、优先级与预算
 
-- 快环不等待更新下载；它仅消费已验证 active/stable skill。
+- 快环独立于更新下载，只向具备执行资格的 App 版本提交调用。
 - stage 受总字节、chunk、网络、存储和 deadline 限制，慢环后台执行。
 - 签名、回读和双副本提交在单个 slot 串行；并行 candidate 写必须先拒绝。
 - VERIFY/PROMOTE/REVOKE 不因安全优先级而获得预留；Safety 可立即关闭其
@@ -166,19 +166,6 @@ Memory 仅保存经过同意的更新摘要和已去敏的证据引用。
 - Secret 不写入 PackageDescriptor、Plan、Memory、audit 或错误文本。
 - candidate/stable/trial namespace 隔离；App KV 只在明确数据迁移策略下共享。
 
-## 11. 当前仓库机制映射
-
-| 责任 | 当前机制 | 边界 |
-| --- | --- | --- |
-| TSAP v2、stage/verify/activate | `framework/services/package/store.c` | 单一旧线格式不得擅改 |
-| 设备整包 digest | `entelea_pkg_file_digest` | 与签名、slot/candidate 绑定 |
-| WAMR 装载门 | `framework/services/package/wasm_host.c` | trial/stable 按摘要每次调用查询 |
-| trial/confirm/grant | `framework/services/delivery/delivery.c` | 用户身份/交互由可信调用方提供 |
-| stable/revoke | delivery 双副本 meta 记录 | 断电窗口未全部真机注入 |
-| 双副本/CRC/回读 | `framework/services/storage/{meta,kv}.c` | 不一致 fail-closed |
-| AI Core Action | `framework/include/entelea/action.h` | 当前无完整 Update Adapter |
-| Factory intake | `platform/zephyr/apps/hw_factory_intake/` | 设备候选 intake，不是产品交付 |
-
 ## 12. 负向测试
 
 - sign A/install B；declared digest 与设备计算、slot 或 manifest 不一致；
@@ -198,13 +185,13 @@ Memory 仅保存经过同意的更新摘要和已去敏的证据引用。
 - promote/revoke 的一致性采用双副本全字段比较，损坏不返回健康。
 - `effect=UNKNOWN` 的非幂等写入自动重试次数为 0；恢复只能经真实读取/核对。
 - 断电、损坏、slot 替换、epoch 耗尽和取消路径均有 deterministic tests。
-- 吞吐、确认超时和存储寿命阈值由 D12/D06/D10 冻结后量化，本文不猜测。
+- 按目标产品、负载和测量方法确认吞吐、确认超时和存储寿命阈值，本文不猜测。
 
 ## 14. 未决项
 
 1. Full profile candidate/stable 多槽布局与文件系统原子语义。
 2. 跨重启 trial 状态、数据迁移和用户可见回滚 UX。
-3. 旧固件格式兼容/只读、降级与不可逆维护迁移。
+3. 新基线后续固件的格式版本化、降级边界与不可逆维护迁移。
 4. 可信 owner confirmation transport、expiration 和多用户冲突。
 5. stable 权限/预算与 package signature 的长期绑定方案。
 6. 真实擦写、掉电、满盘和远程下载的平台阈值。
@@ -213,9 +200,6 @@ Memory 仅保存经过同意的更新摘要和已去敏的证据引用。
 
 | 项目 | 状态 |
 | --- | --- |
-| LLD | 已同步 |
-| TSAP/package | 已实现 |
-| trial/stable/gate | 部分实现；持久和真机边界未全验收 |
-| candidate 审计/Action Adapter | 未开始 |
-| Full profile update | 未开始 |
-| 跨重启维护恢复 | 未决，不能自动重置为空 |
+| LLD | 设计基线已保留 |
+| 新实现 | 未开始 |
+| 验证与所有者评审 | 未开始 |

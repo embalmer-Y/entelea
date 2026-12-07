@@ -60,9 +60,10 @@ immutable root / MCUboot / Secure Boot
  -> readback/attestation receipt
 ```
 
-身份至少区分 `OWNER / DEVICE / AI_CORE / APP / TOOL / PEER / FACTORY /
-BUILDER / WORKCELL`。名称与分层不自动授予 capability；Factory/peer 只是
-profile。复制的新设备必须生成唯一 key，不能复制父设备私钥或安全根。
+身份至少区分 `OWNER / DEVICE / AI_CORE / APP / PEER / FACTORY /
+BUILDER / WORKCELL`。名称与分层不自动授予 capability。App 操作沿用宿主绑定的
+实例主体，实际授权由本机策略裁决。Factory/peer 只是 profile。复制的新设备必须生成
+唯一 key，不能复制父设备私钥或安全根。
 
 ```text
 PrincipalBinding
@@ -153,7 +154,7 @@ sample(t, uncertainty)
 - Safety patrol/WDT 独立时基；连续盲时间达到冻结阈值后 fail-safe。
 - GPIO/PWM commit 是有界短临界区；普通 Action/Broker 不持有 IRQ/Safety
   lock 访问日志或网络。
-- readback 窗和停止时限按设备/负载/D12 冻结；本文不猜测数值。
+- readback 窗和停止时限按设备、负载和诊断数据确认；本文不猜测数值。
 - 快环丢普通预测帧可计数，但不能丢 stop/revoke/safety state transition。
 - affect/attention 不能抢占、延迟或抑制 Safety。
 
@@ -178,22 +179,6 @@ measurement 和受保护设备声明；attestation 不等于安全证明。
 SecretStore、TLS credential、owner approval token、Factory signer 与 device
 private key 分域。Memory/Plan/日志只可记录 key id、digest 和操作结果。
 
-## 12. 当前仓库机制映射
-
-| 责任 | 当前机制 |
-| --- | --- |
-| output state/channel/limits | `framework/execution/safety/channel.c` |
-| 唯一 commit 路径 | `framework/execution/safety/commit.c` |
-| e-stop/system_fail | `framework/execution/safety/force.c` |
-| 产品驱动写点 | `framework/execution/safety/drivers.c` |
-| principal/capability | `framework/execution/capability/perm.c`（暂留；`desc.c` 已于 2026-11-29 删除，待 `control/` 落地后删除重写） |
-| WDT/boot/event | `framework/runtime/supervision/` |
-| trust/config/provision | `framework/services/storage/trust.c`、`config/` |
-| Action effect semantics | `framework/include/entelea/action.h` |
-
-以上机制为底座，但生产 trust root、provisioning、attestation 和完整硬件验收
-尚未闭合。
-
 ## 13. 负向测试
 
 - 伪造 native principal、Wasm/Lua 输入 identity、解绑后旧 handle ABA；
@@ -212,14 +197,14 @@ private key 分域。Memory/Plan/日志只可记录 key id、digest 和操作结
 - 时钟未知、互锁、fault、latched/system fail 时非法输出成功次数为 0。
 - Broker/model/App/Factory/peer 无法读取私钥、清 root 或跳过 sign policy。
 - principal 旧 generation/跨设备伪造拒绝率 100%。
-- 停止延迟、slew、WDT、e-stop 和 readback 阈值按 D12 参考板实测冻结。
+- 停止延迟、slew、WDT、e-stop 和 readback 阈值以参考板诊断数据定标后确认。
 
 ## 15. 未决项
 
 1. Secure Boot/MCUboot、生产 root/provisioning 和平台 key storage 等级。
 2. Full platform 的 signer/attestation 服务、key rotation/revocation。
 3. 物理 readback 来源、容忍、freshness 和不能确认动作的产品处置。
-4. D12 参考板停止、唤醒、时钟、并发和长期阈值。
+4. 参考板停止、唤醒、时钟、并发和长期验收阈值。
 5. C native 是否/何时需要真正进程/VM 隔离，不能继续依赖可信同址。
 6. 复制设备 identity issuance、onboarding、数量与撤销流程。
 
@@ -227,10 +212,6 @@ private key 分域。Memory/Plan/日志只可记录 key id、digest 和操作结
 
 | 项目 | 状态 |
 | --- | --- |
-| LLD | 已同步 |
-| Safety channel/commit/force/driver | 部分实现；物理验收未完成 |
-| principal/capability | 部分实现；native 边界受限 |
-| trust/provision/storage | 部分实现 |
-| 生产 trust root/启动链 | 未闭合 |
-| device signing/attestation | 未实现 |
-| 物理停止与复制 identity | 未授权/未验收 |
+| LLD | 设计基线已保留 |
+| 新实现 | 未开始 |
+| 验证与所有者评审 | 未开始 |

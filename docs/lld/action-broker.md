@@ -21,7 +21,7 @@ Broker 不拥有且不可推导以下权威：生产私钥、用户确认、安�
 
 ```text
 快环 / Reactive                 慢环 / Deliberative
-  已缓存技能、局部估计            模型、世界模型、计划/反事实
+  本地规则、局部估计              模型、世界模型、计划/反事实
         \                           /
          \--- Global Working State-+- attention tags
                  v
@@ -60,8 +60,7 @@ Broker 不拥有且不可推导以下权威：生产私钥、用户确认、安�
 
 ## 4. 公共与扩展数据类型
 
-当前公共投影是 `entelea_action_request_t` 和
-`entelea_action_receipt_t`：
+AIC-1 公共合同定义请求与回执的最小逻辑类型：
 
 ```text
 ActionRequestV1
@@ -79,7 +78,7 @@ ActionReceiptV1
   source: source-id + kind
 ```
 
-完整 Broker 在兼容 V1 的同时使用独立版本化消息：
+完整 Broker 保持 V1 逻辑语义，并使用独立版本化消息：
 
 ```text
 ActionEnvelope
@@ -115,10 +114,14 @@ ActionEnvelope
 6. 核对风险级与确认/permit；确认必须绑定参数摘要、目标、预算和作用时段。
 7. 解析 Adapter；不存在返回 `UNSUPPORTED`，不能退到 shell 或泛化 I/O。
 8. 对有物理效果的动作建立预测/观察窗口并预填安全约束。
-9. 原子登记 `ACCEPTED`；只有受理完成后提交执行器。
-10. 写入审计；审计后端失败按模块契约降级或拒绝，不能伪造写入。
+9. 登记 `ACCEPTED`；AIC-3 可能产生副作用的请求按 §6.1 持久化后才对外确认受理。
+10. 写入审计；审计后端失败按模块契约降级或拒绝，不能伪造写入。审计和遥测均不替代回执账本。
 
 ## 6. Receipt 状态机
+
+受理建立 `ACCEPTED / PENDING / effect=NONE`；进入执行只允许 `ACCEPTED → RUNNING`。
+成功与失败只能由 `RUNNING` 到达。非法状态转换拒绝并保持原回执不变。
+非零截止时间必须携带有效时基；无截止时间采用全零表示。
 
 ```text
         +---- cancel (effect=NONE)
@@ -133,35 +136,44 @@ ActionEnvelope
 
 - `SUCCEEDED + result=OK` 是必要条件；执行器不能把其他错误声明为成功。
 - `FAILED` 必须携带非零且非 pending 的错误；可能已有效果时 effect=UNKNOWN。
-- `CANCELLED` 不撤销已发写入。ACCEPTED 取消可声明
-  `result=OK/effect=NONE`，RUNNING 取消的 result 可为 OK 但
-  `effect=UNKNOWN`；只有独立 readback/rollback receipt 才可把 effect 改为 NONE
-  或 CONFIRMED。
-- 任一终态不可重迁移；同一请求只可查询，不可被新参数复用。
-- `UNKNOWN` 是 `effect` 的三态结果之一，不与 `state=FAILED`、
-  `state=SUCCEEDED` 或 `retryable=true` 等价。
+- `CANCELLED` 是被取消动作的终态。按公共合同，`ACCEPTED` 阶段取消的效果为 `NONE`，
+  `RUNNING` 阶段取消的效果为 `UNKNOWN`。取消终态的 `result=OK` 表示取消结算，不表示原动作成功或副作用已回滚。已发生的写入仍需通过独立读回核实。
+- 终态回执保持不变。后续回读或回滚回执作为原请求的关联证据追加，不能重写旧终态。
+  同一请求 ID 不能用于提交新参数。
+- `UNKNOWN` 是 `effect` 的取值，不是 Receipt 状态，也不表示可重试。
+  V1 下可随 `FAILED` 或执行中的 `CANCELLED` 返回，不能随 `SUCCEEDED` 返回。
+
+### 6.1 AIC-3 持久化与调度边界
+
+1. 对可能产生副作用的请求，先预留调度、回执和必要证据容量；持久化 `ACCEPTED` 后才确认受理。
+2. 调度前复查资格、撤销和时限。持久化 `RUNNING` 后才交出执行权；它表示已进入调度边界，不证明执行器已开始。实际提交状态由适配器或网关另行记录。
+3. 持久化终态后才通知调用者、确认消费结果槽。终态通知可合并或补拉，账本记录不能被普通遥测淘汰。
+4. 重启先恢复账本并对账。仍为 `ACCEPTED` 且由上述顺序证明未交付的请求可记 `CANCELLED / effect=NONE`。`RUNNING` 的请求只有可信证据证明未提交或无副作用时，才可用 `FAILED / effect=NONE`；可能已提交且证据不足时按 V1 结算 `effect=UNKNOWN`，不自动重放非幂等请求。
+5. 账本写入失败或提交状态不明时，关闭新增有副作用请求的准入，保留已受理请求的恢复责任，不对外发布未持久化的终态。独立 L0 继续保护，不等待日志。迟到读回以请求 ID 追加为证据，不回填旧终态。
+
+账本格式、容量和物理介质由实施合同固定；用假后端验证持久化失败、边界崩溃、重复及迟到证据。
 
 ## 7. 时序、优先级与背压
 
 | 路径 | 执行语义 | 终止条件 |
 | --- | --- | --- |
-| 快环 | 同步受理、短确定性执行、有界本地队列 | 周期预算、step/call deadline |
+| 快环 | 有界异步提交；周期内仅做本地校验和排队，不等待账本、App 或 I/O；持久化后的受理与终态可查询 | 周期预算、step/call deadline |
 | 慢环 | 异步 Plan/Tool 调度、可分段等待 | 总 deadline、取消、预算耗尽 |
 | Safety | 独立中断/保护线程/硬件互锁 | 安全输出或系统停机 |
 | 审计 | 快路径最小记录、可持久化后台补全 | 有界环，丢失可计数 |
 
 注意力标签不抢占 Safety，也不能使长时间排队请求跳过已预留预算。队列必须
 区分 OBSERVE、WORKSPACE、MANAGED_SYSTEM 和物理级，防止高吞吐遥测饿死回执。
-当前公共 `action.c` 只验证 deadline 的表示形状，不读取墙钟，也不执行
-过期检查。完整 Broker/Task Adapter 必须注入时钟：deadline 读取失败或时基
+公共状态合同只验证 deadline 的表示，不读取时钟，也不执行过期检查。
+Broker 和执行适配器注入时钟：时钟读取失败或时基
 回退时，带截止任务不受理；已运行动作不能仅凭 deadline 猜测效果，必须
 显式停止并等待状态。
 
 ## 8. 预测控制、确认与闭环
 
 I/O 类动作携带 `prediction_id`、预期状态范围、观测时窗和 uncertainty。
-Broker 只提交控制请求；Adapter 产生 observation；安全控制器产生
-`CONFIRMED/NONE/UNKNOWN` effect。
+Broker 只提交控制请求；Adapter 与安全控制器提供实际提交和独立回读证据；
+Broker 按 V1 状态合同记录 `CONFIRMED/NONE/UNKNOWN` effect。
 
 ```text
 predict -> preflight -> reserve -> submit -> observe/readback
@@ -201,19 +213,6 @@ CONFIRMED。预测误差是全局工作态和 Planner 的输入，但不能自�
 - Safety、设备身份和显式 owner approval ref 是只读依赖，不是可注册
   capability。
 
-## 11. 当前仓库机制映射
-
-| Broker 子系统 | 当前机制 | 当前边界 |
-| --- | --- | --- |
-| Action/Receipt | `framework/include/entelea/action.h`、`framework/common/action.c` | 已有纯状态合同，未含完整请求面 |
-| identity/capability | `framework/execution/capability/perm.c`（暂留：`delivery`/`wasm_host` 仍依赖；`desc.c` 与 `capability.h` 已于 2026-11-29 删除） | 10×6 位图与 4 主体槽的结构不符合本 LLD，待 `control/` 落地后删除重写 |
-| deadline/task | 已删除（2026-11-29）：原 `framework/execution/task/task.c` | 与 `action.c` 重复；队列、预算、Adapter 由 Broker 从零实现 |
-| resource | 已删除（2026-11-29）：原 `framework/execution/resource/power.c` 只做电流预算 | CPU/内存/进程/模型/Factory 配额从零实现；guard 的日额与风暴闩锁可复用 |
-| safety | `framework/execution/safety/` | 真实输出最终提交，不能绕过 |
-| App | `framework/services/package/`、`delivery/` | 通过 Action Adapter 接入 |
-| network | 已删除（2026-11-29）：原 `framework/services/net/` 与 `common/queue.c` | Communication 从零实现；控制消息必须有送达回执 |
-| observability | `framework/runtime/supervision/events.c` | 提供事件基础，不是完整 Receipt ledger |
-
 ## 12. 负向测试
 
 - 模型 prompt injection 构造 principal、修改 scope、伪造 owner approval；
@@ -236,25 +235,21 @@ CONFIRMED。预测误差是全局工作态和 Planner 的输入，但不能自�
 - Safety preemption 的逻辑路径不经过模型、网络、磁盘或普通任务队列。
 - 超时、内存、PID、输出和模型额度均在动作开始前预留并在终态释放。
 - 时钟回退、崩溃、取消、伪造 peer 等负向用例均返回可审计终态。
-- 具体停止、排队和吞吐阈值待 D12 按平台冻结后才写入性能断言。
+- 停止、排队和吞吐阈值按目标平台定标并由所有者确认后，再写入性能断言。
 
 ## 14. 未决项
 
 1. Full profile 的 IPC/API 绑定及跨语言生成工具。
 2. 单进程与多实例 Broker 的一致性、锁粒度和持久 journal 格式。
 3. 审批引用、双确认及 owner policy 的数据模型。
-4. D12 的快环排队、慢环并发、物理截止与 resource headroom 数值。
+4. 快环排队、慢环并发、物理截止与资源余量的目标平台参数。
 5. Zephyr 是否只使用编译期完整 schema 子集或引入运行期 CBOR 结构。
-6. `effect=UNKNOWN` 的恢复查询由服务自行提供还是统一 reconciliation agent。
+6. AIC-3 由 Broker 对账并查询适配器/网关证据；跨服务、跨设备对账的复用机制留待后续批次。
 
 ## 15. 开发进度
 
-| 项目 | 状态 | 证据 |
-| --- | --- | --- |
-| LLD | 已同步 | 本文 |
-| 公共 Action/Receipt 类型 | 已实现 | `framework/include/entelea/action.h` |
-| 公共状态迁移 | 已实现 | `framework/common/action.c` |
-| host 合同测试 | 通过 | `tests/contracts/main.c` |
-| principal/capability/task/resource | 部分基础 | 各现有 execution 合同 |
-| 完整 Broker/Adapter/ReceiptLedger | 未开始 | 等 API、持久与平台隔离冻结 |
-| 生产接入 | 未开始 | 不得由 LLD 完成状态推导 |
+| 项目 | 状态 |
+| --- | --- |
+| LLD | 设计基线已保留 |
+| 新实现 | 未开始 |
+| 验证与所有者评审 | 未开始 |

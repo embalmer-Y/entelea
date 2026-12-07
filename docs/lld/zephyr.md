@@ -21,7 +21,7 @@ L0/L1/L2 是选择而非完成宣告；正式 Lua、Zenoh-Pico 和多 App 仍需
 ## 3. 三环与实时调度
 
 ```text
-ISR / control thread   Fast -> sample, estimate, cached skill, command
+ISR / control thread   Fast -> sample, estimate, evaluate rules, request action
 Agent workqueue        Slow -> context, bounded remote/local planning
 Safety ISR/patrol      Stop -> e-stop, link/fault, WDT, system_fail
              \          |         /
@@ -83,20 +83,15 @@ Broker 与 Safety。
 
 ## 7. 运行时状态机
 
-App runtime：
+包资格、实例状态和调用回执采用 [App Manager 生命周期](app-manager.md#4-生命周期)。
+WAMR 与 Lua 在各自的工作上下文推进来宾代码。来宾事件或定时回调可维持 App 的独立
+行为，宿主通过 [平台兼容层](app-manager.md#6-平台兼容层) 管理就绪、调用、停止与回收。
+`LOADED` 是后端内部事实。初始化和宿主绑定完成后才能发布 `READY`。运行时超时和 trap
+进入相应的失败或对账流程。独立 L0 根据安全合同维持或切断输出。
 
-```text
-STAGED -> VERIFIED -> LOADED -> RUNNING
-                -> STOPPING -> STOPPED
-  \-> INITED AI: SAFE_FIXED_ONLY -> FAST_READY
-       + [SLOW_AVAILABLE | SLOW_DOWN] -> SAFETY_LIMITED/FAULT
-LOADED/RUNNING -> TIMEOUT/TRAP/FAILED/STOPPED
-```
-
-WAMR 调用前复核 trial/stable gate、digest 与 principal；Lua 仅在正式支持
-批次进入产品，否则只作为 diagnostic/feasibility。任一 runtime stop 不能
-绕过 step/heap quota 让出全局 Safety thread。副作用不确定写在
-`ActionReceipt.effect=UNKNOWN`，不是 runtime state。
+WAMR 调用前复核 trial/stable gate、digest 与 principal。Lua 依据 AIC-3 收集数据后
+裁决产品支持。实例清理状态未知时保留实例记录和预算。外部效果未知写入
+`ActionReceipt.effect=UNKNOWN`。
 
 ## 8. 时序、资源和预算
 
@@ -107,7 +102,7 @@ WAMR 调用前复核 trial/stable gate、digest 与 principal；Lua 仅在正式
 - WAMR/Lua step、allocator 和单调用 C-code 停止局限；
 - Zenoh payload、session/reconnect/TLS 资源；
 - model window/token/output/egress/cost；
-- Safety/WDT/e-stop/boot/link loss 的 D12 阈值。
+- Safety/WDT/e-stop/boot/link loss 阈值。
 
 普通队列不替 Safety 计时。Lua/Wasm 长循环使用平台强制 budget；只靠 deadline
 不成立。一个 App 耗尽配额不得破坏另一个独立 arena 或恢复栈。
@@ -143,42 +138,33 @@ Working/Episodic/Semantic/Procedural/Affect/Audit/Artifact 分域；MCU 可选�
 - 固定 Native 仅 trusted build；Lua/Wasm host bridge 对每次调用复查 grant。
 - Affect/attention 不参与 output limit、trial grant、approval 或 e-stop。
 
-## 12. 当前仓库机制映射
-
-| 责任 | 当前路径 |
-| --- | --- |
-| boot/safety/WDT | supervision、safety、`platform/zephyr/boot_steps.c` |
-| 板级镜像 | `minimal`、`hw_flash_persist`、`hw_factory_intake`、`tf_probe`（`hw_wifi_netmon`、`hw_cloud_chat` 已于 2026-11-29 删除） |
-| Model transport | 已删除（2026-11-29）：原 `platform/zephyr/https_chat.c`、`ca_roots`、`platform/https_{http,json,time}.h` | 随 AI Core 重新实现，不复用旧代码 |
-| clock/flash/provision | `platform/zephyr/{clock,flash_store,guard_*}.c`、apps |
-| WAMR/package | `framework/services/package/wasm_host.c`、zephyr wasm tests |
-| Lua feasibility | `lua_contract`/`lua_feasibility` 与 `tests/lua_vm` |
-| task/package/delivery/net/storage/memory | 对应 common/service 模块 |
-| Zenoh/Action Broker | 尚未实现 |
-
-`native_sim` 只证明软件路径；真板、PSRAM、网络和 stop 需要独立硬件证据。
-
 ## 13. 负向测试与验收指标
 
-- RAM/flash/stack/thread/queue/heap 头部在 D12 载荷下满足冻结余量；
+- RAM/flash/stack/thread/queue/heap 头部在获批负载下满足约定余量；
 - ISR static payload、队列 overflow、时钟回退、WDT 和 e-stop 抢入 commit；
 - WAMR/Lua infinite loop、trap、allocator fail、instance confusion、identity spoof；
 - model/Zenoh/storage DOWN 时状态清晰且 Safety/固定功能正常；
 - peer 无法直接执行；slot/digest/grant 逐次复核，复位恢复 trial/meta/audit。
 - MCU Action/effect/cancel 语义与 Full profile 对拍。
 
+[AIC-3 首批验证](../hld.md#aic-3-首批平台与运行时验证)以 ESP32-S31 开发板为开发与真机验收基线，
+分别运行 WAMR/Wasm 与 Lua 测试 App。两者实现等价行为，并共用宿主侧的授权、I/O、回执和
+[反馈合同](sensorimotor.md#51-模块化反馈与注意力)。先在 `native_sim` 核对软件语义，再在
+同一板卡、外设、负载和测量方法下记录 Flash、适用的 SRAM/PSRAM、堆与栈峰值、冷启动、
+I/O 尾延迟、超限、停止和恢复。可分别构建测试镜像。停止记录区分 VM 指令执行、宿主调用与
+真实输出，分别测量。产品运行时按同板数据和已确认的资源及停止约束裁决。
+
 ## 14. 未决项
 
-1. L0/L1/L2 哪些进入首个产品 profile 及板卡型号。
-2. WAMR 多实例、Lua 正式支持、heap/PSRAM 和停止合同。
-3. zenoh-pico/TLS/session 及 local model arena/deadline 与资源门槛。
-5. 多记忆 persistence subset 与真板停止/功耗/唤醒/并发/长期 D12 数值。
+1. 按 [App Manager](app-manager.md#6-平台兼容层) 实现首批宿主绑定；板级开发前核对 ESP32-S31 的具体板型、Zephyr 支持状态和工具链，真机阶段落实低风险 I/O 夹具、负载、测量方法和验收阈值。不沿用 ESP32-P4 的板级配置、实测数据或阈值。
+2. 产品运行时取舍、实例数、heap/PSRAM 和停止合同。
+3. 首个产品 profile 的最小能力，以及 zenoh-pico/TLS/session 和本地模型资源门槛。
+4. 记忆持久化范围及真板功耗、唤醒、并发和长期验收阈值。
 
 ## 15. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
-| LLD | 已同步 |
-| safety/task/package/storage/net | 部分实现 |
-| WAMR 单实例/Lua | 已实现基础/可行性，Lua 非正式支持 |
-| Core-Lite Broker/Zenoh-Pico/硬件验收 | 未开始/未授权 |
+| LLD | 设计基线已保留 |
+| 新实现 | 未开始 |
+| 验证与所有者评审 | 未开始 |

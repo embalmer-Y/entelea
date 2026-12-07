@@ -114,7 +114,19 @@ Evidence 删除需要处理派生索引和权限引用；无法证明已从所�
   队列共享容量。
 - 审计后端慢时不得让 Safety 等待无界磁盘；按策略返回 DEGRADED、保存
   最小无缓存计数或 fail-closed。
-- Attention 可增加采样频率，但必须位于既定 CPU/I/O/storage 预算内。
+- Attention 可建议提高普通观测的采样频率，由宿主在既定 CPU/I/O/storage 预算内裁决；不能降低安全采集或关键回读的要求。
+
+### 7.1 AIC-3 分路观测
+
+[Sensorimotor 反馈链路](sensorimotor.md#51-模块化反馈与注意力)有不同的消费路径。可观测性记录路径健康和证据，不负责分流、物理效果确认或注意力排序。
+
+| 路径 | 观测与查询语义 |
+| --- | --- |
+| L0 安全路径 | 记录故障与停止证据；日志写入或查询失败不能阻塞本地保护。 |
+| 关键控制与回读 | 单独记录积压、时效失效和证据缺口；以 I/O 子动作 ID 关联实际提交、可信回读及 Broker 终态，并保留父操作关联。取消和撤销走预留控制通道；关键记录不进入普通遥测的可丢队列。 |
+| 普通遥测与注意力 | 普通遥测可按来源合并或降采样，分别统计采集丢样、窗口降采样和策略未选中项。记录窗口引用、策略/配置版本、延迟和降级原因；模型打分是派生数据。 |
+
+首批应验证遥测洪峰下关键回读和终态仍可查询；关键路径也达到容量上限时，应显式报告缺口，不能显示为空链或成功。未来对同一输入窗口比较规则与模型时，使用经批准且有保留上限的窗口或可复核引用，不要求持久化全部原始遥测。
 
 ## 8. 预测与闭环证据
 
@@ -127,12 +139,12 @@ observation -> estimator/prediction -> ActionRequest
 ```
 
 `prediction` 是来源 `MODEL/DERIVED`，`readback` 才是物理观测。模型输出
-不覆盖 observation；AffectTag 不解释控制成功。确认缺失时必须显示
-`effect=UNKNOWN`，不能凭 timeout 后的状态估计写为 CONFIRMED。
+不覆盖 observation；AffectTag 不解释控制成功。可能已产生副作用且缺乏有效确认时，
+记录 `effect=UNKNOWN`；不得凭 timeout 后的状态估计写为 `CONFIRMED`。
 
 ## 9. 失败、未知与恢复
 
-- 事件队列满：丢弃并递增计数；若关键事件不允许丢失则拒绝相关动作。
+- 普通事件队列满：按策略丢弃或合并并计数。关键跟踪容量不足时拒绝新增相关动作；已提交动作出现证据缺口时保留对账，不将缺口当成无效果或成功。
 - Audit append 失败：返回明确错误，保留 in-memory fault counter；不得假定
   写入成功，也不得把观察降级升级为伪造完成。
 - 单个序号/CRC 损坏不得擦除无关页面，查询返回 partial + error。
@@ -164,24 +176,12 @@ QueryPlane 要求观测/审计/证据/管理的独立 capability。默认输出�
 - 日志不得包含 private key、token、完整 prompt/响应凭据、未同意原始媒体。
 - 观测平台不读 Safety/Identity 私钥；签名审计采用受限签名接口。
 
-## 12. 当前仓库机制映射
-
-| LLD 责任 | 当前机制 | 边界 |
-| --- | --- | --- |
-| volatile event | `framework/runtime/supervision/events.c` | 借用寿命、ISR 队列和 dropped count |
-| persistent audit | `framework/services/storage/audit.c` | 两页乒乓、异常写入、无 Actor Graph |
-| dependency network | 已删除（2026-11-29）：原 `framework/services/net/netmon.c` | 随 Communication 重新实现 |
-| Action receipt/source/effect | `framework/include/entelea/action.h` | 尚无统一 trace ledger |
-| trust/storage errors | storage/safety/config contracts | 只记录现有错误，不是证据图 |
-| Factory evidence | `factory/forge/` candidate/build outputs | 尚无统一 Evidence Store |
-| memory | memory/observability 接口 | 当前 RAM chain，不是审计 |
-
 ## 13. 负向测试
 
 - 伪造 actor/principal、request id、设备 id、builder 或 confirmation source；
 - seq 回绕、单槽 CRC、整页/双副本损坏、外来数据、全环擦除；
 - 事件队列 100% 饱和时 Safety/Audit 是否被 telemetry 饿死；
-- effect=UNKNOWN 被日志渲染为 success/failed，peer receipt 变成本机完成；
+- 将 `effect=UNKNOWN` 隐藏或渲染为已确认，或把 peer receipt 当成本机完成；
 - readback 缺失/stale/mismatched sample 被标 CONFIRMED；
 - AffectTag 越界、写入权限或出现在 approval/signature 字段；
 - deletion 后索引/semantic retrieval 复活 episodic memory/artifact；
@@ -199,8 +199,8 @@ QueryPlane 要求观测/审计/证据/管理的独立 capability。默认输出�
 
 ## 15. 未决项
 
-1. Audit 完整 actor 归属与受保护签名/链是否进入首批格式。
-2. Zephyr 事件、审计容量、采样和保留的 D12 数值。
+1. AIC-3 记录由宿主绑定的主体及父子请求关联。完整跨服务 actor 链与受保护签名格式留待后续批次。
+2. Zephyr 事件与审计容量、采样和保留参数。
 3. Evidence Graph schema、SLSA/in-toto/CycloneDX 投影和对象后端。
 4. 跨设备证据信任、撤销、时钟证据和 signer 身份。
 5. Memory、Artifact、Audit 各数据域的删除/合并/加密策略。
@@ -210,9 +210,6 @@ QueryPlane 要求观测/审计/证据/管理的独立 capability。默认输出�
 
 | 项目 | 状态 |
 | --- | --- |
-| LLD | 已同步 |
-| event bus/audit ring/net health | 部分实现 |
-| Action/Factory correlation | 未开始 |
-| actor/source/effect 完整链 | 未闭合 |
-| Evidence Store/Artifact Graph | 未开始 |
-| 多记忆 lineage/delete 观测 | 未开始 |
+| LLD | 设计基线已保留 |
+| 新实现 | 未开始 |
+| 验证与所有者评审 | 未开始 |

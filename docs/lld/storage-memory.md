@@ -22,7 +22,7 @@
 | Working Memory | Goal、CognitiveFrame、Plan、Receipt | AI Core 当前实例 | Fast/Slow/Executor |
 | Episodic | 事件、动作、因果、交互 | consent + scope | Memory Service |
 | Semantic | 实体、关系、环境与产品知识 | scope | Consolidator |
-| Procedural | Skill、FSM、工具步骤、参数版本 | stable/只读 | approved learning |
+| Procedural | 操作步骤、规则版本、参数引用 | 按版本读取 | 巩固与经批准的更新 |
 | World Model | 状态转移、预测、误差、calibration | 版本化 | learner/validator |
 | Affect Tags | valence/arousal/novelty 等派生标签 | 与父记录绑定 | Affect/Consolidator |
 | Artifact | 源码、包、CAD/PCB、报告、BOM | digest + capability | Package/Factory |
@@ -105,8 +105,7 @@ Episode
   derived children
 ```
 
-写入需要独立 consent、来源、payload bound 和删除关系。现有 64×128 B
-RAM 链只验证机制，不构成完整可持久 Episodic schema。
+写入需要独立 consent、来源、payload bound 和删除关系；RAM 实验不能替代持久化验收。
 
 ## 7. Semantic Memory
 
@@ -122,17 +121,9 @@ revocation。模型自由文本不能直接写成 semantic truth。
 
 ## 8. Procedural Memory
 
-Procedural Memory 保存可执行 Fast Skill：
-
-- FSM/behavior tree/policy；
-- Tool sequence；
-- precondition/capability；
-- ActionLevel envelope；
-- version/digest；
-- trial evidence；
-- rollback pointer。
-
-Skill 候选不原地覆盖 active 版本，promotion 走 Update Manager。
+Procedural Memory 保存版本化的操作步骤、前置条件、规则版本、参数引用和相关证据。
+步骤可引用一个或多个 App 操作。计划执行前重新解析当前的 App 版本和操作接口，由
+Action Broker 裁决每次调用。App 的版本资格由 Update/Delivery 管理。
 
 ## 9. World Model Store
 
@@ -167,7 +158,7 @@ index、pending training/consolidation。Affect 不决定 consent 或保留权�
 
 Artifact Store 由内容 digest 寻址：
 
-- 源码、固件、TSAP/Wasm/Lua；
+- 源码、固件、App 包和 Wasm/Lua 载荷；
 - CAD/PCB/Gerber/drill/BOM；
 - build/simulation/test/report；
 - SLSA/in-toto/CycloneDX；
@@ -208,7 +199,7 @@ CANDIDATE -> READABLE -> VALIDATED -> COMMITTED
 
 ```text
 Working/Episode -> semantic fact candidate
-Episode/Action  -> procedural skill candidate
+Episode/Action  -> candidate procedure record
 Episode         -> world-model update candidate
 ```
 
@@ -239,7 +230,7 @@ purpose 查询 Episodic/Semantic/Artifact。查询不得一次拉取所有历史
 
 ## 17. 一致性、并发与恢复
 
-- meta 双副本/CRC/commit 语义沿用现有 storage；
+- meta 采用双副本、CRC 与显式提交边界；
 - write source 与 derived index 使用关联 transaction id；
 - delete/consolidate/restore 按版本序列化；
 - unknown non-idempotent transaction 不自动重试；
@@ -260,17 +251,6 @@ purpose 查询 Episodic/Semantic/Artifact。查询不得一次拉取所有历史
 - 可使用 SQLite/对象存储/索引/vector backend；
 - Audit/Secret 仍独立权限域；
 - Full DB 不证明恢复、删除或安全已通过。
-
-## 19. 现有源码映射
-
-| 现有机制 | 新角色 |
-| --- | --- |
-| `framework/services/storage/` | 底层 domain/transaction port |
-| `framework/services/memory/memory.c` | Episodic RAM prototype |
-| `framework/services/assistant/assistant.c` | 已删除（2026-11-29）：旧 Working Memory/context 原型，AI Core 从零实现 |
-| `framework/services/affect/affect.c` | Affect state/tag prototype |
-| package/delivery | Artifact/Update facts |
-| audit ring | Evidence 子域 |
 
 ## 20. 安全与权限
 
@@ -295,7 +275,7 @@ purpose 查询 Episodic/Semantic/Artifact。查询不得一次拉取所有历史
 
 ## 22. 未决项
 
-1. D06 最低 memory types/retention。
+1. 最低记忆类型与保留规则。
 2. MCU log/summary/index 的真实容量。
 3. Full profile backend 选择。
 4. 自动 semantic extraction 的可信证据条件。
@@ -316,10 +296,6 @@ purpose 查询 Episodic/Semantic/Artifact。查询不得一次拉取所有历史
 
 | 项目 | 状态 |
 | --- | --- |
-| LLD | 已完成 |
-| KV/meta/audit | 部分实现，actor/recovery 未闭合 |
-| RAM Episodic | 已实现原型 |
-| Working/Semantic/Procedural/World Model | 未开始 |
-| Consolidation/Delete propagation | 未开始 |
-| Artifact/Evidence domain | 未开始 |
-| SecretStore boundary | 部分机制，统一接口未实现 |
+| LLD | 设计基线已保留 |
+| 新实现 | 未开始 |
+| 验证与所有者评审 | 未开始 |

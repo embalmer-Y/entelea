@@ -185,18 +185,6 @@ sample observation -> local estimator -> predicted trend
   和 egress policy；Secret 永不进入 telemetry 或日志。
 - Zenoh publish/query 权限与本地 Action 权限是两层交集，不可互相代替。
 
-## 13. 当前仓库机制映射
-
-| 责任 | 当前机制 | 缺口 |
-| --- | --- | --- |
-| 心跳/依赖状态 | 已删除（2026-11-29）：原 `framework/services/net/netmon.c` | 随 Communication 从零实现 |
-| 有界发送队列 | 已删除（2026-11-29）：原 `framework/common/queue.c` | 重新实现；控制消息必须有送达回执 |
-| 幂等 LRU | net contract 机制 | 只覆盖有限 receipt/cache 语义 |
-| TLS/云诊断 | 已删除（2026-11-29）：原 `platform/{linux,zephyr}/https_chat.c` 与驱动它的两个板级 app | Model transport 随 AI Core 重新实现；非 Zenoh，不能扩成控制面 |
-| 事件/丢失计数 | supervision event bus | 需映射到通信 health |
-| Action 语义 | `framework/include/entelea/action.h` | Zenoh 适配尚未实现 |
-| 安全/身份 | safety/provision/trust 机制 | 需跨设备 key/revocation |
-
 ## 14. 负向测试
 
 - 重放、旧 seq、回绕、不同 signer 使用同 seq/epoch；
@@ -231,9 +219,6 @@ sample observation -> local estimator -> predicted trend
 
 | 项目 | 状态 |
 | --- | --- |
-| LLD | 已同步 |
-| net queue/dependency/telemetry 基础 | 部分实现 |
-| CDDL/application envelope | 未开始 |
-| Zenoh/zenoh-pico adapter | 未开始 |
-| TLS/router/ACL pin 与实测 | 未开始 |
-| 跨节点 task/receipt 对账 | 未开始 |
+| LLD | 设计基线已保留 |
+| 新实现 | 未开始 |
+| 验证与所有者评审 | 未开始 |

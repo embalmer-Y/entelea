@@ -35,10 +35,10 @@ AI Core 不是单个“LLM 循环”，而是多时间尺度系统。系统控�
 | 层 | 功能类比 | 周期 | 典型实现 | 权威 |
 | --- | --- | --- | --- | --- |
 | 外部 L0 Safety/Servo | 脊髓/脑干局部反射 | μs–ms | RTOS/驱动/PID/安全控制器 | AI Core 外部，只接受已批准包络 |
-| L1 Fast Loop | 习惯、自动技能、快速反应 | ms–s | FSM、规则、缓存 skill、小模型 | 可产生 ActionIntent |
-| L2 Slow Loop | 目标规划、推理、模拟 | s–min/h | LLM、搜索、world model | 只产生候选/计划/策略更新 |
-| L3 Consolidation | 记忆巩固、语义/程序抽取 | 周期/空闲 | 异步任务、索引、训练候选 | 不改变在跑权限 |
-| L4 Development | 适应、模型/Skill 晋升 | 天/版本 | trial、回滚、Factory | 走更新/验收门 |
+| L1 Fast Loop | 习惯、快速反应 | ms–s | FSM、规则、小模型 | 可产生 ActionIntent |
+| L2 Slow Loop | 目标规划、推理、模拟 | s–min/h | LLM、搜索、world model | 产生候选、计划和策略建议 |
+| L3 Consolidation | 记忆巩固、语义/程序抽取 | 周期/空闲 | 异步任务、索引、训练候选 | 按既有权限运行 |
+| L4 Development | 适应、模型与 App 版本候选 | 天/版本 | trial、回滚、Factory | 走更新/验收门 |
 
 Zephyr 可以提供独立 L0 + 有限 L1 AI Core，Slow Loop 可关闭或远端；
 Linux/Windows Full profile 提供独立 L0 + L1–L4 AI Core。任何配置都不能
@@ -60,7 +60,7 @@ Sensors / Apps / Peers / Interoception / User
              /                  \
             v                    v
       Fast Loop             Slow Loop
- Rules / FSM / Skills    LLM / Search / Simulation
+      Rules / FSM        LLM / Search / Simulation
             \                  /
              v                v
          Action Selection & Arbitration
@@ -78,7 +78,7 @@ Sensors / Apps / Peers / Interoception / User
 - 快环始终可运行；
 - 慢环异步返回结果，带 goal epoch、state revision 和 expiry；
 - 过期/失配结果不得覆盖新状态；
-- 慢环故障不停止已批准的快环技能或固定 App；
+- 慢环故障时，快环继续执行本地规则，固定 App 按自身依赖运行；
 - 快环持续遇到高 novelty/uncertainty/conflict 时才升级到慢环。
 
 ## 4. Global Workspace 与注意
@@ -99,7 +99,7 @@ CognitiveFrame
   prediction_errors[]
   working_memory_refs[]
   affect_state
-  active_skills[]
+  app_operation_refs[]
   active_requests[]
   latest_receipts[]
   confidence / uncertainty
@@ -139,8 +139,13 @@ salience = bounded(
   + bounded_affect_weight)
 ```
 
-安全事件经独立硬优先级进入 fast/safety 路径；affect 只允许有限权重，
-不能覆盖 threat、capability、budget 或 owner policy。
+此打分仅用于可竞争的候选。安全事件、关键控制输入、物理回读确认和 Broker
+终态不依赖该排序。工作态可以引用这些事实；未被选入工作态不影响原路径交付和查询。
+Affect 只允许有限权重，不能覆盖硬优先级、capability、budget 或 owner policy。
+
+I/O 注意力的策略替换点见 [Sensorimotor LLD](sensorimotor.md#51-模块化反馈与注意力)。
+首批采用确定性规则；后续神经网络只替换候选选择与排序，不替代
+采集、控制、物理确认或授权。
 
 ### 4.2 竞争与广播
 
@@ -158,7 +163,6 @@ Fast Loop 的目标是**低延迟、可预测、可离线**。
 
 - 有界 FSM / behavior tree / state chart；
 - 固定规则与白名单；
-- 已验证并签名的 skill/policy；
 - 小模型推理；
 - 近期状态缓存；
 - 局部 world-state estimation；
@@ -169,7 +173,7 @@ Fast Loop 的目标是**低延迟、可预测、可离线**。
 Fast Loop 只读取：
 
 - 当前 `CognitiveFrame`；
-- 激活 skill 的输入 schema；
+- 所需 App 操作的接口投影；
 - 最近传感/Receipt；
 - 当前 capability/safety revision；
 - interoception 的快照；
@@ -186,7 +190,6 @@ ActionIntent
   intent_id
   goal_epoch
   state_revision
-  skill_id / skill_version
   ActionRequest candidate
   predicted_observation[]
   expiry
@@ -214,7 +217,7 @@ error 超限、capability revision 改变时进入 `ESCALATE_SLOW`。
 
 至少在以下情形转慢环：
 
-- 目标或世界状态没有匹配 skill；
+- 当前目标与状态没有匹配的本地规则；
 - 多个候选互斥且 confidence 差距低；
 - prediction error 或传感 uncertainty 超过 profile 阈值；
 - 需要跨多步/跨 App/跨设备规划；
@@ -226,7 +229,7 @@ error 超限、capability revision 改变时进入 `ESCALATE_SLOW`。
 
 慢环不可用时：
 
-- 已批准 Fast Skill 继续；
+- 快环继续按本地规则和现行策略提交动作；
 - 固定功能按自身依赖继续；
 - 新增风险高、探索型动作拒绝；
 - device 进入 `COGNITIVE_DEGRADED`，但不是 safety fault；
@@ -240,7 +243,7 @@ Slow Loop 用于：
 - 读取语义、情景和程序记忆；
 - world model 模拟和反事实比较；
 - 代码/Factory/EDA/CAD 规划；
-- 长期适应与 Skill 生成；
+- 长期适应与生成 App 候选；
 - 解释冲突、异常和多次失败。
 
 ### 6.1 输入预算
@@ -292,13 +295,8 @@ Slow Loop 返回时比较：
 
 ### 6.4 Fast/Slow 交互
 
-Fast Loop 可以发 `SlowRequest`；Slow Loop 可以更新：
-
-- 长期优先级；
-- 经过签名/试用的 Fast Skill 候选；
-- 记忆索引；
-- 下次规划参数；
-- 解释与监控策略。
+Fast Loop 可以发 `SlowRequest`。Slow Loop 可以更新长期优先级、记忆索引、下次规划参数
+以及解释与监控策略。新 App 候选交由交付服务验证和试用，AI Core 通过受控调用使用已准入的版本。
 
 Slow Loop 不能在没有 Broker 的情况下直接抢占设备动作。
 
@@ -359,7 +357,7 @@ world model 对每个已批准 action 输出 `predicted_observation`。Receipt �
 
 - 小误差：更新状态估计；
 - 中误差：进入校准/重试决策；
-- 大误差、重复误差：暂停 Skill、请求 Slow Loop 或进入 DEGRADED；
+- 大误差或重复误差：暂停依赖该观测的动作请求，转慢环诊断或进入 DEGRADED；
 - 已开始且可能有副作用但无真实反馈：Receipt 进入实际终态并保持
   `effect=UNKNOWN`，不凭世界模型自填 CONFIRMED；动作未开始或经独立契约
   证明无副作用时才可用 `effect=NONE`。
@@ -381,7 +379,7 @@ world model 对每个已批准 action 输出 `predicted_observation`。Receipt �
 - 安全余量、温度、功耗、存储、网络、模型延迟；
 - 反复错误、恢复次数、`effect=UNKNOWN`/timeout；
 - owner 交互结果；
-- goal/skill 达成与偏离；
+- 目标达成情况与动作结果偏差；
 - 经过同意的 memory/episodic signal。
 
 情感模块只能：
@@ -413,7 +411,7 @@ AI Core 使用分离记忆，而不是把所有数据塞入一个上下文。
 | Working Memory | 当前轮 | `CognitiveFrame`、active goal/plan | Cognitive Loop | 当前推理 |
 | Episodic Memory | 可配置 | 事件、因果、Action/Receipt | Memory Service | 复盘与案例检索 |
 | Semantic Memory | 长期 | 实体、关系、设备/用户偏好 | Consolidator | 结构化知识 |
-| Procedural Memory | 长期 | Skill、FSM、参数、工具步骤 | Approved learning | Fast Loop |
+| Procedural Memory | 长期 | 操作步骤、规则版本、参数引用 | 巩固与经批准的更新 | 规划与复用 |
 | World Model | 版本化 | 转移、状态预测、误差模型 | Learner | 模拟与预测 |
 | Affect Tags | 与条目绑定 | valence/arousal/novelty | Affect service | 检索/巩固偏置 |
 | Audit/Evidence | 策略保留 | 请求、执行、产物、拒绝 | Broker/observability | 审计，不供模型随意改 |
@@ -428,8 +426,8 @@ policy、tombstone/delete semantics 和 derivation relationship。
 ```text
 working -> candidate episodic
 episode  -> semantic extraction
-episode  -> procedural skill candidate
-skill    -> evaluation -> trial -> promote / rollback
+episode  -> candidate procedure record
+procedure -> validation -> versioned memory record
 ```
 
 Consolidation 失败、删除竞态、模型失配必须显式，不得从 derived index
@@ -442,7 +440,7 @@ Consolidation 失败、删除竞态、模型失配必须显式，不得从 deriv
 允许三类学习：
 
 1. **运行期短期适应**：缓存、阈值估计、上下文回放，不改变安全或 ABI。
-2. **候选 Skill/参数学习**：生成新版本，经隔离试用、判据、rollback。
+2. **App 与参数候选**：生成候选版本，按对应的交付和验证策略试用、晋升或回滚。
 3. **发展期模型更新**：离线/Factory 训练，经产物/来源/权限/用户批准。
 
 禁止：
@@ -494,11 +492,10 @@ receipt(session)
 - token/cost usage；
 - uncertainty/confidence if provided；
 - evidence refs；
-- tool requests；
+- 动作候选，包括 App 操作与所需参数；
 - finish reason。
 
-模型输出不直接调用 Tool。所有 ToolRequest 先进入 Tool Policy，再进入
-Action Broker。
+AI Core 将模型提出的候选转换为结构化动作请求，由 Action Broker 逐次裁决。
 
 ## 14. Fast/Slow 模式切换
 
@@ -546,7 +543,7 @@ Action Broker。
 | Broker unavailable | 不执行新动作；只做只读观测 |
 | Receipt unknown | 保守，查询/reconcile，不自动重试非幂等 |
 | Goal revision change | old plan expiry/replan |
-| Repeated prediction error | suspend skill + slow diagnosis |
+| Repeated prediction error | 暂停依赖该观测的动作请求，转慢环诊断 |
 
 ## 17. 安全不变量
 
@@ -556,21 +553,10 @@ Action Broker。
 - V4：每个 Plan/Intent 有 goal/state/safety revision。
 - V5：unknown 不被模型、世界模型或 affect 转为 confirmed。
 - V6：感知/记忆数据带来源、时间、置信度和删除关系。
-- V7：Learning 只生成候选版本，不原地修改生产 skill。
+- V7：学习只生成候选版本，生产 App 和参数更新由各自的交付与验证流程处理。
 - V8：Secret 不进入 workspace、model context、memory 或 log。
 - V9：Fast Loop 必须在 Slow Loop 不可用时可解释地降级。
 - V10：情感关闭或损坏不破坏基础 assistant/control。
-
-## 18. 当前源码映射
-
-| 当前模块 | 在 AI Core 中的角色 | 迁移 |
-| --- | --- | --- |
-| `assistant.c`、`model.c` | 已删除（2026-11-29）：旧辅助智能闭环与模型策略层 | AI Core 与 ModelAdapter 从零实现，不复用旧代码 |
-| `memory.c` | episode RAM 原型 | 多记忆 facade 后端之一 |
-| `affect.c` | 单 writer internal state | Affect/Drive service 原型 |
-| `task.c` + Action | 计划执行/Receipt | 接入 PlanExecutor |
-| `safety/capability` | 不可绕过执行门 | 不迁入 AI Core |
-| `config_matrix` | 模块可选装配 | 增加 fast/slow/memory/affect profile |
 
 ## 19. 验收
 
@@ -629,20 +615,13 @@ Action Broker。
 4. World Model 的最低形态：确定性状态转移、概率模型或学习模型。
 5. Affect 向量维度与产品语义。
 6. 何种 Memory 可进入何种模型上下文。
-7. Skill promotion 的试用判据和可回滚参数。
+7. App 候选的试用判据和参数版本的回滚边界。
 8. Zephyr 只做 Control/Fast，还是允许受限 Slow。
 
 ## 22. 开发进度
 
-| 项目 | 状态 | 证据 |
-| --- | --- | --- |
-| 详细 LLD | 已完成 | 本文 |
-| 现有 context/model/candidate 原型 | 已删除（2026-11-29） | 原 `framework/services/assistant/`；AI Core 从零实现 |
-| Action 状态合同 | 首批已实现 | `framework/common/action.c` |
-| Workspace/Attention | 未开始 | 等 schema 与平台预算 |
-| Fast Loop | 未开始 | 可优先在 host 实验实现 |
-| Slow Loop | 未开始 | ModelAdapter/harness 待定 |
-| Sensorimotor world model | 未开始 | 见 sensorimotor LLD |
-| Memory taxonomy/consolidation | 未开始 | 现有 RAM episode 仅为基础 |
-| Affect/Drive | 简化原型 | 现有 4 维 tick，未进入 AI Core |
-| Learning/Skill promotion | 未开始 | 需 trial/rollback/Factory 合同 |
+| 项目 | 状态 |
+| --- | --- |
+| LLD | 设计基线已保留 |
+| 新实现 | 未开始 |
+| 验证与所有者评审 | 未开始 |

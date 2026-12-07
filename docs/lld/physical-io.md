@@ -97,11 +97,13 @@ PhysicalReceipt
 6. Safety preflight 检查 state/interlock/range/slew/energy/time/clock。
 7. Actuation Gateway 原子提交并记录 command/revision。
 8. 在冻结观测窗收集 fresh readback、设备测量与 operator/workcell record。
-9. Safety/adapter 判定 `NONE / CONFIRMED / UNKNOWN`。
-10. prediction error、outcome 和 resource usage 写回 Working State/Memory/Audit。
+9. Safety/adapter 提供物理效果的确认依据，Broker 按 Action/Receipt 合同记录 `NONE / CONFIRMED / UNKNOWN`。
+10. 回读与终态关联到观测证据；预测误差、状态摘要等可另行投影到 Working State/Memory。
 
 没有 fresh readback 或独立契约确认时不报 CONFIRMED。模型预测与真实测量
-必须分字段存储。
+必须分字段存储。[模块化反馈链路](sensorimotor.md#51-模块化反馈与注意力)中，实际输出
+提交与可信回读构成可独立验证的路径；控制器输出锁存值、App 自报结果和
+注意力排序都不能作为独立物理回读。注意力不可延迟 L0 保护或改写效应证据。
 
 ## 6. I/O 模块生命周期
 
@@ -150,7 +152,7 @@ WorkPermit
 | Safety/estop | 独立最高优先级，直达 safe output/halt |
 | Workcell | 阶段 deadline、arming window、独立 stop |
 
-D12/产品必须冻结各传感器新鲜度、执行器 slew/jerk、最大能量、停止距离、
+目标产品必须确认各传感器新鲜度、执行器 slew/jerk、最大能量、停止距离、
 workcell arm/stop 时限和控制并发。本文只定义机制，不假定数值。
 Attention 不能延迟 Safety；模型慢时 fast loop 进入已审批 fallback 或安全停。
 
@@ -170,8 +172,8 @@ Attention 不能延迟 Safety；模型慢时 fast loop 进入已审批 fallback 
 
 ## 10. 记忆、学习与调整
 
-Procedural Memory 可保存已批准 skill 的参数版本；Episodic/Semantic Memory
-按 consent 保存样本、故障与环境变化；AffectTag 只作为检索/重试策略调制。
+Procedural Memory 可保存操作步骤及已批准参数的版本引用。Episodic/Semantic
+Memory 按同意范围保存样本、故障与环境变化。AffectTag 只调节检索与重试策略。
 预测误差可触发 calibration proposal，但不能由模型直接修改安全 envelope。
 
 校准更新采用 candidate -> independent measure -> bounded trial -> promote，
@@ -202,16 +204,6 @@ broker adapter。
 - sensor/motor module 不继承 bus/host 的全权；registration 描述有限 instance。
 - camera/audio/storage 采集、保存、外发和 model use 分四个 capability。
 
-## 13. 当前仓库机制映射
-
-| 责任 | 当前机制 | 当前边界 |
-| --- | --- | --- |
-| output/capability/resource | safety、capability、power 模块 | 未覆盖完整物理 lifecycle |
-| supervision/clock | `framework/runtime/supervision/` | WDT/boot/event 基础 |
-| Action effect | `framework/include/entelea/action.h` | 未扩展 physical receipt fields |
-| Factory candidate | `factory/forge/` | 只生成软件候选 |
-| Workcell/replication | 尚无生产机制 | 仅设计，未实现/未授权 |
-
 ## 14. 负向测试
 
 - stale/mis-timestamped sample、sensor conflict、unit/channel/calibration mismatch；
@@ -237,15 +229,12 @@ broker adapter。
 1. 首个代表 I/O 模块、传感器/执行器、电气/机械接口与独立 e-stop。
 2. state estimator/model、uncertainty/freshness/tolerance 契约。
 3. workcell 产品、网络、arming、operator、认证与停止体系。
-4. D12 阈值/测量及 calibration/E4-E5 permit/identity/数量/费用/撤销。
+4. 平台阈值/测量及 calibration/E4-E5 permit/identity/数量/费用/撤销。
 
 ## 17. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
-| LLD | 已同步 |
-| capability/safety/resource base | 部分实现 |
-| predictive sensorimotor interface | 未开始 |
-| calibration lifecycle | 未开始 |
-| workcell adapter/permit | 未实现/未授权 |
-| assembly/replication/physical acceptance | 仅研究、未授权 |
+| LLD | 设计基线已保留 |
+| 新实现 | 未开始 |
+| 验证与所有者评审 | 未开始 |

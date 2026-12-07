@@ -10,7 +10,7 @@ sensor sample
  -> state estimation / fusion
  -> world model prediction
  -> action intent
- -> Action Broker / skill / safety
+ -> Action Broker -> App 操作或平台适配 -> Safety
  -> effector command
  -> real feedback
  -> prediction error and state update
@@ -27,7 +27,7 @@ Sensorimotor Service：
 - 维护传感时基、序号、质量和新鲜度；
 - 生成当前状态估计和短期预测；
 - 把 prediction error 送入 Attention/Fast/Slow Loop；
-- 把受批准的动作转成已授权 Skill/Actuation Adapter；
+- 向受控输出适配器提供与已授权动作匹配的预期反馈；
 - 保存效应副本并对比实际反馈。
 
 它不：
@@ -120,6 +120,32 @@ raw -> validation -> timestamp -> calibration
 图像、音频、文本、遥测和 OS 事件均使用同一 provenance 形状，但不强迫
 统一 payload 格式。
 
+### 5.1 模块化反馈与注意力
+
+2026-12-03 确认：反馈从采集到消费分为可独立验证的模块，并为神经网络注意力预留替换点。
+以下是已确认的 AIC-3 链路；模块是职责边界，不要求每一级各占一个进程或线程。
+
+```text
+Safety input -> L0 Safety/Servo
+Platform I/O -> source adapter -> normalized observation -> trusted router
+  trusted router -> action readback -> correlation/confirmation -> Broker Receipt + Evidence
+  trusted router -> control event   -> bounded deterministic input -> L1 Fast Loop
+  trusted router -> telemetry      -> window/features -> attention policy -> Workspace
+```
+
+| 模块 | 输入与输出 |
+| --- | --- |
+| 平台采集适配器 | 将 Linux/Zephyr 的驱动输入映射为共同 `SensorSample` 语义，保留来源、通道、时基、序号和质量；不接受 App 自报的硬件来源。 |
+| 校验与确定性分流 | 校验来源、有效性和时效。按受信配置及通道角色分流，不依据模型分数或来宾声明决定类别。L0 的互锁和停止输入不经过该分流器，可旁路镜像至诊断。 |
+| 回读关联与确认 | 以实际提交记录为锚，把独立测量关联到请求、目标通道和观测窗口，校验来源及新鲜度；向 Broker 提供确认依据，向可观测性提供可追溯证据。 |
+| 控制输入 | 将经校验的状态和故障事件送给快环规则；可附带结果摘要供认知消费，但不能等待注意力选中后才交付。 |
+| 特征窗口 | 对允许进入注意力的观测做有界采样、规整和特征提取；保留源样本引用以及窗口和特征版本。 |
+| 注意力策略 | 输入有界候选窗口及上下文 revision，输出候选引用和优先分数。由宿主检查引用、时效、revision 和预算后形成 `AttentionItem`；策略不能制造观测、改写终态或直接提交动作。 |
+
+首批用确定性规则作为策略实现和对拍基线。快环规则直接消费心跳过期和读回异常，发起状态查询或经 Broker 授权的恢复请求，不等待注意力排序。未来神经网络可通过相同接口先以影子模式比较同一窗口，不参与实际投递；策略超时、故障、超预算或输出无效时回退到规则。首批不引入模型依赖，也不要求统一二进制 ABI。
+
+安全输入、控制事件、关键回读及终态不与普通遥测竞争可丢容量；取消和撤销走预留控制通道。执行前不能保障关键跟踪时拒绝相关动作；若已经可能产生物理效果但无法确认，按 Broker 合同记录 `effect=UNKNOWN`。详见[物理 I/O](physical-io.md#5-闭环序列)、[可观测性](observability.md#71-aic-3-分路观测)。
+
 ## 6. 状态估计与融合
 
 State Estimator 将异步输入转换成有限 current estimate。
@@ -196,7 +222,7 @@ World Model 不验证动作权限，也不把预测当 Receipt。
 
 ## 9. 动作输出
 
-AI Core 输出 `ActionIntent`，经过 Action Broker 后进入 Skill/Adapter：
+AI Core 生成 `ActionIntent`，由 Action Broker 裁决后交给 App 操作或平台适配器。受控物理输出仍经 Safety 网关。
 
 ```text
 ActionIntent -> ActionRequest -> approved MotorProgram/ToolPlan
@@ -235,7 +261,10 @@ MotorProgram
 - abort 条件；
 - Request/Receipt 关联。
 
-这些值是 ActionReceipt 的 `effect`，不是 Receipt `state`：
+AIC-3 的回读记录至少包含 I/O 子动作 ID、通道、来源代次、序号、单调时钟域、采样时间、值与质量。
+只有与实际提交关联、发生在提交之后且位于确认窗口内的独立测量，才可用于效果确认；来源和通道须匹配，质量须有效，数值须满足操作判据。不同或未知时基不能直接用于时间比较。同一条迟到回读可作为对账证据，不能重写终态。
+
+效果确认映射到 ActionReceipt 的 `effect`，不是 Receipt `state`：
 
 1. `CONFIRMED`：真实 readback/独立证据满足 contract；
 2. `NONE`：动作未开始，或独立契约已证明没有副作用；
@@ -258,32 +287,32 @@ normalized_error = error / tolerance
 | --- | --- |
 | 小且稳定 | 更新 state estimate |
 | 中等一次 | 增加采样、确认 ActionReceipt |
-| 持续中等 | 校准候选/Skill degradation |
-| 大误差 | abort、safe state、Slow Loop 诊断 |
-| 无法归因 | Receipt=FAILED/CANCELLED（按操作结果）+ effect=UNKNOWN + observability，不重试非幂等 |
+| 持续中等 | 生成校准候选并降级依赖该观测的操作 |
+| 大误差 | 取消请求、进入安全态并转慢环诊断 |
+| 无法归因 | 按操作结果记录终态。效果未知时记录 `effect=UNKNOWN`，禁止自动重试非幂等动作 |
 
-Affect/novelty 可以提高 error 的注意权重，但不能降低安全阈值。
+Affect/novelty 可以提高误差的注意权重。安全阈值由独立策略控制。
 
 ## 12. 时序与感知—运动层级
 
 ```text
-L0 local control (AI Core external): us-ms, deterministic, hardware/safety
-L1 fast sensorimotor skill: ms-s, bounded policy
-L2 cognitive fast loop: s, rules/small model
-L3 slow loop: s-min, plan/world model
-L4 learning/factory: background/versioned
+L0 Safety/Servo (outside AI Core): local closed-loop control and protection
+L1 Fast Loop: state estimation, bounded rules, action proposals
+L2 Slow Loop: planning and world-model analysis
+L3 Consolidation: observation and outcome records
+L4 Development: App versions and parameter candidates
 ```
 
-较低层可在较高层失效时维持已批准控制；较高层可修改目标、参数候选和
-Skill 版本，但不能直接拉过 L0 Safety。
+层级与 [系统 HLD](../hld.md#51-五层控制时钟) 一致。L0 独立运行并保持对输出的最终裁决。
+上层可以提出目标、参数和 App 版本候选。候选按各自的验证与交付流程生效。
 
 ## 13. 平台配置
 
 ### Zephyr
 
 - ISR/DMA 只采集短副本，不入模型；
-- queue/driver/safety/clock 使用现有端口；
-- fast skill 在有限 thread/workqueue；
+- 队列、驱动、安全和时钟通过平台端口接入；
+- 快环按固定线程和工作队列预算提交动作请求；
 - model/update/slow path 不占安全线程。
 
 ### Linux/Windows
@@ -304,8 +333,8 @@ CONFIRMED。跨设备协作必须同时保留各自 Receipt。
 | --- | --- |
 | sensor missing/stale | state unknown，依赖动作降级/拒绝 |
 | timestamp rollback | 样本 invalid，不更新 last good |
-| calibration mismatch | suspend dependent skill |
-| queue overflow | drop/evict 计数，保留安全输入 |
+| calibration mismatch | 暂停依赖该校准结果的动作 |
+| queue overflow | 普通观测可丢弃并计数，安全输入和关键反馈走各自路径 |
 | command timeout | 按 Action effect 查询/确认，不自动重发 |
 | feedback mismatch | abort/fail-safe/diagnose |
 | model/slow down | lower-level approved policy only |
@@ -316,7 +345,7 @@ CONFIRMED。跨设备协作必须同时保留各自 Receipt。
 - 所有输出 capability 与 Safety Gateway 可机械化可达；
 - Sensor data 不授予动作权限；
 - predicted feedback 不替代 real feedback；
-- low-level skill 只能在批准 envelope；
+- 底层控制在批准的输出范围内运行；
 - stale safety/capability revision 禁止继续命令；
 - affect/model/peer 不能修改 tolerance 或 abort policy。
 
@@ -339,6 +368,9 @@ CONFIRMED。跨设备协作必须同时保留各自 Receipt。
 - state revision 变化取消旧 command；
 - cross-node frame mismatch；
 - Fast Loop 在 Slow unavailable 时保持获准功能。
+- AIC-3 使用同一组带来源与时基的观测，对比规则策略、关闭注意力和注入策略超时/无效输出。
+  允许 Workspace 的候选顺序和数量变化；同一测试动作的关键控制事件、回读确认和终态仍应按各自合同交付。
+- 普通遥测满载时测量各路丢失、排队延迟和策略降级；关键证据缺口必须可查，不能被归到普通遥测丢样。
 
 ## 19. 研究依据
 
@@ -355,19 +387,15 @@ CONFIRMED。跨设备协作必须同时保留各自 Receipt。
 1. 首期状态估计算法和 uncertainty representation。
 2. 各平台 sensor/command deadline 与 tolerance。
 3. raw media buffer 与 state summary 的边界。
-4. 哪些 Skill 可低层自主运行。
+4. 哪些固定控制功能由独立 L0 运行，以及各自的输出范围。
 5. world model 的最低可验证形态。
 6. 跨设备坐标、同步和 frame schema。
+7. AIC-3 按 §5.1、§10 实现分流与关联；确认窗口、各路容量和策略预算由实施配置和诊断数据定标。
 
 ## 21. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
-| LLD | 已完成 |
-| safety/resource 内部状态采样 | 部分实现（可复用的只有安全通道与资源余量这类设备自身状态） |
-| 外感受输入面（图像/PCM/显示） | 未开始：旧 `framework/services/media` 已于 2026-11-29 删除，按本 LLD 从零实现，不复用旧接口 |
-| 统一 SensorSample/StateEstimate | 未开始 |
-| Efference/Prediction/Feedback | 未开始 |
-| Fast Sensorimotor Skill | 未开始 |
-| platform state adapter | 未开始 |
-| physical/readback acceptance | 未实现/未授权 |
+| LLD | 设计基线已保留 |
+| 新实现 | 未开始 |
+| 验证与所有者评审 | 未开始 |

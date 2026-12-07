@@ -15,7 +15,7 @@ Full profile。Full 运行面必须让不可信 Tool 与管理服务、Secret、
 
 | 环 | Linux 形态 | 隔离/调度约束 |
 | --- | --- | --- |
-| Fast/reactive | 预加载 deterministic skill 或固定进程/线程 | 有界 RT/normal 队列、短 IPC、固定预算 |
+| Fast/reactive | 本地规则或固定进程/线程，通过 Broker 提交动作 | 有界 RT/normal 队列、短 IPC、固定预算 |
 | Slow/deliberative | 异步 model/tool/planner worker | workspace、cgroup、取消与结果回收 |
 | Safety | 最小 service + 驱动/设备控制核 | 独立身份、优先级与停止面 |
 
@@ -120,7 +120,10 @@ readback 必须在 Separate safety domain；模型进程没有 `/dev` 或 GPIO e
 
 ## 10. 生命周期、取消与恢复
 
-- 启动采用 reservation -> sandbox setup -> exec -> RUNNING。
+采用 [App Manager 公共生命周期](app-manager.md#4-生命周期)。Linux 后端按
+[函数表与本地协议](app-manager.md#6-平台兼容层)启动、隔离、绑定 IPC 和回收实例。
+
+- 启动依次进行资源预留、隔离环境创建、执行和就绪握手。宿主完成实例绑定与就绪检查后，App 才进入 `READY`。
 - Cancel 先关闭新工作，再 terminate 整个进程组/cgroup；超时强杀。
 - 强杀只确认进程消失，不确认磁盘、网络或物理副作用。
 - Action 超时/崩溃产生 `effect=UNKNOWN` 时先查
@@ -140,18 +143,6 @@ readback 必须在 Separate safety domain；模型进程没有 `/dev` 或 GPIO e
 - Factory/workcell adapter 单独 capability，数字 build 不得直连 `/dev`。
 - Audit 写入/密钥/服务控制使用独立 ACL，不可由 workspace 数据覆盖。
 
-## 12. 当前仓库映射
-
-| 平台责任 | 当前机制 | 状态 |
-| --- | --- | --- |
-| clock/host/diagnostic | `platform/linux/{clock,host_main,zephyr_shim}.c` | 同源与诊断基础 |
-| action/task/capability | `framework/common`、execution modules | host 可编译，未装配 service |
-| net/model/transport | 已删除：原 `platform/linux/{https_chat,cloud_main}.c`（2026-11-29） | 生产 Model transport 未开始；须走受控 outbound policy 与 Secret broker |
-| package/delivery/storage | common framework | 需 Full 多实例/文件后端 |
-| safety | framework execution | Linux 输出后端未形成产品 |
-| concurrency tests | `platform/linux/tests/` | 机制级，不等于 sandbox acceptance |
-| Factory | `factory/forge/` | 数字候选基础，不是工作系统 |
-
 ## 13. 负向测试与验收指标
 
 - 路径/symlink/mount/hardlink/TOCTOU/recursive delete escape 拒绝率 100%。
@@ -161,21 +152,25 @@ readback 必须在 Separate safety domain；模型进程没有 `/dev` 或 GPIO e
 - CPU/memory/PID/I/O/output/time 限额在负载下真实触发并产出资源账单。
 - Linux 与 Zephyr/Windows 对 Action/Receipt/effect 语义对拍。
 
+[AIC-3 首批验证](../hld.md#aic-3-首批平台与运行时验证)选用基于 RK3576 的 ARM64 开发板，
+用隔离原生进程运行测试 App。App 可独立运行并暴露 Operation。宿主将 App 的 I/O 请求绑定到
+可信实例身份，经授权和平台安全网关提交，使用独立硬件输入回读确认效果。回读经平台采集适配器
+接入[共同反馈链路](sensorimotor.md#51-模块化反馈与注意力)，不依赖注意力。证据关联请求、
+回执和回读，覆盖越权时无输出变化、提交后可能有效果但缺乏有效回读时的 `effect=UNKNOWN`，
+以及遥测过载时关键反馈和终态仍可查询。
+
 ## 14. 未决项
 
-1. ARM64/x86 参考发行版、内核、cgroup/Landlock 可用性和服务 manager。
-2. app/container/sandbox 工具链、rootless/VM 边界和 CPU 优先级。
-3. Broker IPC schema、service identity、审计签名和持久位置。
+1. RK3576 具体板型/版本与低风险 I/O 夹具、发行版、内核、cgroup/Landlock 可用性和服务 manager。
+2. 后续 app/container/sandbox 工具链、rootless/VM 边界和 CPU 优先级。
+3. 首批 App Operation 本地协议按 [App Manager](app-manager.md#6-平台兼容层) 实现；具体编码字段、宿主身份绑定和账本位置随实现固定。完整服务 IPC 和生产审计签名留待后续批次。
 4. Full 文件/存储/模型/Zenoh 的生产 backend 与 quota。
-5. Safety 独立控制器/服务形态与 D12 启停、并发、内存、输出/soak 阈值。
+5. Safety 独立控制器/服务形态，首批负载和测量方法，以及 启停、并发、内存、输出/soak 阈值。
 
 ## 15. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
-| LLD | 已同步 |
-| host 合同/基础诊断 | 部分实现 |
-| Linux sandbox/File/Command Tool | 未开始 |
-| 多 App/Tool 生命周期 | 未开始 |
-| Zenoh/model/full storage | 未开始 |
-| Factory Full 集成 | 部分数字基础 |
+| LLD | 设计基线已保留 |
+| 新实现 | 未开始 |
+| 验证与所有者评审 | 未开始 |

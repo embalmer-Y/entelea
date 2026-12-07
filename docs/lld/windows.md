@@ -13,8 +13,8 @@ Restricted Token、Job/AppContainer、Sandbox/Hyper-V；公开语义不泄漏 `C
 ## 2. 三环执行模型
 
 ```text
-AI Core fast worker -> cached local skills
-AI Core slow worker -> model/world-model/tool jobs
+AI Core fast worker -> local rules / bounded action requests
+AI Core slow worker -> model / world model / App operations
                               |
                               v
                     local Action Broker
@@ -146,13 +146,6 @@ Camera/mic/audio/file collection 不自动等于保存或上传；按 consent/da
 - affect/attention 不进入 token/Job/ACL/owner approval computation。
 - I/O/driver、签名、安装、更新、Factory physical 需要独立 capability。
 
-## 13. 当前仓库映射
-
-仓库当前 `platform/windows/` 不存在，不能把 Linux host shim 当 Windows port。
-可复用的是平台无关 Action/Receipt、capability/task、package/delivery、
-storage/net contract；OS adapter、Service、Token、Job、AppContainer、Windows
-Zenoh 与真机测试均需新实现批次。
-
 ## 14. 负向测试与验收指标
 
 - ACL/ADS/reparse、TOCTOU、handle inheritance 与 registry/device 默认拒绝；
@@ -162,7 +155,7 @@ Zenoh 与真机测试均需新实现批次。
 - 与 Linux/Zephyr 对同一 Action、`state/result/effect/UNKNOWN` 和 cancel 语义对拍；
 - production profile 未建立 token/job/sandbox 必须 fail closed。
 
-CPU/memory/PID/output/latency 阈值由 D12 在目标 ARM64/x86 环境冻结。
+CPU/memory/PID/output/latency 阈值在目标 ARM64/x86 环境定标并由所有者确认。
 
 ## 15. 未决项
 
@@ -174,7 +167,6 @@ CPU/memory/PID/output/latency 阈值由 D12 在目标 ARM64/x86 环境冻结。
 
 | 项目 | 状态 |
 | --- | --- |
-| LLD | 已同步 |
-| Windows platform port | 未开始 |
-| File/Command Tool | 未开始 |
-| Service/App Runtime 与 Token/Job/Sandbox/Zenoh/Safety | 未开始 |
+| LLD | 设计基线已保留 |
+| 新实现 | 未开始 |
+| 验证与所有者评审 | 未开始 |

@@ -2,8 +2,10 @@
 
 ## 1. 责任、范围与权威
 
-Factory 是 Full profile 上可装载的高权限工具域，负责软件/固件、EDA、CAD、
-BOM、仿真、构建、测试、制造说明与证据图。它必须严格区分：
+Factory 是 Full AI Core 通过受控 App Operation 与平台内建适配器组合实现的设计能力，
+不是独立系统服务、运行时或可整体授予的权限。下文的组件和 `FactoryJob` 描述工作流、
+操作提供者与证据，不是第二套执行或授权面。
+软件/固件、EDA、CAD、BOM、仿真、构建、测试与制造说明必须严格区分：
 
 - **数字候选**：源码、固件、Gerber、机械模型、BOM、测试和 provenance；
 - **已验证产物**：验证器独立运行并绑定输出 digest 的候选；
@@ -98,11 +100,9 @@ Factory 不能自行跨越两个状态机。
 
 ## 6. 编程引擎与 Workspace
 
-owner 已确认完全弃用 OpenHands，并采用仓库内 DeepSeek harness v1。
-当前实现只使用 Python 标准库调用 DeepSeek 官方兼容端点；模型只能读取
-`tasks/`、`packer/` 和本次 run 目录，唯一写动作是一次性 `app.wasm` 交付，
-没有任意 shell 或宿主文件编辑。Forge 继续负责 Entelea ABI、TSAP/Wasm/Lua
-约束、独立预算、产物打包和证据导出。
+保留 DeepSeek 作为编程后端选型，适配器按本 LLD 重新实现。首个候选生成流程仅允许读取授权工作区输入，
+并通过受控接口提交候选产物；不提供任意宿主 shell 或直接编辑宿主文件的权限。
+运行时目标、包格式和验证要求由对应模块的当前设计规定。
 
 Workspace 禁止共享验收器目录、stable Artifact、trust root、生产 signer、
 workcell config 或仓库外 credential。harness 升级、model/API pin、session/cancel/
@@ -113,7 +113,7 @@ recovery 必须版本化；执行成功不是隔离成功，也不自动批准�
 | 域 | 工具接口与产物 |
 | --- | --- |
 | 软件/固件 | compiler/CMake/Ninja/Zephyr/test、SBOM、binary |
-| Wasm/TSAP | app.wasm、manifest、TSAP、package digest |
+| App 产物 | 运行时载荷、manifest、包摘要 |
 | EDA | schematic/PCB、ERC/DRC、Gerber、drill、BOM |
 | CAD | mechanical model、DFM、mesh/drawing、assembly checks |
 | Simulation | scenario、version、inputs、pass/fail、uncertainty |
@@ -175,19 +175,6 @@ token 和 artifact 上限。预测的预期复杂度/时间/风险只供调度�
 - affect/attention 不写 verification_plan、approval_level、permit 或 quantity。
 - 复制/产线能力不进入默认 allowed_tools。
 
-## 12. 当前仓库机制映射
-
-| LLD 责任 | 当前机制 | 边界 |
-| --- | --- | --- |
-| DeepSeek programming harness | `factory/forge/packer/run_factory.py` | v1、官方兼容端点、白名单读取/一次性交付；产品隔离待验 |
-| TSAP pack/sign | `factory/forge/packer/{tsap_pack,wasm_gen}.py` | 公开测试根，非生产 signer |
-| candidate gate | `factory/forge/gate/` | 现有 native/device gate，not product acceptance |
-| software artifact | `factory/forge/artifacts/run004/` | 固定候选，非完整 Factory graph |
-| device intake | package/delivery/zephyr factory app | 单候选 trial 边界 |
-| budgets/tests | `run_factory.py`、`test_run_factory_budget.py` | token/预算基础 |
-| EDA/CAD/artifact graph | 尚无 | 需独立工具与 provenance 评审 |
-| physical workcell | 尚无 | 未实现、未授权 |
-
 ## 13. 负向测试
 
 - harness/Tool 试图读取私钥、外部凭据、验收器、stable artifact 或 workcell token；
@@ -221,10 +208,6 @@ token 和 artifact 上限。预测的预期复杂度/时间/风险只供调度�
 
 | 项目 | 状态 |
 | --- | --- |
-| LLD | 已同步 |
-| 软件 candidate Forge | 部分实现 |
-| DeepSeek harness/budget wiring | v1 已接入离线闸，真实调用与完整隔离未验收 |
-| Artifact Graph/provenance | 未开始 |
-| KiCad/FreeCAD adapter | 未开始 |
-| digital verifier separation | 未开始 |
-| physical workcell adapter | 未实现/未授权 |
+| LLD | 设计基线已保留 |
+| 新实现 | 未开始 |
+| 验证与所有者评审 | 未开始 |

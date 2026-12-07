@@ -48,7 +48,6 @@ AffectState v1
   stale
 ```
 
-现有实现的四维 `entelea_affect_state_t` 是机制原型，不直接等于以上语义。
 正式字段和平台占用待 owner 冻决。
 
 ## 4. 单写者与确定性
@@ -101,7 +100,7 @@ Affect 只能参与以下系数：
 
 Affect 不能：
 
-- 授权 App/Tool/I/O；
+- 授权 App、操作调用或 I/O；
 - 修改 ActionLevel、capability、policy、permit；
 - 把 `effect=UNKNOWN` 改 CONFIRMED；
 - 修改安全阈值或验收判据；
@@ -208,13 +207,6 @@ AdaptationCandidate
 - 模型可生成标签候选，但必须由规则/验证器写入；
 - Affect 任务与模型/Tool worker 分离。
 
-## 13. 现有机制映射
-
-- [affect contract](../../framework/services/affect/contract.md)
-- `framework/services/affect/affect.c`
-- 现有四维 `level[4]` tick 与 adaptation history 是机制样例；
-- `config_matrix.c` 的 affect=needs-memory 仍代表产品依赖，不代表全部 AI Core。
-
 ## 14. 失败与降级
 
 | 故障 | 处理 |
@@ -268,10 +260,6 @@ AdaptationCandidate
 
 | 项目 | 状态 |
 | --- | --- |
-| 详细 LLD | 已完成 |
-| 4 维 deterministic tick | 已实现原型 |
-| adaptation history/rollback | 已实现原型 |
-| AI Core attention/modulation 接入 | 未开始 |
-| Interoception typed input | 未开始 |
-| Experience/AffectTag integration | 未开始 |
-| product parameter semantics | 未裁决 |
+| LLD | 设计基线已保留 |
+| 新实现 | 未开始 |
+| 验证与所有者评审 | 未开始 |
