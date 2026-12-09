@@ -1,27 +1,46 @@
 # Entelea 系统高层设计（HLD）：AI 运行核心与自治设备
 
-> 状态：**总架构方向与 AIC-3 五项首批设计已确认；新实现尚未开始。**
-> 本 HLD 与[模块 LLD](lld/README.md)共同定义新开发。原实现、测试、包格式和 ABI 均不继承；
+> 状态：**总架构方向与第 3 个 [Architecture Increment](terminology.md#term-aic)（AIC-3）的首批设计已确认；新实现尚未开始。**
+> 本 HLD 与[模块低层设计（LLD）](lld/README.md)共同定义新开发。原实现、测试、包格式和 ABI 均不继承；
 > 已确定的设计约束保留，但历史测试结果不计入新实现验收。
 > 确认设计不等同于批准实施批次、真机操作、制造、外发、付费模型、复制或产品上线。
 
+所有 HLD、LLD 和开发文档遵循[术语与文档写作规范](terminology.md)。
+该规范采用 Linux 文档常见的直接、可验证写法，并统一 API、状态、授权、
+执行和证据术语；它不引入 Linux 内核 API 或平台语义。
+
 ## 模块 LLD
+
+**共享基础合同**
+
+- [Common](lld/common.md)
+
+**AI、控制与安全**
 
 - [AI Core](lld/ai-core.md)
 - [Action Broker](lld/action-broker.md)
 - [Sensorimotor](lld/sensorimotor.md)
 - [Affect/Drive](lld/affect.md)
+- [安全与身份](lld/safety-identity.md)
+
+**系统服务**
+
 - [App Manager](lld/app-manager.md)
 - [更新/交付](lld/update-delivery.md)
 - [通信](lld/communication.md)
 - [存储与记忆](lld/storage-memory.md)
 - [可观测性](lld/observability.md)
-- [安全与身份](lld/safety-identity.md)
+
+**领域能力**
+
+- [Factory](lld/factory.md)
+- [具身 I/O 与复制](lld/physical-io.md)
+
+**平台适配**
+
 - [Linux 平台](lld/linux.md)
 - [Windows 平台](lld/windows.md)
 - [Zephyr 平台](lld/zephyr.md)
-- [Factory](lld/factory.md)
-- [具身 I/O 与复制](lld/physical-io.md)
 
 ## 1. 一句话定义
 
@@ -95,6 +114,33 @@
 | System Services | App、通信、存储、记忆、更新 | 绕过 Control 直达硬件 |
 | Platform | OS/RTOS 进程、文件、网络、驱动 | 实现业务规划或安全策略 |
 | Safety | 信任、密钥、输出、停机、审计锚 | 依赖模型或云 |
+
+[Common LLD](lld/common.md) 是上述五个平面共同依赖的基础语义合同，不是
+第六个运行平面。它只拥有结果码、时间、摘要、schema/版本和缓冲所有权等
+底层约定；具体状态机、授权语义、存储恢复和平台行为仍由各领域 LLD 拥有。
+领域/服务可以依赖 Common，平台适配可以实现领域端口，但不得通过复制类型
+或相互引用私有状态来反向改变公共合同。
+
+### 4.1 合同归属
+
+同一运行事实只能有一个语义所有者。其他模块可以持久化、投影、校验或
+消费该事实，但不能重定义它：
+
+| 运行事实 | 语义所有者 | 其他模块的责任边界 |
+| --- | --- | --- |
+| `ActionRequest`、Receipt state/effect、状态迁移 | Action Broker | Common 只提供结果码；通信只投影传输；可观测性只记录与查询；平台只返回执行证据 |
+| identity、principal、trust root、safety revision | 安全与身份 | Broker 消费可信主体和 revision；AI Core、App、peer 不得把自报 ID 升格为 principal |
+| capability manifest/request、预算与本次授权交集 | Action Broker | 平台发布真实资源约束，App/交付服务只声明需求，声明本身不授予权限 |
+| App manifest、Operation、实例和调用生命周期 | App Manager | 交付服务提供已验证版本资格；Broker 判权；运行时适配器提供状态与证据 |
+| sensor/state/prediction/readback 与确认关联 | Sensorimotor | Safety 提供真实输出状态，Broker 只按独立证据记 effect，可观测性记录证据 |
+| package candidate/trial/stable 与资格 | 更新/交付 | Storage 持有数据域，App Manager 不自行宣称包已验证，Factory 只产生候选 |
+| Receipt journal、Audit 与 Evidence 的关系 | Broker 拥有 Receipt 语义；可观测性拥有 Audit/Evidence 记录语义 | Storage 提供实现数据域和恢复机制，不得改变终态；通信只提供远端投影 |
+| task/receipt 的网络信封与重放 | 通信 | Zenoh、router ACK 不授予本地权限，也不改写本机 Broker 状态 |
+| OS/RTOS/VM/process 资源与隔离事实 | 各平台适配 | 平台不实现业务状态机；上层服务按公共端口解释平台证据 |
+
+Factory 只通过受控工具与领域操作组合候选；Physical I/O 只定义受控 I/O、
+workcell 和复制过程。两者都不能替代 Action Broker、Safety、Update 或
+App Manager 的权威。
 
 ## 5. AI 运行核心
 
@@ -656,7 +702,7 @@ E5/E6 是长期目标，不是本轮实现。复制必须：
 
 ```text
 framework/
-  common/
+  common/           # result, time, digest, schema and ownership contracts
   control/          # identity, capability, Action Broker, receipt
   ai_core/          # workspace, attention, fast/slow, memory, affect
   system/
@@ -692,7 +738,9 @@ products/
 
 ## 20. 数据模型
 
-CDDL 定义跨语言语义；Full profile 可提供 JSON 投影，Zephyr 使用 CBOR。
+公共基础类型、结果码、显式编码和未知值规则以 [Common LLD](lld/common.md)
+为准。CDDL 定义跨语言领域语义；Full profile 可提供 JSON 投影，Zephyr 使用
+CBOR。每个领域仍由所属 LLD 定义 canonical payload 和信任边界。
 首批：
 
 1. DeviceDescriptor
@@ -721,8 +769,12 @@ CDDL 定义跨语言语义；Full profile 可提供 JSON 投影，Zephyr 使用 
 
 ### AIC-1 共同控制合同
 
-从 [Action/Receipt V1 设计](lld/action-broker.md#4-公共与扩展数据类型)开始：先交付公共状态合同及宿主正负测试，
-再按批引入 DeviceDescriptor、CapabilityManifest、身份与执行约束。本阶段不接入生产 Broker、OS 执行器或硬件；不兼容旧包或旧 ABI。
+从 [Common 公共结果合同](lld/common.md#3-公共结果码)和
+[Action/Receipt V1 设计](lld/action-broker.md#4-公共与扩展数据类型)开始：
+Common 只冻结结果码及基础表示，Action Broker 冻结 Receipt 的领域状态、
+合法组合和迁移。先交付公共状态合同及宿主正负测试，再按批引入
+DeviceDescriptor、CapabilityManifest、身份与执行约束。本阶段不接入生产
+Broker、OS 执行器或硬件；不兼容旧包或旧 ABI。
 
 ### AIC-2 Cognitive/Sensorimotor 数据合同
 
@@ -962,7 +1014,7 @@ I/O/driver/calibration、readback、烧录/试验/装配适配器和安全 workc
 
 ## 27. 首批实施接续
 
-1. **编码前**：由所有者确认本批范围、接口与失败行为、验收用例及明确不做的事项。首批只评审 AIC-1 的 Action/Receipt 公共状态合同和宿主测试。
+1. **编码前**：由所有者确认本批范围、接口与失败行为、验收用例及明确不做的事项。首批只评审 AIC-1 的 Common 结果基础合同、Action/Receipt 领域状态合同和宿主测试。涉及的设计文档必须遵循[术语与文档写作规范](terminology.md)。
 2. **实现与验证**：从 HLD/LLD 独立编写实现和测试，遵循[开发环境与目录规范](development-layout.md)及[代码规范](coding-style.md)。保持变更小而完整；覆盖关键正常路径、非法状态转换和错误不变性。记录已执行、失败、受阻和未执行的检查。
 3. **所有者评审**：提交本批完整 diff，包括实现、测试、依赖与相关文档，供所有者逐项审查。按反馈修订并重跑受影响的检查；未明确批准，不标记完成、不合入、不进入下一批。
 
@@ -972,9 +1024,12 @@ AIC-3 先验证共享逻辑合同与假后端，再实现各平台绑定。真�
 
 | 范围 | 进度 | 说明 |
 | --- | --- | --- |
-| HLD 与模块 LLD | 设计基线已保留 | 不代表实现、测试或验收通过 |
+| 术语与文档写作口径 | T1 已获所有者批准 | 已建立全局规则并应用于 Common 与 Action Broker；其余 LLD 按后续批次扩展 |
+| Common 与模块 LLD 归属 | 设计重组已获所有者批准 | Common 基础合同与领域合同已分层；不代表实现、测试或验收通过 |
+| HLD 与现有领域 LLD | 设计基线已保留 | 分组和依赖方向已同步 |
+| AI Core / Sensorimotor 术语 | T2 已获所有者批准 | 已统一认知帧、感知数据、预测、feedback/readback/evidence；未改变运行语义，未实现 |
 | 开发目录与代码风格 | 规范已记录 | SDK、构建配置与自动检查随首次使用的批次交付 |
-| AIC-1 公共控制合同 | 未开始 | 待所有者确认首批实现范围 |
+| AIC-1 公共控制合同 | 未开始 | Common 结果与 Broker 状态合同已文档化，待所有者确认首批实现范围 |
 | AIC-2 认知与感知合同 | 未开始 | 先做宿主数据合同和负测 |
 | AIC-3 App 与 I/O 闭环 | 未开始 | 设计已确认；Linux 和 Zephyr 三条路径均须重新实现和验证 |
 | AIC-4 及以后 | 未开始 | 按 §21 分批评审，不提前创建框架或占位实现 |

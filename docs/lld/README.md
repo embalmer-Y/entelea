@@ -1,7 +1,21 @@
-# Entelea 模块低层设计索引
+# Entelea 模块低层设计（LLD）索引
 
-每个模块由一份 LLD 定义详细接口和开发进度；总边界、平台矩阵与实施顺序
-只以 [系统 HLD](../hld.md) 为准。
+每个领域或适配边界由一份 LLD 定义详细接口和开发进度；总边界、平台矩阵与
+实施顺序只以[系统高层设计（HLD）](../hld.md)为准。Common LLD 只定义可被
+其他模块依赖的底层语义，不是第六个运行平面，也不拥有权限、状态机或平台
+执行权。
+
+所有 LLD 遵循[术语与文档写作规范](../terminology.md)。每个 Entelea 专有术语
+在单篇文档首次出现时必须展开中文含义并链接术语表；代码标识、状态值和
+API 名保留稳定英文写法。术语表只统一词义和书写，不改变各 LLD 的语义所有权。
+
+## 共享基础合同
+
+| LLD | 责任 | 首批目标 |
+| --- | --- | --- |
+| [Common](common.md) | 结果码、标识、时间、digest、schema 与缓冲所有权基础规则 | 为 AIC-1/AIC-2 固定可复用基础合同 |
+
+## AI、控制与安全
 
 | LLD | 模块 | 当前首批目标 |
 | --- | --- | --- |
@@ -9,17 +23,36 @@
 | [Action Broker](action-broker.md) | 身份、能力、预算、状态和 Receipt | 跨平台 Action 状态合同 |
 | [Sensorimotor](sensorimotor.md) | 感知、世界模型、反馈与感觉—运动闭环 | 统一 sample/state/prediction/effect |
 | [Affect/Drive](affect.md) | 内感受、情感调制、驱力与长期适应 | 有界调制、不授予权限 |
+| [安全与身份](safety-identity.md) | trust root、principal、输出保护和 attestation | 建立不可绕过的安全边界 |
+
+## 系统服务
+
+| LLD | 模块 | 当前首批目标 |
+| --- | --- | --- |
 | [App Manager](app-manager.md) | 操作发现、实例生命周期、共享管理 API 与运行时适配 | 按已确认方案实现 AIC-3 共享模型与 Linux、Zephyr 适配 |
 | [更新/交付](update-delivery.md) | 候选、trial、stable 与回滚 | 定义包校验与试用/晋升边界 |
 | [通信](communication.md) | Zenoh、信封、任务和回执 | schema 与离线适配 |
 | [存储与记忆](storage-memory.md) | 配置、对象、经历、审计和密钥边界 | 数据域分离 |
 | [可观测性](observability.md) | 状态、审计、Receipt 和证据 | 统一 actor 与 request 关联 |
-| [安全与身份](safety-identity.md) | trust root、principal、输出保护和 attestation | 建立不可绕过的安全边界 |
+
+## 领域能力
+
+| LLD | 模块 | 当前首批目标 |
+| --- | --- | --- |
+| [Factory](factory.md) | 软件、EDA、CAD、产物和工作单 | 数字产物闭环 |
+| [具身 I/O 与复制](physical-io.md) | I/O、安全工作单、装配和复制限制 | 只设计与负测合同 |
+
+## 平台适配
+
+| LLD | 模块 | 当前首批目标 |
+| --- | --- | --- |
 | [Linux 平台](linux.md) | 文件、命令、进程、网络和隔离 | Full profile 最小闭环 |
 | [Windows 平台](windows.md) | Windows service/process/file 隔离 | 生产隔离方案 |
 | [Zephyr 平台](zephyr.md) | Core-Lite、Wasm/Lua、有限工具 | WAMR/Wasm 与 Lua 同板对拍 |
-| [Factory](factory.md) | 软件、EDA、CAD、产物和工作单 | 数字产物闭环 |
-| [具身 I/O 与复制](physical-io.md) | I/O、安全工作单、装配和复制限制 | 只设计与负测合同 |
+
+依赖方向为：领域、控制和服务依赖 Common；平台适配实现相应模块端口，但不
+重新定义领域状态机；AI Core、App 和 peer 经过 Action Broker 请求受控能力；
+Safety Plane 对输出保留独立否决权。
 
 所有 LLD 末尾必须包含“开发进度”表。接口实现后先更新对应 LLD，再更新
 [HLD 总开发进度](../hld.md#28-总开发进度)。

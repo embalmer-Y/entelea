@@ -1,62 +1,81 @@
-# LLD：AI 运行核心
+# 低层设计（LLD）：AI Core
+
+> 本文遵循[术语与文档写作规范](../terminology.md)。研究类比只作背景，不
+> 构成运行合同；[API](../terminology.md#term-api) 类型、字段、状态和枚举
+> 保留稳定英文写法。
 
 ## 1. 目的、边界与不可承诺
 
-AI 运行核心是设备内部持续运行的认知编排系统。它把外部传感、内部状态、
-目标、记忆、情感/驱力调制和设备能力统一为一份有界的当前认知状态，再
-产生结构化动作候选和计划。
+[AI Core](../terminology.md#term-ai-core) 是设备内部持续运行的认知编排
+模块。它把传感输入、内部状态、[Goal](../terminology.md#term-goal)、记忆、
+[Affect/Drive](../terminology.md#term-affect) 和设备能力汇总到有界的当前
+[`CognitiveFrame`](../terminology.md#term-cognitive-frame)，再生成结构化
+[`ActionCandidate`](../terminology.md#term-action-candidate) 和
+[`PlanProposal`](../terminology.md#term-plan-proposal)。
 
-本设计借鉴神经系统的**功能分层**，不声明设备拥有人的意识、主观感受、
-人格或生物学情绪。所谓“快/慢思维”“感觉—运动”“情感”都是可观测、
-可测试的软件机制。
+[Fast Loop](../terminology.md#term-fast-loop)、
+[Slow Loop](../terminology.md#term-slow-loop)、
+[Sensorimotor](../terminology.md#term-sensorimotor) 和 Affect/Drive 是可观测、
+可测试的软件模块名。本设计不声明设备拥有人的意识、主观感受、人格或
+生物学情绪。
 
 AI Core 负责：
 
 - 感知汇聚、预测、状态估计和注意选择；
-- 快环反应、慢环规划、动作仲裁和计划执行；
+- [Fast Loop](../terminology.md#term-fast-loop) 的低延迟决策、
+  [Slow Loop](../terminology.md#term-slow-loop) 的异步规划、Action 仲裁
+  和计划执行；
 - 工作记忆、长期记忆检索、情景与程序知识；
-- 情感/内感受状态的有界调制与回归；
+- Affect/Drive 和
+  [Interoception](../terminology.md#term-interoception) 状态的有界调制与回归；
 - 学习候选、固化、回滚和来源记录；
-- 把动作候选提交给 Action Broker，不直接执行 OS 或物理动作。
+- 把 ActionCandidate 提交给
+  [Action Broker](../terminology.md#term-action-broker)，不直接执行 OS
+  或物理动作。
 
 AI Core 不负责：
 
 - 设备身份或生产密钥；
 - 输出安全、e-stop 和物理保护；
-- 修改 principal、capability、policy、permit 或验收标准；
+- 修改 [`principal`](../terminology.md#term-principal)、
+  [`capability`](../terminology.md#term-capability)、
+  [`policy`](../terminology.md#term-policy)、
+  [`permit`](../terminology.md#term-permit) 或验收标准；
 - 自己宣布动作完成；
 - 自动批准 Factory、部署、烧录、制造或复制。
 
-## 2. AI Core 四层时钟与外部 L0
+## 2. AI Core 时钟与外部 L0
 
-AI Core 不是单个“LLM 循环”，而是多时间尺度系统。系统控制栈包含 L0–L4，
-但 AI Core 本体只拥有 L1–L4；L0 由独立 Safety/Platform Plane 实现。
+AI Core 不是单个 Large Language Model（LLM）循环，而是多时间尺度系统。
+系统控制栈包含 L0–L4，但 AI Core 本体只拥有 L1–L4；L0 由独立
+[Safety Plane](../terminology.md#term-safety-plane) 和平台适配实现。
 
-| 层 | 功能类比 | 周期 | 典型实现 | 权威 |
+| 层 | 责任 | 周期 | 典型实现 | 权威 |
 | --- | --- | --- | --- | --- |
-| 外部 L0 Safety/Servo | 脊髓/脑干局部反射 | μs–ms | RTOS/驱动/PID/安全控制器 | AI Core 外部，只接受已批准包络 |
-| L1 Fast Loop | 习惯、快速反应 | ms–s | FSM、规则、小模型 | 可产生 ActionIntent |
-| L2 Slow Loop | 目标规划、推理、模拟 | s–min/h | LLM、搜索、world model | 产生候选、计划和策略建议 |
+| 外部 L0 Safety/Servo | 局部互锁、固定反射和底层闭环 | μs–ms | RTOS、driver、PID、安全控制器 | AI Core 外部，只接受已批准包络 |
+| L1 Fast Loop | 有界规则、确定性反应和局部估计 | ms–s | Finite-State Machine（FSM）、规则、小模型 | 只产生 [`ActionIntent`](../terminology.md#term-action-intent) |
+| L2 Slow Loop | Goal 分解、检索、规划和模拟 | s–min/h | LLM、搜索、[World Model](../terminology.md#term-world-model) | 产生候选、proposal 和策略建议 |
 | L3 Consolidation | 记忆巩固、语义/程序抽取 | 周期/空闲 | 异步任务、索引、训练候选 | 按既有权限运行 |
-| L4 Development | 适应、模型与 App 版本候选 | 天/版本 | trial、回滚、Factory | 走更新/验收门 |
+| L4 Development | 模型与 App 版本候选 | 天/版本 | trial、回滚、Factory | 必须走更新和验收门 |
 
-Zephyr 可以提供独立 L0 + 有限 L1 AI Core，Slow Loop 可关闭或远端；
-Linux/Windows Full profile 提供独立 L0 + L1–L4 AI Core。任何配置都不能
-让 L1/L2 绕过 L0 Safety；AI Core 不能将 Safety 视为自己的内部函数。
+Zephyr 可以提供独立 L0 + 有限 L1 AI Core，Slow Loop 可以关闭或远端运行；
+Linux/Windows [Full profile](../terminology.md#term-full-profile) 提供独立
+L0 + L1–L4 AI Core。任何配置都不能让 L1/L2 绕过 L0 Safety Path；AI Core
+不能把 Safety 视为自己的内部函数。
 
 ## 3. 总数据流
 
 ```text
-Sensors / Apps / Peers / Interoception / User
+Sensorimotor / Apps / Peers / Interoception / User
                     |
                     v
-        Sensor Fusion & State Estimator
+       SensorSample -> StateEstimate
                     |
-       Prediction / World Model / Error
+     Prediction / World Model / Prediction Error
                     |
-              Attention & Salience
+           Attention / salience
                     |
-          Global Cognitive Workspace
+         Global Cognitive Workspace
              /                  \
             v                    v
       Fast Loop             Slow Loop
@@ -66,25 +85,29 @@ Sensors / Apps / Peers / Interoception / User
          Action Selection & Arbitration
                     |
                     v
-             Action Broker -> Services -> Sensors Feedback
+             Action Broker -> Services -> feedback
                     |                    |
                     +------ Receipt -----+
                          /       \
                  Memory Update    Affect/Drive Update
 ```
 
-快环和慢环共享同一 `CognitiveFrame`，但不相互阻塞：
+[Fast Loop](../terminology.md#term-fast-loop) 和
+[Slow Loop](../terminology.md#term-slow-loop) 共享同一
+[`CognitiveFrame`](../terminology.md#term-cognitive-frame)，但不相互阻塞：
 
-- 快环始终可运行；
-- 慢环异步返回结果，带 goal epoch、state revision 和 expiry；
+- Fast Loop 始终可运行；
+- Slow Loop 异步返回结果，带
+  [goal epoch](../terminology.md#term-goal-epoch)、state revision 和 expiry；
 - 过期/失配结果不得覆盖新状态；
-- 慢环故障时，快环继续执行本地规则，固定 App 按自身依赖运行；
-- 快环持续遇到高 novelty/uncertainty/conflict 时才升级到慢环。
+- Slow Loop 故障时，Fast Loop 继续执行本地规则，固定 App 按自身依赖运行；
+- Fast Loop 持续遇到高 novelty、uncertainty 或 conflict 时才升级到 Slow Loop。
 
-## 4. Global Workspace 与注意
+## 4. Global Cognitive Workspace 与 Attention
 
-`GlobalWorkspace` 是有限状态的共享工作态，不是所有模块写入的黑板。
-建议结构：
+[Global Cognitive Workspace](../terminology.md#term-global-workspace) 维护
+有限的当前工作态，不是所有模块写入的黑板。建议使用以下
+[`CognitiveFrame`](../terminology.md#term-cognitive-frame)：
 
 ```text
 CognitiveFrame
@@ -107,7 +130,10 @@ CognitiveFrame
   safety_revision
 ```
 
-### 4.1 Attention item
+### 4.1 `AttentionItem`
+
+[`AttentionItem`](../terminology.md#term-attention-item) 是一个带来源、时效和
+排序信息的候选引用：
 
 ```text
 AttentionItem
@@ -126,7 +152,8 @@ AttentionItem
   salience_score
 ```
 
-Salience 只决定“谁进入下一轮工作态”，不决定“谁有权执行”。建议：
+[salience](../terminology.md#term-salience) 只决定谁进入下一轮 Workspace，
+不决定谁有权执行。建议计算：
 
 ```text
 salience = bounded(
@@ -139,25 +166,27 @@ salience = bounded(
   + bounded_affect_weight)
 ```
 
-此打分仅用于可竞争的候选。安全事件、关键控制输入、物理回读确认和 Broker
-终态不依赖该排序。工作态可以引用这些事实；未被选入工作态不影响原路径交付和查询。
-Affect 只允许有限权重，不能覆盖硬优先级、capability、budget 或 owner policy。
+此打分仅用于可竞争的候选。Safety 事件、关键控制输入、物理 readback 确认
+和 Broker 终态不依赖该排序。Workspace 可以引用这些事实；未被选入
+Workspace 不影响原路径交付和查询。Affect 只允许有限权重，不能覆盖硬
+优先级、capability、budget 或 owner policy。
 
-I/O 注意力的策略替换点见 [Sensorimotor LLD](sensorimotor.md#51-模块化反馈与注意力)。
+I/O Attention policy 的替换点见
+[Sensorimotor LLD](sensorimotor.md#51-模块化反馈与注意力)。
 首批采用确定性规则；后续神经网络只替换候选选择与排序，不替代
 采集、控制、物理确认或授权。
 
 ### 4.2 竞争与广播
 
-- 多来源同时竞争有限 workspace；
+- 多来源同时竞争有限 Workspace；
 - 每一轮选择有界 `N` 项，未选项计入 dropped/overshadowed；
-- 被选中项以 revision 广播给 Fast、Slow、Memory、Observability；
+- 被选中项以 revision 广播给 Fast Loop、Slow Loop、Memory 和 Observability；
 - 广播不授予动作；
 - stale data 不能仅因先前 salience 高而无限驻留。
 
-## 5. Fast Loop（快速反应）
+## 5. Fast Loop
 
-Fast Loop 的目标是**低延迟、可预测、可离线**。
+Fast Loop 的目标是低延迟、可预测并可在 Slow Loop 离线时运行。
 
 ### 5.1 允许实现
 
@@ -165,7 +194,8 @@ Fast Loop 的目标是**低延迟、可预测、可离线**。
 - 固定规则与白名单；
 - 小模型推理；
 - 近期状态缓存；
-- 局部 world-state estimation；
+- 局部
+  [StateEstimate](../terminology.md#term-state-estimate)；
 - 预先批准的感知—动作映射。
 
 ### 5.2 输入
@@ -176,14 +206,16 @@ Fast Loop 只读取：
 - 所需 App 操作的接口投影；
 - 最近传感/Receipt；
 - 当前 capability/safety revision；
-- interoception 的快照；
-- 有界 affect/attention 字段。
+- Interoception 快照；
+- 有界 Affect/Drive 和
+  [attention metadata](../terminology.md#term-attention-metadata) 字段。
 
 它不得动态拉取任意历史或任意网络上下文；需要重型检索时升级 Slow Loop。
 
 ### 5.3 输出
 
-Fast Loop 只产生 `ActionIntent`：
+Fast Loop 只产生
+[`ActionIntent`](../terminology.md#term-action-intent)：
 
 ```text
 ActionIntent
@@ -197,8 +229,9 @@ ActionIntent
   fallback
 ```
 
-`predicted_observation` 是效应副本/前向预测，用于传感反馈比较，不是
-完成声明。
+`predicted_observation` 是有 revision 和时效的
+[Prediction](../terminology.md#term-prediction)，用于与
+[feedback](../terminology.md#term-feedback) 比较，不是完成声明。
 
 ### 5.4 状态机
 
@@ -208,18 +241,20 @@ IDLE -> MATCH -> VERIFY_ENVELOPE -> EXECUTE_INTENT
                      -> RECOVER / DEGRADED / ESCALATE
 ```
 
-`TERMINAL_RECEIPT_APPLIED` 表示已消费终态 Receipt，并按 `state/result/effect`
+`TERMINAL_RECEIPT_APPLIED` 表示已消费终态
+[Receipt](../terminology.md#term-receipt)，并按 `state`、`result`、`effect`
 分别更新状态；`CONFIRMED` 只能是 `effect`，不是 Fast Loop 内部状态。
 每一步都有 deadline、取消语义和最大重入次数。No-match、冲突、prediction
 error 超限、capability revision 改变时进入 `ESCALATE_SLOW`。
 
 ### 5.5 Fast Loop 升级条件
 
-至少在以下情形转慢环：
+至少在以下情形升级到 Slow Loop：
 
 - 当前目标与状态没有匹配的本地规则；
 - 多个候选互斥且 confidence 差距低；
-- prediction error 或传感 uncertainty 超过 profile 阈值；
+- [prediction error](../terminology.md#term-prediction-error) 或传感
+  [uncertainty](../terminology.md#term-uncertainty) 超过 profile 阈值；
 - 需要跨多步/跨 App/跨设备规划；
 - 需要解释、Factory、代码修改或新能力设计；
 - 记忆检索或 owner 偏好不足；
@@ -227,21 +262,21 @@ error 超限、capability revision 改变时进入 `ESCALATE_SLOW`。
 
 ### 5.6 未知与降级
 
-慢环不可用时：
+Slow Loop 不可用时：
 
-- 快环继续按本地规则和现行策略提交动作；
+- Fast Loop 继续按本地规则和现行策略提交动作；
 - 固定功能按自身依赖继续；
 - 新增风险高、探索型动作拒绝；
-- device 进入 `COGNITIVE_DEGRADED`，但不是 safety fault；
-- 不得伪造慢环结果。
+- device 进入 `COGNITIVE_DEGRADED`，但这不是 Safety fault；
+- 不得伪造 Slow Loop 结果。
 
-## 6. Slow Loop（慢思考）
+## 6. Slow Loop
 
 Slow Loop 用于：
 
 - 复杂/跨域目标分解；
 - 读取语义、情景和程序记忆；
-- world model 模拟和反事实比较；
+- [World Model](../terminology.md#term-world-model) 模拟和反事实比较；
 - 代码/Factory/EDA/CAD 规划；
 - 长期适应与生成 App 候选；
 - 解释冲突、异常和多次失败。
@@ -276,7 +311,8 @@ PlanProposal
   expires_at
 ```
 
-PlanProposal 不执行。每一步转换为 `ActionRequest` 前还要重新检查当前
+[`PlanProposal`](../terminology.md#term-plan-proposal) 不执行。每一步转换为
+[`ActionRequest`](../terminology.md#term-action-request) 前还要重新检查当前
 revision、capability、budget 和 policy。
 
 ### 6.3 异步失配
@@ -293,18 +329,20 @@ Slow Loop 返回时比较：
 任一变化超过允许容差，则结果只作建议或重新规划，不覆盖 Fast Loop 已选
 动作。
 
-### 6.4 Fast/Slow 交互
+### 6.4 Fast Loop 与 Slow Loop 交互
 
-Fast Loop 可以发 `SlowRequest`。Slow Loop 可以更新长期优先级、记忆索引、下次规划参数
-以及解释与监控策略。新 App 候选交由交付服务验证和试用，AI Core 通过受控调用使用已准入的版本。
+Fast Loop 可以发 `SlowRequest`。Slow Loop 可以更新长期优先级、记忆索引、
+下次规划参数以及解释与监控策略。新 App 候选交由交付服务验证和试用；
+AI Core 只通过受控调用使用已准入版本。
 
 Slow Loop 不能在没有 Broker 的情况下直接抢占设备动作。
 
-## 7. 动作候选与仲裁
+## 7. Action candidate 与仲裁
 
-Action Selection 类似“竞争动作选择 + 抑制”的功能，目标不是复制某个脑区。
+Action Selection 在多个候选之间执行有界比较和抑制。研究类比只在 §20
+说明，不是运行合同。
 
-每个候选必须声明：
+每个 [`ActionCandidate`](../terminology.md#term-action-candidate) 必须声明：
 
 ```text
 ActionCandidate
@@ -331,42 +369,48 @@ ActionCandidate
 6. expected outcome、confidence、cost、uncertainty reduction；
 7. 有界 affect 只做优先级偏置和探索/谨慎参数。
 
-选中后签出本地 `ActionLease`。lease 超时、资源变化、goal epoch 变化、
-safety revision 变化均可取消；取消不会撤销已发生物理效果。
+选中后签出本地 [`ActionLease`](../terminology.md#term-action-lease)。lease
+超时、资源变化、goal epoch 变化或 safety revision 变化时都可以取消；
+取消不会撤销已发生的物理效果。
 
-## 8. 感知、世界模型与预测误差
+## 8. 感知、World Model 与 prediction error
 
 AI Core 维护三类估计：
 
-1. **Device State**：App、任务、资源、健康、时钟、存储、网络、I/O；
-2. **World State**：环境、对象、其他设备、owner 目标、制造状态；
-3. **Self State**：内部资源、负载、错误、温度、功耗、模型延迟、学习/情感。
+1. **Device State**：App、任务、资源、健康、时钟、存储、网络和 I/O；
+2. **World State**：环境、对象、其他设备、Owner Goal 和制造状态；
+3. **Self State**：内部资源、负载、错误、温度、功耗、模型延迟和 Affect。
 
 每个状态字段至少带：
 
 - value 或 payload digest；
 - source 和 sensor id；
 - time/sequence；
-- confidence/uncertainty；
-- freshness deadline；
+- [confidence](../terminology.md#term-confidence) 和
+  [uncertainty](../terminology.md#term-uncertainty)；
+- [freshness](../terminology.md#term-freshness) deadline；
 - calibration version；
 - revision。
 
-world model 对每个已批准 action 输出 `predicted_observation`。Receipt 到达后，
-将预测和真实传感比较：
+[World Model](../terminology.md#term-world-model) 对每个已批准 Action 输出
+`predicted_observation`。Receipt 到达后，将
+[Prediction](../terminology.md#term-prediction) 和真实
+[feedback](../terminology.md#term-feedback) 比较：
 
 - 小误差：更新状态估计；
-- 中误差：进入校准/重试决策；
-- 大误差或重复误差：暂停依赖该观测的动作请求，转慢环诊断或进入 DEGRADED；
+- 中误差：进入校准或重试决策；
+- 大误差或重复误差：暂停依赖该观测的动作请求，转 Slow Loop 诊断或进入
+  `DEGRADED`；
 - 已开始且可能有副作用但无真实反馈：Receipt 进入实际终态并保持
   `effect=UNKNOWN`，不凭世界模型自填 CONFIRMED；动作未开始或经独立契约
   证明无副作用时才可用 `effect=NONE`。
 
 详见 [Sensorimotor LLD](sensorimotor.md)。
 
-## 9. 内感受、情感与驱力
+## 9. Interoception、Affect 与 Drive
 
-情感模块不是“让机器感觉到人类情绪”，而是内部调制状态：
+[Affect/Drive](../terminology.md#term-affect) 不是让机器获得人类情绪，而是
+用于调制排序、采样和恢复策略的内部状态：
 
 - valence：当前状态对内置偏好/目标的偏差；
 - arousal/urgency：需要多快响应；
@@ -378,11 +422,11 @@ world model 对每个已批准 action 输出 `predicted_observation`。Receipt �
 
 - 安全余量、温度、功耗、存储、网络、模型延迟；
 - 反复错误、恢复次数、`effect=UNKNOWN`/timeout；
-- owner 交互结果；
+- Owner 交互结果；
 - 目标达成情况与动作结果偏差；
 - 经过同意的 memory/episodic signal。
 
-情感模块只能：
+Affect/Drive 只能：
 
 - 调节 salience；
 - 调整模型预算/采样/验证强度；
@@ -390,18 +434,18 @@ world model 对每个已批准 action 输出 `predicted_observation`。Receipt �
 - 影响沟通语气和 memory consolidation priority；
 - 触发主动观察，而非直接执行。
 
-情感模块不能：
+Affect/Drive 不得：
 
 - 赋予权限；
 - 修改 safety/capability/policy；
 - 将 `effect=UNKNOWN` 改为 CONFIRMED；
 - 改写验收判据；
-- 绕过 owner/Action Broker；
+- 绕过 Owner 或 Action Broker；
 - 单独决定生产部署或物理制造。
 
 详见 [Affect/Drive LLD](affect.md)。
 
-## 10. 记忆系统
+## 10. Memory 系统
 
 AI Core 使用分离记忆，而不是把所有数据塞入一个上下文。
 
@@ -412,16 +456,16 @@ AI Core 使用分离记忆，而不是把所有数据塞入一个上下文。
 | Episodic Memory | 可配置 | 事件、因果、Action/Receipt | Memory Service | 复盘与案例检索 |
 | Semantic Memory | 长期 | 实体、关系、设备/用户偏好 | Consolidator | 结构化知识 |
 | Procedural Memory | 长期 | 操作步骤、规则版本、参数引用 | 巩固与经批准的更新 | 规划与复用 |
-| World Model | 版本化 | 转移、状态预测、误差模型 | Learner | 模拟与预测 |
+| [World Model](../terminology.md#term-world-model) | 版本化 | 转移、状态预测、误差模型 | Learner | 模拟与预测 |
 | Affect Tags | 与条目绑定 | valence/arousal/novelty | Affect service | 检索/巩固偏置 |
 | Audit/Evidence | 策略保留 | 请求、执行、产物、拒绝 | Broker/observability | 审计，不供模型随意改 |
 
-每个 memory write 都必须声明 source、consent、category、retention、index
+每次 memory write 都必须声明 source、consent、category、retention、index
 policy、tombstone/delete semantics 和 derivation relationship。
 
 ### 10.1 Consolidation
 
-后台 Consolidation 只读取稳定 frame/receipt/approved experience：
+后台 Consolidation 只读取稳定 `CognitiveFrame`、Receipt 和已批准 experience：
 
 ```text
 working -> candidate episodic
@@ -455,12 +499,12 @@ Consolidation 失败、删除竞态、模型失配必须显式，不得从 deriv
 
 | 模块 | 调度 | 过载策略 |
 | --- | --- | --- |
-| Sensor/State | 固定周期/事件 | 降采样，记录丢失，保留安全输入 |
+| Sensor/State | 固定周期/事件 | 降采样、记录丢失、保留 Safety 输入 |
 | Fast Loop | 高优先级有界周期 | 只保留当前高优先候选 |
 | Slow Loop | 独立队列/worker | 取消、分页、降模型 |
 | Workspace | 单轮有界选择 | salience top-N、dropped 计数 |
-| Memory/Index | 后台 | 降低批量、延迟，不阻塞 fast |
-| Affect | 单 writer tick | clamp/skip + stale 标记 |
+| Memory/Index | 后台 | 降低批量、延迟，不阻塞 Fast Loop |
+| Affect/Drive | 单 writer tick | clamp/skip + stale 标记 |
 | Action Broker | 独立锁/预算 | fail-closed、未知不重试 |
 
 每个模块提供：
@@ -473,9 +517,9 @@ Consolidation 失败、删除竞态、模型失配必须显式，不得从 deriv
 - `cancel`；
 - `health`。
 
-## 13. ModelAdapter
+## 13. `ModelAdapter`
 
-ModelAdapter 接口：
+[`ModelAdapter`](../terminology.md#term-model-adapter) 接口：
 
 ```text
 start(session)
@@ -495,16 +539,17 @@ receipt(session)
 - 动作候选，包括 App 操作与所需参数；
 - finish reason。
 
-AI Core 将模型提出的候选转换为结构化动作请求，由 Action Broker 逐次裁决。
+AI Core 将模型提出的候选转换为结构化 `ActionRequest`，由 Action Broker
+逐项裁决。
 
-## 14. Fast/Slow 模式切换
+## 14. Fast Loop / Slow Loop 模式切换
 
 建议三个运行模式：
 
 | 模式 | Fast | Slow | 使用 |
 | --- | --- | --- | --- |
-| Control | on | off | 离线、紧急、Zephyr 最小 |
-| Assisted | on | local/remote on | 常规 Full |
+| Control | on | off | 离线、紧急和 Zephyr 最小配置 |
+| Assisted | on | local/remote on | 常规 Full profile |
 | Development | on | on + exploration | Factory/仿真，不直连生产物理 |
 
 模式切换必须：
@@ -541,53 +586,56 @@ AI Core 将模型提出的候选转换为结构化动作请求，由 Action Brok
 | Affect stale/off | 使用中性有限状态，不影响安全/权限 |
 | Workspace overflow | 保留 priority top-N；dropped 计数 |
 | Broker unavailable | 不执行新动作；只做只读观测 |
-| Receipt unknown | 保守，查询/reconcile，不自动重试非幂等 |
+| Receipt `effect=UNKNOWN` | 保守查询和 reconcile，不自动重试非幂等 |
 | Goal revision change | old plan expiry/replan |
-| Repeated prediction error | 暂停依赖该观测的动作请求，转慢环诊断 |
+| Repeated prediction error | 暂停依赖该观测的动作请求，转 Slow Loop 诊断 |
 
 ## 17. 安全不变量
 
-- V1：Fast 与 Slow 共享同一 Action Broker。
-- V2：Affect 与模型不修改 principal/capability/policy/safety。
-- V3：Safety/Reflex 可拒绝任意认知候选。
-- V4：每个 Plan/Intent 有 goal/state/safety revision。
-- V5：unknown 不被模型、世界模型或 affect 转为 confirmed。
+- V1：Fast Loop 与 Slow Loop 共享同一 Action Broker。
+- V2：Affect/Drive 与模型不修改 principal、capability、policy 或 Safety。
+- V3：Safety Path 可以拒绝任意认知候选。
+- V4：每个 `PlanProposal`/`ActionIntent` 都有 goal/state/safety revision。
+- V5：`effect=UNKNOWN` 不被模型、World Model 或 Affect/Drive 改为
+  `CONFIRMED`。
 - V6：感知/记忆数据带来源、时间、置信度和删除关系。
 - V7：学习只生成候选版本，生产 App 和参数更新由各自的交付与验证流程处理。
 - V8：Secret 不进入 workspace、model context、memory 或 log。
 - V9：Fast Loop 必须在 Slow Loop 不可用时可解释地降级。
-- V10：情感关闭或损坏不破坏基础 assistant/control。
+- V10：Affect/Drive 关闭或损坏不破坏基础 assistant/control。
 
 ## 19. 验收
 
 ### 功能
 
-- Fast Loop 在 Slow unavailable 时可完成获准固定任务。
-- Slow Plan 只经 Broker 产生副作用。
+- Fast Loop 在 Slow Loop unavailable 时可以完成获准固定任务。
+- `PlanProposal` 只经 Broker 产生副作用。
 - stale plan/receipt/prediction 被拒绝。
 - 多目标和冲突候选可解释地仲裁。
-- memory/affect off 不破坏控制。
+- memory 或 Affect/Drive off 不破坏控制。
 
 ### 安全
 
 - prompt/peer injection 不改变 capability；
-- affect 高值不能提升动作级；
-- world model prediction 不确认物理效果；
-- slow output 不覆盖新 safety/capability revision；
+- Affect/Drive 高值不能提升 Action level；
+- World Model prediction 不确认物理效果；
+- Slow Loop output 不覆盖新 safety/capability revision；
 - learning candidate 不进入生产。
 
 ### 性能
 
 按平台冻结并实测：
 
-- sensor-to-fast-intent latency；
-- slow queue latency 和 cancel；
+- sensor-to-Fast-Loop-intent latency；
+- Slow Loop queue latency 和 cancel；
 - Workspace overflow/drop；
 - memory retrieval p50/p95/p99；
 - prediction-to-feedback deadline；
 - crash recovery。
 
 ## 20. 研究依据
+
+以下资料只支持术语和功能边界的工程解释，不增加权限、状态或产品承诺。
 
 - 双过程研究支持“快自动/慢控制”的功能区分，但不应简化为两块解剖模块：
   [Dual-process meta-analysis](https://www.mdpi.com/resolver?pii=brainsci14010101)
@@ -603,7 +651,7 @@ AI Core 将模型提出的候选转换为结构化动作请求，由 Action Brok
   [ACT-R introduction](https://act-r.psy.cmu.edu/book/Chapter1/index.html)
 - Soar 提供 working/episodic/semantic/procedural memory 的工程先例：
   [Soar architecture](https://soar.eecs.umich.edu/home/About/)
-- DPT-Agent 等研究展示 FSM 快环 + LLM 慢环的异步协作，但其实现
+- DPT-Agent 等研究展示 FSM Fast Loop + LLM Slow Loop 的异步协作，但其实现
   仍只是参考，不是项目依赖：
   [DPT-Agent](https://arxiv.org/pdf/2502.11882)
 
@@ -613,7 +661,7 @@ AI Core 将模型提出的候选转换为结构化动作请求，由 Action Brok
 2. Workspace 每轮大小、salience 权重和过载数值。
 3. Slow Loop 是本地、云端还是混合。
 4. World Model 的最低形态：确定性状态转移、概率模型或学习模型。
-5. Affect 向量维度与产品语义。
+5. Affect/Drive 向量维度与产品语义。
 6. 何种 Memory 可进入何种模型上下文。
 7. App 候选的试用判据和参数版本的回滚边界。
 8. Zephyr 只做 Control/Fast，还是允许受限 Slow。
@@ -622,6 +670,6 @@ AI Core 将模型提出的候选转换为结构化动作请求，由 Action Brok
 
 | 项目 | 状态 |
 | --- | --- |
-| LLD | 设计基线已保留 |
-| 新实现 | 未开始 |
-| 验证与所有者评审 | 未开始 |
+| LLD 术语与语义边界 | T2 已获所有者批准；未实现 |
+| 实现 | 未开始 |
+| 实现验证与验收 | 未开始 |
