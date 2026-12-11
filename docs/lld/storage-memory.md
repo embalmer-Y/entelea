@@ -1,35 +1,59 @@
-# LLD：存储、分层记忆、产物与审计
+# 低层设计（LLD）：存储、分层记忆、产物与审计
+
+> 本文遵循[术语与文档写作规范](../terminology.md)。
+> Storage/Memory 是多域数据与恢复平面，不是全局数据库，也不拥有
+> [Action](../terminology.md#term-action)、Receipt、
+> [Audit](../terminology.md#term-audit)、
+> [Evidence](../terminology.md#term-evidence)、
+> [identity](../terminology.md#term-identity)、
+> [policy](../terminology.md#term-policy) 或包资格的语义权威。
+> [Receipt](../terminology.md#term-receipt) 权威归
+> [Action Broker](../terminology.md#term-action-broker)；
+> [audit](../terminology.md#term-audit) 与
+> [evidence](../terminology.md#term-evidence) 记录语义归 Observability。
+> Storage 只实现已声明数据域的持久化、索引、恢复、删除传播和访问控制。
 
 ## 1. 责任
 
-本模块不是“一个 AI 全局数据库”，而是多域数据平面。每个域拥有独立寿命、
-写入者、删除语义、权限、恢复和来源规则。
+Storage/Memory 由多个独立数据域组成。每个域必须有独立 writer、寿命、
+删除语义、[schema](../terminology.md#term-schema)、权限、恢复和
+[provenance](../terminology.md#term-provenance) 规则。存储介质可以共享，
+但域语义不得因此合并。
 
 核心目标：
 
-- 为快环/慢环提供工作态、感知缓冲和检索面；
-- 保存经过 consent 的情景、语义、程序知识与 world model；
-- 保存 App、Action、Factory 产物与证据；
+- 为 [Fast Loop](../terminology.md#term-fast-loop) 和
+  [Slow Loop](../terminology.md#term-slow-loop) 提供有界 Working state、
+  Sensor Buffer 和检索面；
+- 保存经过 consent 的 Episodic、Semantic、Procedural 和
+  [World Model](../terminology.md#term-world-model) 数据；
+- 保存 App、Action、Factory 产物引用与关联 evidence；
 - 将 Secret、Identity/Policy、Audit 与普通记忆彻底隔离；
-- 支持删除、巩固、回滚、恢复和版本追踪。
+- 支持删除、consolidation、rollback、恢复和版本追踪。
+
+Storage/Memory 不得把数据被保存或可查询解释为事实已经验证、Action 已
+授权、Receipt 已完成、[Artifact](../terminology.md#term-artifact) 已签名或
+App 版本已具资格。
 
 ## 2. 数据域
 
 | 域 | 内容 | 默认可见性 | 写入者 |
 | --- | --- | --- | --- |
-| Identity/Policy | 公钥、policy、permit | 只读 | 受保护维护 |
-| Sensor Buffer | 最近原始/预处理样本摘要 | 当前认知轮 | Sensor pipeline |
-| Working Memory | Goal、CognitiveFrame、Plan、Receipt | AI Core 当前实例 | Fast/Slow/Executor |
-| Episodic | 事件、动作、因果、交互 | consent + scope | Memory Service |
+| Identity/Policy | 公钥、policy、permit 引用 | 只读投影 | Safety/Identity 与 Broker 受保护更新 |
+| Sensor Buffer | 最近原始/预处理 sample 摘要 | 当前认知轮 | Sensor pipeline |
+| Working Memory | Goal、`CognitiveFrame`、Plan、Receipt 引用 | 当前 AI Core 实例 | Fast/Slow Loop |
+| Episodic | 事件、Action、因果和交互 | consent + scope | Memory Service |
 | Semantic | 实体、关系、环境与产品知识 | scope | Consolidator |
-| Procedural | 操作步骤、规则版本、参数引用 | 按版本读取 | 巩固与经批准的更新 |
-| World Model | 状态转移、预测、误差、calibration | 版本化 | learner/validator |
+| Procedural | 操作步骤、规则版本和参数引用 | 按版本读取 | Consolidation 与已批准更新 |
+| World Model | 状态转移、Prediction、误差和 calibration | 版本化 | Learner/Validator |
 | Affect Tags | valence/arousal/novelty 等派生标签 | 与父记录绑定 | Affect/Consolidator |
-| Artifact | 源码、包、CAD/PCB、报告、BOM | digest + capability | Package/Factory |
-| Audit/Evidence | 请求、拒绝、Receipt、资源、来源 | owner/auditor | Broker/Observability |
+| Artifact | 源码、包、CAD/PCB、报告和 BOM | digest + capability | Package/Factory |
+| Audit/Evidence | 拒绝、授权、Receipt、资源和来源记录 | Owner/auditor | Broker/Observability |
 | Secret | 凭据、token、签名请求 | broker-only | trusted port |
 
-Identity/Policy/Secret 不能经通用 Memory API 读写。
+Identity/Policy、Secret、Broker Receipt ledger、Audit 和 Evidence 不能经
+通用 Memory API 读取或写入。Storage 若持有其实现数据，必须仅作为受保护
+实现域，不改变语义所有者、terminal state 或保留规则。
 
 ## 3. 公共 API
 
@@ -56,37 +80,50 @@ MemoryQuery
   reveal_level
 ```
 
-存储层只接受 domain + key/version + caller capability，不暴露裸分区。
-读取结果附 source、confidence、timestamp、version、delete state 和 provenance。
+公共 Memory API 只能访问明确 domain。调用必须携带可信
+[`principal`](../terminology.md#term-principal)、domain key/version、
+[`capability`](../terminology.md#term-capability)、purpose 和
+[scope](../terminology.md#term-scope)，不得暴露裸 partition。
+
+读取结果必须附 source、[confidence](../terminology.md#term-confidence)、
+timestamp、version、delete state 和 provenance。字段存在不表示数据真实、
+有效或已获授权；消费方仍须按所属 schema 和 capability 验证。
 
 ## 4. Sensor Buffer
 
 Sensor Buffer 是短期数据，不是经历库：
 
-- 每项带 sample/sequence/clock quality/source；
-- raw 大载荷按模态预算保留，working state 通常只存摘要；
-- 不因读取自动保存；
-- 满时按策略 drop/evict 并计数；
-- 只有明确 policy 才能生成 Episodic candidate。
+- 每项必须带 sample/sequence、clock
+  [quality](../terminology.md#term-quality)、source 和有效期；
+- raw 大载荷必须按模态 [budget](../terminology.md#term-budget) 保留；
+  Working Memory 通常只保存有界摘要/引用；
+- 读取不得自动转为保存；
+- 容量满时只能按明确 policy drop/evict 并计数；
+- 只有明确 consent/policy 才能生成 Episodic candidate。
 
 ## 5. Working Memory
 
-Working Memory 保存当前 `CognitiveFrame`：
+Working Memory 保存当前
+[`CognitiveFrame`](../terminology.md#term-cognitive-frame)：
 
 - active goals/plans/steps；
 - attention item；
 - state estimate/prediction error；
-- Active ActionIntent/Request/Receipt；
+- active ActionIntent、ActionRequest 和 Receipt reference；
 - 短期 Tool result；
 - 模型上下文引用。
 
 规则：
 
-- 有 item/token/byte 界限；
-- 每次写增加 revision；
-- Fast/Slow 使用同一 revision 的不同 projection；
-- Slow 结果携带 base revision，失配时不能覆盖；
-- crash 恢复只读必要持久子集。
+- 必须有 item/token/byte 上限；
+- 每次写必须增加 revision；
+- Fast Loop/Slow Loop 使用相同 revision 的不同 projection；
+- Slow Loop 结果必须携带 base revision，mismatch 时不得覆盖；
+- crash 恢复只读取合同要求的必要持久子集。
+
+Working Memory 只是当前决策 projection。它不拥有 Sensorimotor、Action
+Broker、App Manager、Update/Delivery 或 Safety 状态机，也不得用引用改写
+这些模块的终态。
 
 ## 6. Episodic Memory
 
@@ -105,7 +142,9 @@ Episode
   derived children
 ```
 
-写入需要独立 consent、来源、payload bound 和删除关系；RAM 实验不能替代持久化验收。
+写入必须具有独立 consent、source、payload bound 和 delete relation。Episode
+reference 不复制 Receipt 权威；只有关联字段可指向 Broker 持有的 Receipt。
+RAM 实验不能替代持久化验收。
 
 ## 7. Semantic Memory
 
@@ -116,18 +155,20 @@ Episode
 - product/Factory knowledge；
 - 经过验证的失败模式。
 
-每条 fact 带 confidence、validity、provenance、derivation version 和
-revocation。模型自由文本不能直接写成 semantic truth。
+每条 fact 必须带 confidence、validity、provenance、derivation version 和
+revocation。模型自由文本不得直接写成 semantic truth；需要独立 evidence
+或已声明验证流程。
 
 ## 8. Procedural Memory
 
-Procedural Memory 保存版本化的操作步骤、前置条件、规则版本、参数引用和相关证据。
-步骤可引用一个或多个 App 操作。计划执行前重新解析当前的 App 版本和操作接口，由
-Action Broker 裁决每次调用。App 的版本资格由 Update/Delivery 管理。
+Procedural Memory 保存版本化步骤、前置条件、规则版本、参数引用和相关
+evidence。步骤可以引用 App Operation，但执行前必须重新解析当前版本资格
+和 Operation interface；Broker 必须逐次判权。App 版本资格仍由
+Update/Delivery 管理，实例 lifecycle 仍由 App Manager 管理。
 
 ## 9. World Model Store
 
-World Model 保存：
+[World Model](../terminology.md#term-world-model) Store 保存：
 
 - state transition；
 - sensor noise/calibration；
@@ -135,8 +176,10 @@ World Model 保存：
 - predicted effect/feedback；
 - failure/prediction-error model。
 
-Online estimation 与 stable model 分离。短期参数不能修改 safety/policy；
-stable promotion 需要 trial 和 rollback。
+Online estimation 与 stable model 必须分离。短期参数不得修改 Safety Plane、
+policy、capability 或 Receipt。stable promotion 必须通过独立 trial、
+rollback 和审批流程；World Model 不验证授权，也不能把 Prediction 写成
+effect evidence。
 
 ## 10. Affect Tags
 
@@ -151,12 +194,15 @@ AffectTag
   derivation_version
 ```
 
-AffectTag 是派生元数据，不改变原记录事实。父记录删除时必须处理 tag、
-index、pending training/consolidation。Affect 不决定 consent 或保留权限。
+AffectTag 是派生元数据，不改变父记录事实。父记录删除时必须处理 tag、
+index、pending training 和 consolidation。Affect/Drive 不决定 consent、保留、
+权限或 Action result。
 
 ## 11. Artifact Store
 
-Artifact Store 由内容 digest 寻址：
+[Artifact](../terminology.md#term-artifact) Store 必须使用算法、长度和
+canonical bytes 明确固定的
+[digest](../terminology.md#term-digest) 寻址：
 
 - 源码、固件、App 包和 Wasm/Lua 载荷；
 - CAD/PCB/Gerber/drill/BOM；
@@ -167,12 +213,21 @@ Artifact Store 由内容 digest 寻址：
 metadata 至少包括 subject digest、builder、tool version、source revision、
 locator、approval state、target profile 和 retention。
 
+Artifact locator、digest 或 approval state 不自动证明签名有效、版本具
+Update/Delivery 资格或 Action 已获授权。Artifact 不得直接写 stable slot、
+App active instance 或 protected workcell。
+
 ## 12. SecretStore 与 Audit
 
-- SecretStore 不进入 MemoryQuery、Artifact、模型 context 或普通 log；
-- Secret 仅通过短期 handle/scope/audience/expiration broker；
-- Audit 不可由 App/AI Core 修改；
-- Agent 获得的证据是 policy projection，不是原始审计全量。
+SecretStore 是受保护独立域，不是 Memory backend：
+
+- SecretStore 不得进入 MemoryQuery、Artifact、模型 context 或普通 log；
+- Secret 只能通过短期 handle、scope、audience、expiry 的窄 broker 提供；
+- App 或 AI Core 不得直接修改 Secret、Audit 或
+  [Receipt ledger](../terminology.md#term-receipt-ledger)；
+- Agent 获取的 audit/evidence 必须是 policy projection，不是原始全量；
+- Audit/Evidence 的语义 owner 是 Observability；Storage 若实现介质，不得
+  改写 receipt state、terminal state、actor 或删除规则。
 
 ## 13. 采集、保存、上传、训练
 
@@ -185,8 +240,9 @@ capture -> use now
         -> train/consolidate
 ```
 
-Egress 不得由 save consent 隐式继承。Audit 写入由系统策略处理，但仍遵守
-最小化和 access control。
+Egress 不得由 save consent 隐式继承；use now、save、upload 和 train
+必须分别授权。Audit 写入由系统 policy 处理，但仍必须遵守最小化、访问
+控制和保留合同。
 
 ## 14. Consolidation
 
@@ -203,75 +259,108 @@ Episode/Action  -> candidate procedure record
 Episode         -> world-model update candidate
 ```
 
-任何步骤失败都不把候选宣布 validated。Consolidation 使用 transaction/
-idempotency key，防止：
+任何步骤失败都不得把候选宣布 `VALIDATED` 或 `ACTIVE`。Consolidation
+必须使用 transaction 和
+[idempotency key](../terminology.md#term-idempotency)，防止：
 
 - source commit、index 未写；
 - index 指向已删除内容；
 - deleted item 被派生索引复活；
-- model output 未经 evidence 被标真。
+- model output 未经 evidence 被标为 semantic truth；
+- source commit 成功但 derived index 未建立，却被返回为可用结果。
 
 ## 15. Retrieval 与 Global Workspace
 
-Fast Loop 只读有界 Working/Sensory/Procedural projection；Slow Loop 可按
-purpose 查询 Episodic/Semantic/Artifact。查询不得一次拉取所有历史。
+Fast Loop 只读有界 Working/Sensory/Procedural projection；Slow Loop 可以按
+purpose 查询 Episodic、Semantic 和 Artifact。查询不得一次拉取全部历史。
 
-结果带 provenance、confidence、time/version。检索到的内容可进入
-`CognitiveFrame.memory_refs`，但要在 context budget 内。
+每个结果必须带 provenance、confidence、time/version、scope 和 delete state。
+检索内容可以进入 `CognitiveFrame.memory_refs`，但必须受 context budget
+限制。检索结果不授予 capability、permit 或 Action 执行权。
 
 ## 16. 删除与 Tombstone
 
-- tombstone 声明 domain/predicate/through sequence；
-- parent deletion 标记 known derivatives；
-- 后删除的新写入不受旧 tombstone 波及；
-- tombstone full 是 `E_NOMEM`，不丢旧覆盖；
-- lazy index repair 仍须使读取先拒 deleted；
-- backup restore 对 tombstone、policy 和 consent 重对账。
+- tombstone 必须声明 domain、predicate、through sequence 和 owner；
+- parent deletion 必须标记已知 derivative；
+- 删除之后的新写入不得被旧 tombstone 隐式删除，除非其关联 predicate
+  明确匹配；
+- tombstone 容量耗尽时必须返回 `ENTELEA_E_NOMEM`，不得覆盖旧 tombstone；
+- lazy index repair 仍必须在读取前拒绝 deleted item；
+- backup restore 必须重对账 tombstone、policy、consent、revocation 和
+  retention，不得绕过当前权限恢复旧数据；
+- 无法证明所有副本删除时，必须返回明确错误并保留受限 delete state。
 
 ## 17. 一致性、并发与恢复
 
-- meta 采用双副本、CRC 与显式提交边界；
-- write source 与 derived index 使用关联 transaction id；
-- delete/consolidate/restore 按版本序列化；
-- unknown non-idempotent transaction 不自动重试；
-- recovery 先查询真实状态；
-- full/readonly/corrupt 不能返回 success-shaped empty role。
+- meta 必须采用双副本、CRC/等价校验和显式提交边界；
+- source write 与 derived index 必须使用关联 transaction ID；
+- delete、consolidate 和 restore 必须按版本/sequence 序列化；
+- 关联外部 Action 已记录 `effect=UNKNOWN`，或 Storage transaction
+  提交/清理结果不明时，非幂等工作不得自动重试；后者是存储 domain
+  unknown，不得冒充 Receipt `effect`；
+- recovery 必须先查询真实状态和双副本一致性；
+- full、readonly、corrupt 或 I/O error 不得返回 success-shaped empty
+  result；必须返回可审计错误；
+- Storage recovery 不得修改 Broker Receipt terminal state、Update package
+  state 或 Audit/Evidence 语义。
 
 ## 18. 平台 Profile
 
 ### Zephyr
 
-- Working/Sensory RAM 有界；
-- Episodic 需压缩/巩固，不能直接假设 64 项链可持久；
-- flash writes 有磨损/掉电/分区约束；
-- vector/DB 不是默认依赖。
+- Working/Sensory RAM 必须有界；
+- Episodic 必须明确压缩和 consolidation，不得假设任意项数均可持久；
+- flash write 必须处理磨损、掉电和分区；
+- vector/DB 不是 [Core-Lite](../terminology.md#term-core-lite) 默认依赖；
+- MCU may use compact journal，但不得借实现格式改变 domain ownership。
 
 ### Linux/Windows
 
-- 可使用 SQLite/对象存储/索引/vector backend；
-- Audit/Secret 仍独立权限域；
-- Full DB 不证明恢复、删除或安全已通过。
+- [Full profile](../terminology.md#term-full-profile) 可以使用 SQLite、
+  object store、index 或 vector backend；
+- Audit/Secret 仍必须是独立权限域；
+- full DB 可用不证明 recovery、delete propagation、redaction 或安全已通过。
 
 ## 20. 安全与权限
 
-- domain/path/index 都经 capability；
-- source/consent/delete 不能由 App 自填权威；
-- semantic/vector index 不绕 raw access control；
-- Secret 不进入 model/memory/log；
-- backup restore 不恢复超过当前 policy 的内容；
-- AI/affect 不能删除失败经历来改善统计。
+- 每个 domain、path、index 和 export 必须经过 capability/scope/policy；
+- source、consent 和 delete authority 不得由 App 自填；
+- semantic/vector index 不得绕过 raw access control 或 reveal level；
+- Secret 不得进入 model、Memory、Artifact locator 或普通 log；
+- backup restore 不得恢复超过当前 policy 的内容；
+- AI Core/Affect/Drive 不得删除失败经历来改善统计或改变审核证据；
+- Storage 不得把数据存在解释为 verified truth、stable Artifact 或
+  execution permission。
 
-## 21. 验收
+## 21. 验收与负向测试
 
-- namespace/path/index 越权；
-- CRC/tear/full/readonly/corrupt；
-- delete + 同时间 new write；
-- parent deletion propagation；
+负向测试至少验证：
+
+- domain、namespace、path 或 index 越权；
+- CRC、tear、full、readonly、corrupt 和 double-copy mismatch；
+- delete 与同时间 new write 的 sequence/replay 边界；
+- parent deletion propagation 与 stale derived index；
 - consolidation crash before/after commit；
-- vector/raw projection leakage；
-- backup/tombstone conflict；
-- secret in context/log negative test；
-- Zephyr capacity and power-loss test。
+- vector/raw projection、model context 或 export leakage；
+- backup/tombstone、policy 和 consent conflict；
+- App/peer 自报 source、consent、principal 或 delete authority；
+- generic Memory API 读取 Secret、Audit、Evidence 或 Receipt ledger；
+- tombstone full 不覆盖旧记录，不返回 success-shaped empty result；
+- Zephyr capacity、flash wear、power loss 和 bounded recovery；
+- external Action 的 `effect=UNKNOWN` 不自动重试；Storage transaction 的
+  submission/cleanup unknown 也不得自动重试，且必须保留为 storage domain
+  state，不能写成 Receipt `effect`。
+
+验收指标至少包括：
+
+- 越权 Memory/Storage 读取或写入成功次数为 0；
+- 已删除父记录通过 derived index、backup 或 semantic/vector projection
+  复活次数为 0；
+- Secret 出现在 model context、Memory、Artifact locator 或普通 log 的次数为
+  0；
+- Storage recovery 改写 Receipt terminal state、Audit/Evidence ownership 或
+  Update qualification 的次数为 0；
+- corruption/full/readonly 时 success-shaped empty result 数为 0。
 
 ## 22. 未决项
 
@@ -296,6 +385,7 @@ purpose 查询 Episodic/Semantic/Artifact。查询不得一次拉取所有历史
 
 | 项目 | 状态 |
 | --- | --- |
+| 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

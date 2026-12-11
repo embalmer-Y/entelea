@@ -1,51 +1,87 @@
-# LLD：Zephyr Core-Lite 平台
+# 低层设计（LLD）：Zephyr Core-Lite 平台
+
+> 本文遵循[术语与文档写作规范](../terminology.md)。
+> [Core-Lite](../terminology.md#term-core-lite) 是面向受限 Zephyr 设备的
+> 运行能力子集；本文只定义 Zephyr
+> [platform adapter](../terminology.md#term-platform-adapter)（平台适配器）
+> 的运行时、资源和安全边界，不重新定义领域状态机。
+> [Receipt](../terminology.md#term-receipt)（受控动作回执）的
+> [`state`](../terminology.md#term-receipt-state)、
+> [`result`](../terminology.md#term-receipt-result) 和
+> [`effect`](../terminology.md#term-receipt-effect) 是三类不同事实；
+> [API](../terminology.md#term-api)（应用编程接口）、字段、状态和枚举值
+> 保留稳定英文写法。
 
 ## 1. 责任、Profile 与权威
 
 Zephyr Core-Lite 在 MCU 上运行固定设备模型、有限工具、受限 Wasm/Lua、
-Zenoh-Pico、状态/更新和安全闭环；不提供任意 shell、文件、私钥或 Factory。
+Zenoh-Pico、状态/更新和安全闭环。它不得提供任意 shell、任意文件、生产
+私钥或直接的 [Factory](factory.md)（受控数字设计能力）执行接口。
 
-它可执行 fast loop、轻量确定性规划和可选远端/小模型慢环；所有动作仍经
-Action Broker/Safety Plane。模型失效时固定功能按自身依赖工作。
+Core-Lite 可以运行 [Fast Loop](../terminology.md#term-fast-loop)（快环）、
+轻量确定性规划，以及可选的远端或小模型
+[Slow Loop](../terminology.md#term-slow-loop)（慢环）。所有
+[Action](../terminology.md#term-action)（受控动作）仍必须经过
+[Action Broker](../terminology.md#term-action-broker)（受控动作准入器），
+真实输出仍由 [Safety Plane](../terminology.md#term-safety-plane)（独立安全
+平面）保留否决权。[AI Core](../terminology.md#term-ai-core)（认知与编排
+模块）不得把 L0 Safety/Platform 路径作为内部函数直接调用。模型失效时，
+已批准的固定功能应按自身依赖继续运行。
 
 ## 2. 能力分级
 
 | 层 | 目标 | 约束 |
 | --- | --- | --- |
-| L0 | 固定控制、App、状态、安全 | deterministic-first，无模型要求 |
-| L1 | 本地/远端计划、有限工具、通信 | 有界 request/receipt/work memory |
-| L2 | 小模型、更多 App/预测 | 仅在资源和停止机制实测后开放 |
+| `L0` | 固定控制、[App](../terminology.md#term-app)（受管软件单元）、状态、安全 | 先采用确定性实现；不要求模型 |
+| `L1` | 本地/远端计划、有限工具、通信 | 有界 [`ActionRequest`](../terminology.md#term-action-request)（版本化动作请求）、Receipt 和 working memory |
+| `L2` | 小模型、更多 App/预测 | 仅在资源和停止机制实测后开放 |
 
-L0/L1/L2 是选择而非完成宣告；正式 Lua、Zenoh-Pico 和多 App 仍需验收。
+这里的 `L0/L1/L2` 是 Core-Lite 产品能力分级，不是
+[action level](../terminology.md#term-action-level)（动作风险级别），也不是 AI Core 的
+L1–L4 认知时钟。列出能力不表示已经实现；正式 Lua、Zenoh-Pico 和多 App
+支持仍须通过对应验收。
 
-## 3. 三环与实时调度
+## 3. 控制环与实时调度
 
 ```text
-ISR / control thread   Fast -> sample, estimate, evaluate rules, request action
-Agent workqueue        Slow -> context, bounded remote/local planning
-Safety ISR/patrol      Stop -> e-stop, link/fault, WDT, system_fail
-             \          |         /
-              +-> Action Broker --+
-                    -> Safety commit
+ISR / control thread    Fast Loop -> sample, estimate, rules, Action
+Agent workqueue         Slow Loop -> context, bounded local/remote plan
+Safety ISR/watchdog     Safety Path -> e-stop, link/fault, WDT, system_fail
+             \              |           /
+              +------> Action Broker ----+
+                                  -> Safety commit
 ```
 
-- Safety 有最高优先级，不分配、排普通 workq 或访问网络/存储。
-- Fast thread 有冻结周期、deadline/overrun 与栈预算；Slow 不得耗尽共享资源。
-- Global Working State 是有界最新值；不存 principal/Secret。
-- attention/affect 只影响选择/采样，不可增大权限和输出范围。
+- [Safety Path](../terminology.md#term-safety-path)（停止、互锁和输出保护
+  路径）具有最高优先级。
+  它不得等待普通 workqueue、网络或存储，也不得依赖模型。
+- Fast Loop 线程必须有固定周期、
+  [deadline](../terminology.md#term-deadline)（合同时间边界）、overrun 和
+  栈预算；Slow Loop 不得耗尽共享资源。
+- `CoreLiteWorkingState` 是有界的最新状态投影，不是权限来源；它不得保存
+  [`principal`](../terminology.md#term-principal)（可信执行主体）或 Secret。
+- [attention metadata](../terminology.md#term-attention-metadata)（注意力
+  元数据）和
+  [Affect/Drive](../terminology.md#term-affect)（有界内部调制信号）只能
+  影响候选选择或采样，不得扩大权限、输出范围或预算。
 
 ## 4. 组件
 
-| 组件 | 责任 | RT/资源边界 |
+| 组件 | 责任 | 实时/资源边界 |
 | --- | --- | --- |
-| Scheduler/Bus | fast/slow/Working State、overrun | 固定 thread/ring/sequence |
-| Broker/Runtime | Action、WAMR/Lua、step/budget | 静态 table、独立 arena |
-| Sensor/Estimator | sample quality、prediction | ISR copy、bounded model |
-| SafetyAdapter | channel/driver/readback | 唯一产品输出路径 |
-| Zenoh Adapter | presence/task/receipt | locator、queue 有界 |
-| Store/Update | KV/audit/meta/trial/stable | 双副本，独立 namespace |
+| `Scheduler/Bus` | Fast Loop、Slow Loop、working state、overrun | 固定 thread、ring 和 sequence |
+| `Broker/Runtime` | Action、WAMR/Lua、step 和 [budget](../terminology.md#term-budget)（资源额度） | 静态 table、独立 arena |
+| `Sensor/Estimator` | sample [quality](../terminology.md#term-quality)（数据质量）和 [Prediction](../terminology.md#term-prediction)（预测记录） | ISR copy、bounded model |
+| `SafetyAdapter` | channel、driver 和 [readback](../terminology.md#term-readback)（独立回读） | 唯一产品输出路径 |
+| `Zenoh Adapter` | presence、task 和 Receipt | locator、queue 有界 |
+| `Store/Update` | KV、[audit](../terminology.md#term-audit)（审计）、meta、trial 和 stable | 双副本、独立 namespace |
 
 ## 5. 数据类型与约束
+
+下列类型是 Core-Lite 内部投影；Action 语义、感知/预测语义和 App 语义
+仍分别归 [Action Broker](action-broker.md)、
+[Sensorimotor](../terminology.md#term-sensorimotor)（感知—运动模块）和
+[App Manager](app-manager.md) 所有。
 
 ```text
 CoreLiteObservation
@@ -59,112 +95,175 @@ CoreLiteWorkingState
   attention/affect[bounded], resource/safety revision
 
 CoreLiteAction
-  ActionV1 projection, target/capability/args digest
+  ActionRequestV1 projection, target/capability/arguments digest
   step/memory/output budget, expected observation
 ```
 
-Zephyr 跨线程/跨网络不序列化 C struct。索引、数组、payload 都有编译期上限；
-未知 CDDL 字段/版本按 profile fail-closed 或明确投影拒绝。
+`CoreLiteObservation` 和 `CoreLitePrediction` 必须保留来源、时基、序号、
+[quality](../terminology.md#term-quality)（数据质量）、
+[uncertainty](../terminology.md#term-uncertainty)（未知范围）和有效期。
+`CoreLiteWorkingState` 不得因包含
+[`capability`](../terminology.md#term-capability)（有限授权）字段而取得
+授权；实际授权仍由 Broker 根据可信上下文计算。`CoreLiteAction` 只是
+[`ActionRequestV1`](action-broker.md#4-公共与扩展数据类型) 的有界投影，
+不是已授权 Action。
+
+Zephyr 跨线程交接不得把 C `struct` 的内存布局当作合同；跨网络、
+宿主/来宾边界和持久记录必须使用显式
+[schema](../terminology.md#term-schema)（结构化数据合同）和
+[serialization](../terminology.md#term-serialization)（序列化）。索引、数组和 payload
+必须有编译期上限。未知 CDDL 字段、字段编号或版本必须
+[fail-closed](../terminology.md#term-fail-closed)（安全失败）；profile 只可
+通过已声明的明确投影处理。
 
 ## 6. Sensorimotor 闭环
 
 ```text
-ISR sample -> copy/epoch -> estimator -> predicted state
-                         -> broker action -> safety preflight
-                         -> driver commit -> readback
-                         -> error/effect -> Working State
+ISR SensorSample -> copy/epoch -> StateEstimate -> Prediction
+                                -> Action Broker -> Safety preflight
+                                -> driver commit -> readback
+                                -> prediction error/effect
+                                -> CoreLiteWorkingState
 ```
 
-所有 sensor sample 必须带时基、序号、来源和 quality。缺 sample、时钟回退、
-stale readback 或 uncertainty 超界使 estimator 领域质量为
-UNKNOWN/DEGRADED（不是 ActionReceipt state），不插值成确认。
-Fast loop 采用本地确定性控制；Slow loop 可改变目标/模型，但任何输出仍经
-Broker 与 Safety。
+[Sensorimotor](../terminology.md#term-sensorimotor) 闭环中的每个
+[`SensorSample`](../terminology.md#term-sensor-sample) 必须带时基、序号、
+来源和 quality。缺少 sample、时钟回退、stale
+[readback](../terminology.md#term-readback) 或 uncertainty 越界时，只能按
+Sensorimotor schema 把领域质量标为 `UNKNOWN` 或 `DEGRADED`；这些值不是
+`ActionReceiptV1.state`，也不得通过插值变成物理效果
+[`CONFIRMED`](../terminology.md#term-receipt-effect)。
+
+Fast Loop 使用本地确定性控制。Slow Loop 可以改变
+[Goal](../terminology.md#term-goal)（目标约束）或模型，但任何输出仍必须
+经过 Broker 和 Safety Plane。Prediction 一致不证明动作已经完成；只有符合
+合同的独立
+[evidence](../terminology.md#term-evidence)（证据）才能用于更新 Receipt 的
+`effect`。
 
 ## 7. 运行时状态机
 
 包资格、实例状态和调用回执采用 [App Manager 生命周期](app-manager.md#4-生命周期)。
-WAMR 与 Lua 在各自的工作上下文推进来宾代码。来宾事件或定时回调可维持 App 的独立
-行为，宿主通过 [平台兼容层](app-manager.md#6-平台兼容层) 管理就绪、调用、停止与回收。
-`LOADED` 是后端内部事实。初始化和宿主绑定完成后才能发布 `READY`。运行时超时和 trap
-进入相应的失败或对账流程。独立 L0 根据安全合同维持或切断输出。
+WAMR 与 Lua 在各自的工作上下文推进来宾代码。来宾事件或定时回调可以维持
+App 的独立行为；可信 [host](../terminology.md#term-host)（执行与管理环境）
+通过 [平台兼容层](app-manager.md#6-平台兼容层) 管理就绪、调用、停止和
+回收。
 
-WAMR 调用前复核 trial/stable gate、digest 与 principal。Lua 依据 AIC-3 收集数据后
-裁决产品支持。实例清理状态未知时保留实例记录和预算。外部效果未知写入
-`ActionReceipt.effect=UNKNOWN`。
+`LOADED` 是后端内部事实。初始化和 host binding 完成后才能发布 `READY`。
+运行时超时或 trap 必须进入相应的失败或对账流程；独立 L0 仍按安全合同
+维持、限幅或切断输出。
+
+[Architecture Increment](../terminology.md#term-aic) 3（AIC-3）中，WAMR
+调用前必须复核 trial/stable gate、
+[digest](../terminology.md#term-digest)（摘要）和 host 注入的 `principal`。
+Lua 是否进入产品支持必须由 AIC-3 实测结果裁决。实例清理状态未知时必须
+保留实例记录和预算；外部效果未知时写入
+`ActionReceiptV1.effect=UNKNOWN`，不得写入 Receipt `state=UNKNOWN`。
 
 ## 8. 时序、资源和预算
 
-每个 profile 在配置装配前冻结：
+每个 profile 必须在配置装配前冻结：
 
-- RAM/heap/PSRAM/stack/flash 与元数据 headroom；
-- thread/workqueue 数、fast 周期、worst-case path、queue depths；
-- WAMR/Lua step、allocator 和单调用 C-code 停止局限；
-- Zenoh payload、session/reconnect/TLS 资源；
-- model window/token/output/egress/cost；
-- Safety/WDT/e-stop/boot/link loss 阈值。
+- RAM、heap、PSRAM、stack、flash 与元数据 headroom；
+- thread/workqueue 数量、Fast Loop 周期、worst-case path 和 queue depth；
+- WAMR/Lua step、allocator，以及单次 Lua C 宿主调用的停止局限；
+- Zenoh payload、session/reconnect 和 TLS 资源；
+- model window、token、output、egress 和 cost；
+- Safety、WDT、e-stop、boot 和 link loss 阈值。
 
-普通队列不替 Safety 计时。Lua/Wasm 长循环使用平台强制 budget；只靠 deadline
-不成立。一个 App 耗尽配额不得破坏另一个独立 arena 或恢复栈。
+普通队列不得替代 Safety 计时。Lua/Wasm 长循环必须由平台强制 budget；
+只设置 [deadline](../terminology.md#term-deadline) 不构成停止保证。一个
+App 耗尽配额时，不得破坏其他独立 arena 或恢复栈。
 
 ## 9. 失败、未知与取消
 
 | 故障 | Core-Lite 行为 |
 | --- | --- |
-| cloud/model DOWN | 关闭慢环，固定功能继续 |
-| Zenoh partition | 本地 Action/安全继续；peer task unavailable |
-| storage/AUDIT error | 按数据域 fail-safe/degraded，不伪造空状态 |
-| Wasm/Lua timeout/trap | 终止实例，Receipt FAILED；副作用按 effect 判定 |
-| Action cancel before RUNNING | CANCELLED/effect=NONE |
-| cancel after IO commit | `state=CANCELLED/effect=UNKNOWN`，等待 readback/stop state |
-| clock/WDT blind | 拒绝未证明时序动作；达到阈值 system_fail |
-| heap/stack/queue exhaustion | bounded failure，不 OOM 杀 Safety |
+| cloud/model `DOWN` | 关闭 Slow Loop；固定功能继续 |
+| Zenoh partition | 本地 Action 和安全路径继续；[peer](../terminology.md#term-peer)（对端）task 标为 unavailable |
+| storage/audit error | 按数据域 fail-closed 或 degraded；不得伪造空状态 |
+| Wasm/Lua timeout/trap | 终止实例，Receipt `state=FAILED`；`effect` 按证据判定 |
+| cancel before `RUNNING` | `state=CANCELLED`、`result=ENTELEA_E_CANCELLED`、`effect=NONE` |
+| cancel after I/O commit | `state=CANCELLED`、`result=ENTELEA_E_CANCELLED`、`effect=UNKNOWN`；等待 readback/stop evidence |
+| clock/WDT blind | 拒绝未证明时序动作；达到阈值时进入 `system_fail` |
+| heap/stack/queue exhaustion | bounded failure；不得停止 Safety Path |
 
-重启只从 meta/delivery/trial/slot 已验证记录恢复。Boot 进入安全态后才装配
-非安全业务步骤；记录缺失或不一致不重置为空角色。
+取消不证明请求未提交，也不撤销已经发生的效果。
+[非幂等](../terminology.md#term-idempotency) Action 的
+`effect=UNKNOWN` 时不得自动重试。
+
+重启只能从 meta、delivery、trial 和 slot 的已验证记录恢复。Boot 进入安全态
+后才能装配非安全业务步骤；记录缺失或不一致不得重置为空角色。
 
 ## 10. 内存与数据域
 
-Working/Episodic/Semantic/Procedural/Affect/Audit/Artifact 分域；MCU 可选最小
-后端，但保留 consent、deletion、provenance 和权限语义。采集≠保存、上传；
-原始音视频和 Secret/私钥不得默认进入 Flash、Zenoh、日志或 Working State。
+[存储与记忆](storage-memory.md) 中的 Working、Episodic、Semantic、
+Procedural、Affect、Audit 和
+[Artifact](../terminology.md#term-artifact)（可验证产物）必须分域。MCU 可以
+使用最小后端，但
+必须保留 consent、deletion、
+[provenance](../terminology.md#term-provenance)（来源与处理链）和权限语义。
+采集不等于保存，也不等于上传。原始音视频、Secret 和私钥不得默认进入
+Flash、Zenoh、日志、
+模型上下文或 `CoreLiteWorkingState`。
 
 ## 11. 安全与能力边界
 
-- AI Core/App/WAMR/Lua/Zenoh 不直接读私钥、写驱动或调用 Safety 内部。
-- principal 由宿主注入；App 整数不能转换为 principal。
-- 所有 non-observe 动作经 Broker 的 capability + budget + current health。
-- peer 不可 direct-execute 本地能力；Zenoh 只携带候选 task。
-- 固定 Native 仅 trusted build；Lua/Wasm host bridge 对每次调用复查 grant。
-- Affect/attention 不参与 output limit、trial grant、approval 或 e-stop。
+- AI Core、App、WAMR、Lua 和 Zenoh 不得直接读取私钥、写 driver，或调用
+  Safety Plane 内部接口。
+- `principal` 必须由可信 host 注入；App 整数 ID 不得转换为 `principal`。
+- 每个非 `OBSERVE` 动作必须经过 Broker 的
+  [`capability`](../terminology.md#term-capability)、
+  [`budget`](../terminology.md#term-budget)（资源额度）和当前 health 校验。
+- [peer](../terminology.md#term-peer) 不得直接执行本地能力；Zenoh 只携带
+  候选 task。
+- Native App 必须来自 trusted build；Lua/Wasm host bridge 必须逐次复查
+  capability 和 [permit](../terminology.md#term-permit)（单次执行资格）。
+- Affect/Drive 和 attention metadata 不参与 output limit、trial grant、
+  approval 或 e-stop。
 
 ## 13. 负向测试与验收指标
 
-- RAM/flash/stack/thread/queue/heap 头部在获批负载下满足约定余量；
-- ISR static payload、队列 overflow、时钟回退、WDT 和 e-stop 抢入 commit；
-- WAMR/Lua infinite loop、trap、allocator fail、instance confusion、identity spoof；
-- model/Zenoh/storage DOWN 时状态清晰且 Safety/固定功能正常；
-- peer 无法直接执行；slot/digest/grant 逐次复核，复位恢复 trial/meta/audit。
-- MCU Action/effect/cancel 语义与 Full profile 对拍。
+负向测试至少验证：
 
-[AIC-3 首批验证](../hld.md#aic-3-首批平台与运行时验证)以 ESP32-S31 开发板为开发与真机验收基线，
-分别运行 WAMR/Wasm 与 Lua 测试 App。两者实现等价行为，并共用宿主侧的授权、I/O、回执和
-[反馈合同](sensorimotor.md#51-模块化反馈与注意力)。先在 `native_sim` 核对软件语义，再在
-同一板卡、外设、负载和测量方法下记录 Flash、适用的 SRAM/PSRAM、堆与栈峰值、冷启动、
-I/O 尾延迟、超限、停止和恢复。可分别构建测试镜像。停止记录区分 VM 指令执行、宿主调用与
-真实输出，分别测量。产品运行时按同板数据和已确认的资源及停止约束裁决。
+- RAM、flash、stack、thread、queue 和 heap 在获批负载下满足约定余量；
+- ISR static payload、queue overflow、时钟回退、WDT 和 e-stop 抢占 commit；
+- WAMR/Lua infinite loop、trap、allocator failure、instance confusion 和
+  identity spoof；
+- model、Zenoh 或 storage 不可用时状态明确，Safety Path 和固定功能正常；
+- peer 不能直接执行；slot、digest 和授权在每次调用时复核；复位可恢复
+  trial、meta 和 audit；
+- Core-Lite 的 Action、`effect` 和 cancel 语义与
+  [Full profile](../terminology.md#term-full-profile)（完整计算平台 profile）
+  对拍。
+
+[AIC-3 首批验证](../hld.md#aic-3-首批平台与运行时验证)以 ESP32-S31
+开发板为开发与真机验收基线，分别运行 WAMR/Wasm 与 Lua 测试 App。两者
+必须实现等价行为，并共用宿主侧授权、I/O、Receipt 和
+[反馈合同](sensorimotor.md#51-模块化反馈与注意力)。
+
+验证先在 `native_sim` 核对软件语义，再在同一板卡、外设、负载和测量方法下
+记录 flash、适用的 SRAM/PSRAM、heap 和 stack 峰值、冷启动、I/O 尾延迟、
+超限、停止和恢复。两种运行时可以分别构建测试镜像。停止测量必须区分
+VM 指令执行、宿主调用和真实输出。产品运行时按同板数据和已确认的资源与
+停止约束裁决。
 
 ## 14. 未决项
 
-1. 按 [App Manager](app-manager.md#6-平台兼容层) 实现首批宿主绑定；板级开发前核对 ESP32-S31 的具体板型、Zephyr 支持状态和工具链，真机阶段落实低风险 I/O 夹具、负载、测量方法和验收阈值。不沿用 ESP32-P4 的板级配置、实测数据或阈值。
-2. 产品运行时取舍、实例数、heap/PSRAM 和停止合同。
-3. 首个产品 profile 的最小能力，以及 zenoh-pico/TLS/session 和本地模型资源门槛。
-4. 记忆持久化范围及真板功耗、唤醒、并发和长期验收阈值。
+1. 按 [App Manager](app-manager.md#6-平台兼容层) 实现首批 host binding；
+   板级开发前核对 ESP32-S31 的具体板型、Zephyr 支持状态和工具链。
+   真机阶段须落实低风险 I/O 夹具、负载、测量方法、验收阈值和明确授权。
+   不得沿用 ESP32-P4 的板级配置、实测数据或阈值。
+2. 产品运行时取舍、实例数、heap/PSRAM 和停止合同仍未决定。
+3. 首个产品 profile 的最小能力，以及 zenoh-pico、TLS、session 和本地模型
+   资源门槛仍未决定。
+4. 记忆持久化范围，以及真板功耗、唤醒、并发和长期验收阈值仍未决定。
 
 ## 15. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
+| 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

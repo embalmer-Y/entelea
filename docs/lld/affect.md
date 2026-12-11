@@ -1,37 +1,63 @@
-# LLD：Affect、Drive、内感受与长期适应
+# 低层设计（LLD）：Affect、Drive、内感受与长期适应
+
+> 本文遵循[术语与文档写作规范](../terminology.md)。
+> [Affect/Drive](../terminology.md#term-affect) 是用于调整候选排序、采样
+> 或有限等待的内部调制信号，不表示事实、权限、完成证明或用户意图。
+> 本文不声称设备具有意识、主观感受或人格。
+> [Receipt](../terminology.md#term-receipt) 的
+> [`state`](../terminology.md#term-receipt-state)、
+> [`result`](../terminology.md#term-receipt-result) 和
+> [`effect`](../terminology.md#term-receipt-effect) 是三类不同事实；
+> [API](../terminology.md#term-api)（应用编程接口）、字段和枚举值保留
+> 稳定英文写法。
 
 ## 1. 目的与措辞
 
-本模块提供 AI Core 的内部调制状态，不声称机器具有主观感受或意识。
-“情感”在项目中只表示有界、可解释的 valuation/arousal/drive state。
+本模块向 [AI Core](../terminology.md#term-ai-core)（认知与编排模块）提供
+有界、可解释的内部调制状态。项目中的“情感”只表示 valence、arousal、
+Drive 等工程字段，不表示人的主观体验。
 
 它回答：
 
 - 哪些内部/外部事件值得注意；
-- 当前系统应更谨慎、更活跃还是恢复资源；
+- 当前系统应更谨慎、更活跃或恢复资源；
 - 是否提高验证、采样、记忆巩固或探索强度；
 - 如何生成稳定、可解释的交互倾向。
 
-它不回答“是否允许执行”。
+它不回答“是否允许执行”。Affect/Drive 可以参与候选选择和已获准动作的
+有界调制参数，但不构造 [Action](../terminology.md#term-action)（受控动作）
+的权限。
 
 ## 2. 输入
 
-AffectService 接收已归属、带时间/质量的信号：
+`AffectService`（Affect/Drive 状态写者）只接收具有明确
+[provenance](../terminology.md#term-provenance)（来源与处理链）、时基和
+[quality](../terminology.md#term-quality)（数据质量）的信号：
+
+输入来源包括 [Interoception](../terminology.md#term-interoception)（内部
+健康与资源状态）、Action 摘要、
+[Sensorimotor](../terminology.md#term-sensorimotor)（感知—运动模块）输入、
+[peer](../terminology.md#term-peer)（对端）交互、经授权的 memory 和
+模型状态。
 
 ```text
 interoception: temperature, power, memory, storage, CPU load
-action: failure, timeout, unknown, success, recovery
+action: state/result/effect summary, failure, timeout, recovery
 sensor: novelty, prediction error, threat proxy
 interaction: user/peer delay, rejection, acknowledgement
 memory: source/consent-approved event summary
 model: unavailable, latency, uncertainty, cost
 ```
 
-原始私人内容不得直接进入 Affect；只允许摘要、标签和权限内统计。
+Action 输入必须分别表达 Receipt 的 `state`、`result` 和 `effect`。
+`UNKNOWN` 只可以描述 `effect` 的证据不足，不得作为 Receipt `state`。
+
+原始私人内容不得直接进入 Affect/Drive；只允许已授权的摘要、标签和
+统计投影。
 
 ## 3. 状态向量
 
-建议使用版本化固定向量，不在运行期随意扩维：
+实现可以使用版本化固定向量，运行时不得随意扩维：
 
 ```text
 AffectState v1
@@ -48,12 +74,13 @@ AffectState v1
   stale
 ```
 
-正式字段和平台占用待 owner 冻决。
+正式字段、字段编号、单位和平台占用仍由
+[Owner](../terminology.md#term-owner)（授权所有者）在对应实现批次冻结。
 
 ## 4. 单写者与确定性
 
-AffectService 是唯一写者。其它模块只读 immutable snapshot，不能互相写。
-每次 tick：
+`AffectService` 是 `AffectState` 的唯一写者。其他模块只能读取 immutable
+snapshot，不得互相写入或直接修改字段。每次 tick 必须执行以下有界步骤：
 
 ```text
 clamp input
@@ -66,12 +93,14 @@ clamp input
 
 约束：
 
-- dt=0 或时间回退显式拒绝/标 stale；
-- 每步变化有上限；
-- 无刺激时向配置 baseline 回归；
-- 关闭时输出中性 snapshot，不破坏 assistant/action；
-- overflow 饱和，不 wrap；
-- 参数版本化、可回滚。
+- `dt=0` 或时间回退时必须显式拒绝本次更新或将 snapshot 标为 `stale`；
+- 每步变化必须有上限；
+- 无刺激时必须向配置 baseline 回归；
+- Affect/Drive 关闭时输出中性 snapshot，不得破坏
+  [Fast Loop](../terminology.md#term-fast-loop)（快环）或已批准 Action
+  的安全与准入路径；
+- overflow 必须饱和，不得 wrap；
+- 参数必须版本化，并支持回滚。
 
 ## 5. Valence/Arousal/Drive 的工程含义
 
@@ -79,50 +108,69 @@ clamp input
 
 - `valence`：目标/健康相对偏好值，负为偏离；
 - `arousal`：短期响应强度/资源调度压力；
-- `urgency`：deadline/风险变化的有限调制；
-- `uncertainty`：需要观察、查询或 slow planning 的信号；
-- `novelty`：新状态或 prediction error；
+- `urgency`：[deadline](../terminology.md#term-deadline) 或风险变化的有限调制；
+- [`uncertainty`](../terminology.md#term-uncertainty)（未知范围）：需要
+  观察、查询或 [Slow Loop](../terminology.md#term-slow-loop)（慢环）规划的
+  信号；
+- `novelty`：新状态或
+  [prediction error](../terminology.md#term-prediction-error)（预测误差）；
 - `energy_pressure`：恢复/节流需求；
-- `interaction_relevance`：响应 owner/peer 的上下文强度。
+- `interaction_relevance`：响应 Owner 或 peer 的上下文强度。
 
 ## 6. 对 AI Core 的影响
 
-Affect 只能参与以下系数：
+Affect/Drive 只能参与以下有界系数：
 
 | 使用面 | 允许影响 |
 | --- | --- |
-| Attention | 有界 salience weight |
-| Fast/Slow route | 提高 uncertainty/novelty 的 slow escalation |
-| Model budget | 有界采样/验证强度和节流 |
-| Memory | consolidation/readback priority |
-| Interaction | response tone/verbosity |
-| Recovery | retry wait/cooldown within fixed envelope |
+| Attention | 有界 [salience](../terminology.md#term-salience)（注意力排序分值）权重 |
+| Fast Loop/Slow Loop route | 提高 uncertainty/novelty 的 Slow Loop escalation |
+| Model [budget](../terminology.md#term-budget)（资源额度） | 有界采样、验证强度和节流 |
+| Memory | consolidation 和检索优先级 |
+| Interaction | response tone 和 verbosity |
+| Recovery | 固定 envelope 内的 retry wait/cooldown |
 
-Affect 不能：
+Affect/Drive 不得：
 
-- 授权 App、操作调用或 I/O；
-- 修改 ActionLevel、capability、policy、permit；
-- 把 `effect=UNKNOWN` 改 CONFIRMED；
+- 授权 [App](../terminology.md#term-app)（受管软件单元）或
+  [Operation](../terminology.md#term-operation)（可调用操作），也不能
+  授权 I/O；
+- 修改 [action level](../terminology.md#term-action-level)（动作级别）、
+  [`capability`](../terminology.md#term-capability)（有限授权）、
+  [`policy`](../terminology.md#term-policy)（稳定规则）或
+  [`permit`](../terminology.md#term-permit)（单次执行资格）；
+- 将 Receipt 的 `effect=UNKNOWN` 改为 `CONFIRMED`；
 - 修改安全阈值或验收判据；
 - 删除记忆同意/删除规则；
-- 为高风险动作打开无人批准。
+- 为高风险动作打开未经批准的自动执行；
+- 决定 [非幂等](../terminology.md#term-idempotency) Action 可以重试。
+
+Recovery 只可调制已经由
+[Action Broker](../terminology.md#term-action-broker)（受控动作准入器）
+判断为可重试的动作等待时间，不得把 `effect=UNKNOWN` 或 timeout 作为
+自动重试依据。
 
 ## 7. 动作仲裁中的使用
 
-仲裁先执行硬条件：
+所有候选仍由
+[Action Broker](action-broker.md) 的仲裁顺序处理。
+硬条件先于 Affect/Drive：
 
-1. Safety；
-2. identity/capability/policy；
-3. current revision/freshness；
-4. resource and deadline；
+1. [Safety Plane](../terminology.md#term-safety-plane)（独立安全平面）的硬否决；
+2. [`principal`](../terminology.md#term-principal)（可信执行主体）、
+   [identity](../terminology.md#term-identity)（身份声明）、capability 和
+   policy；
+3. 当前 [revision](../terminology.md#term-revision)（内容版本序号）和
+   [freshness](../terminology.md#term-freshness)（时间有效性）；
+4. resource [budget](../terminology.md#term-budget) 和 deadline；
 5. conflict resolution。
 
-affect 只能在第 5 步后作为有限 tie-break 或 cautious/exploratory bias，
-且权重不得让低安全候选胜过更高安全候选。
+Affect/Drive 只能在第 5 步之后作为有限 tie-break，或作为 cautious/
+exploratory bias。其权重不得让不满足任何前置安全条件的候选进入执行面。
 
 ## 8. 情景记忆与标签
 
-每次经历可选绑定：
+每次经历可以选择绑定以下派生标签：
 
 ```text
 AffectTag
@@ -134,25 +182,27 @@ AffectTag
   source_confidence
 ```
 
-标签与 memory entry 分离；删除经历时同时处理派生标签、索引和训练队列。
-无 consent 不写 long-term tag。
+`AffectTag` 与父 memory entry 分离，不改变父记录事实。父经历删除时必须
+同时处理派生标签、索引和待处理训练/巩固队列。没有有效 consent 时不得写入
+long-term tag。
 
 ## 9. 内感受与身体状态
 
-Interoception 是 Affect 的重要输入，但不能与主观体验混同。必须保留：
+[Interoception](../terminology.md#term-interoception) 是 Affect/Drive 的重要
+输入，但不表示主观体验。每项输入必须保留：
 
 - physical measurement/source；
-- measurement confidence；
+- measurement [confidence](../terminology.md#term-confidence)（可信度）；
 - unit/range/calibration；
 - derived flag；
 - freshness/stale。
 
-例如“temperature=78°C”是观测事实；“thermal_pressure=high”是派生状态；
-二者都应可追溯，后者不能覆盖前者。
+例如 `temperature=78°C` 是观测事实，`thermal_pressure=high` 是派生状态。
+二者都必须可追溯，后者不得覆盖前者。
 
 ## 10. Homeostasis 与 Drive
 
-可把 device homeostasis 表示成一组目标区间：
+可以把 device homeostasis（设备稳态）表示为一组配置目标区间：
 
 - energy reserve；
 - temperature；
@@ -162,8 +212,8 @@ Interoception 是 Affect 的重要输入，但不能与主观体验混同。必�
 - interaction backlog；
 - safety headroom。
 
-drive = bounded deviation from configured homeostasis range。设备维护这些
-目标的行为仍需 capability/safety/Action Broker。
+Drive 是与已配置 homeostasis range 的有界偏差，不是权限。设备为维护这些
+目标生成的 Action 仍必须通过 capability、Safety Plane 和 Action Broker。
 
 ## 11. 长期适应
 
@@ -182,65 +232,79 @@ AdaptationCandidate
 
 候选必须经过：
 
-1. schema/parameter bound；
+1. [schema](../terminology.md#term-schema)（结构化数据合同）/parameter bound；
 2. isolated replay/evaluation；
 3. safety/capability invariance proof；
 4. limited trial；
 5. promote/rollback。
 
-若 Affect off，长期参数冻结但基础 AI/Action 仍工作。
+候选中的 [`evidence`](../terminology.md#term-evidence)（证据）只支持候选评估，
+不得直接确认 Action effect，也不得修改许可或验收条件。
+
+Affect/Drive 关闭时，长期参数必须冻结；基础 AI Core、Fast Loop 和已批准
+Action 路径仍按各自安全合同工作。
 
 ## 12. 模型与平台配置
 
-### Zephyr
+### Zephyr Core-Lite
+
+Zephyr 使用 [Core-Lite](../terminology.md#term-core-lite)（受限运行能力
+子集）：
 
 - 小型固定维度数组；
-- 单 writer/tick；
+- 单 writer、固定 tick；
 - 只读 snapshot；
-- 无原始文字/媒体进入 Affect；
+- 无原始文字或媒体进入 Affect/Drive；
 - 资源不足时降为 neutral + stale。
 
 ### Linux/Windows
 
-- 可扩展 interoception，仍保持 bounded vector；
+Linux/Windows 使用
+[Full profile](../terminology.md#term-full-profile)（完整计算平台 profile）：
+
+- 可以扩展 Interoception，仍保持 bounded vector；
 - 原始上下文只做外部派生；
-- 模型可生成标签候选，但必须由规则/验证器写入；
-- Affect 任务与模型/Tool worker 分离。
+- 模型只生成标签候选，最终必须由规则或验证器写入；
+- Affect/Drive 任务必须与模型和 tool worker 分离。
 
 ## 14. 失败与降级
 
 | 故障 | 处理 |
 | --- | --- |
-| Affect task timeout | neutral/stale snapshot |
+| `AffectService` tick timeout | neutral/stale snapshot |
 | invalid input | 拒绝本 tick，记录 |
 | time rollback | stale，不重置为高/低权重 |
-| memory unavailable | Affect base tick still works，无 episodic tag |
+| memory unavailable | Affect/Drive base tick still works，无 episodic tag |
 | model-derived label absent | deterministic rule fallback |
 | parameter corruption | rollback baseline/last valid |
 
+这里的 `stale` 是 Affect/Drive snapshot 的质量属性，不是 Receipt `state`。
+
 ## 15. 负向测试
 
-- affect=100 不能越过 `E_PERM/SAFETY`；
-- owner policy/safety revision 不变；
-- `effect=UNKNOWN` 不受 valence 改变；
-- stale/rollback 不复活授权；
-- affect off 不破坏 Fast Loop；
-- delete experience 同时删除 affect tag/index；
+- Affect/Drive 值达到边界时不能越过 `ENTELEA_E_PERM` 或 Safety Plane 拒绝；
+- Owner、policy 和 safety revision 保持不变；
+- valence 不能把 `effect=UNKNOWN` 改为 `CONFIRMED`；
+- stale、rollback 和重启不得复活已失效 capability、policy 或 permit；
+- Affect/Drive 关闭时不得破坏 Fast Loop；
+- delete experience 同时删除 AffectTag、index 和待处理训练队列；
 - model 注入的“angry/fear”文本不直接改状态；
-- parameter overflow/clamp。
+- parameter overflow、非法单位、时间回退和 clamp 边界；
+- `dt=0` 不得产生除零、权重突变或隐式默认更新。
 
 ## 16. 验收指标
 
-- 与 Affect 关闭相比，安全拒绝结果完全一致；
-- 其对 ActionLevel 的影响范围可证明为排序/预算内；
-- 每个 affect snapshot 都可追溯输入集合；
+- Affect/Drive 开启或关闭时，安全拒绝结果完全一致；
+- Affect/Drive 对 action level 的影响必须保持在排序和预算参数内；
+- 每个 AffectState snapshot 都可追溯输入集合；
 - tick 有固定上界和 deterministic replay；
 - rollback 恢复参数与基线测试；
+- `effect=UNKNOWN` 不因 Affect/Drive 值变化而自动重试或改为 `CONFIRMED`；
 - subjective/diagnostic claim count 为 0。
 
 ## 17. 研究依据
 
-- interoception 与 valence/arousal 的系统性关系：
+- Interoception 与 valence/arousal 的系统性关系：
   [The neurobiology of interoception and affect](https://pmc.ncbi.nlm.nih.gov/articles/PMC11222051/)
 - internal-state drive 可建模为 homeostatic cost/learning：
   [homeostasis and reinforcement learning](https://www.sciencedirect.com/science/article/pii/S2352154625001305)
@@ -249,17 +313,18 @@ AdaptationCandidate
 
 ## 18. 未决项
 
-1. Affect 向量维度和单位。
+1. Affect/Drive 向量维度和单位。
 2. 是否公开 valence/arousal 给产品，还是只给内部调制。
-3. owner 可观察/编辑的参数边界。
-4. memory consent 下哪些交互可形成 affect tag。
-5. 适应参数的试用周期与 rollback。
-6. Zephyr 实时开销与更新频率。
+3. Owner 可以观察或编辑的参数边界。
+4. memory consent 下哪些交互可以形成 `AffectTag`。
+5. 适应参数的 trial 周期与 rollback。
+6. Zephyr 的实时开销与更新频率。
 
 ## 19. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
+| 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

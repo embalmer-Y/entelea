@@ -1,50 +1,81 @@
-# LLD：可观测性、审计与证据
+# 低层设计（LLD）：可观测性、审计与证据
+
+> 本文遵循[术语与文档写作规范](../terminology.md)。
+> Observability 拥有 [audit](../terminology.md#term-audit) 与
+> [evidence](../terminology.md#term-evidence) 的记录、关联、查询、保留和
+> 导出语义；它不拥有 [Action](../terminology.md#term-action) 授权、执行
+> 或 Receipt 状态机。
+> [Receipt](../terminology.md#term-receipt) 的
+> [`state`](../terminology.md#term-receipt-state)、
+> [`result`](../terminology.md#term-receipt-result) 和
+> [`effect`](../terminology.md#term-receipt-effect) 仍由
+> [Action Broker](../terminology.md#term-action-broker) 拥有。
 
 ## 1. 责任与权威
 
-Observability 报告设备、AI Core、App、通信、存储、Action、Factory 和物理
-I/O 的真实状态与来源。Audit/Evidence 存储拒绝、许可、Receipt、资源、产物、
-readback 和删除事件，供人、AI Core 和离线验证使用。
+Observability 记录并查询设备、
+[AI Core](../terminology.md#term-ai-core)、App、Communication、Storage、
+Action、[Factory](factory.md) 和 [Physical I/O](physical-io.md) 的状态、
+来源与关联。Audit/Evidence 记录拒绝、许可、Receipt projection、资源、
+[Artifact](../terminology.md#term-artifact)、
+[readback](../terminology.md#term-readback)、删除和恢复事件，供
+[Owner](../terminology.md#term-owner)、AI Core、operator 和离线验证使用。
 
-可观测性不拥有动作权限，也不能把缺失记录推断成成功。App/模型/peer 不能
-直接写 Audit，日志后端不能向 Action Broker 生成“已批准/已完成”事实。
-全局工作态是短期运行摘要；Audit 是不可改历史锚；Evidence 是内容寻址和
-来源图，两者不得相互替代。
+Observability 不拥有 Action 权限，也不得把缺失记录推断为成功。
+[App](../terminology.md#term-app)、模型和
+[peer](../terminology.md#term-peer) 不得直接写 Audit；日志
+backend 不得生成“已批准”或“已完成”事实，也不得向 Broker 写 Receipt
+terminal state。
 
-## 2. 跨环观测模型
+[Global Cognitive Workspace](../terminology.md#term-global-workspace) 是
+短期运行摘要，[Receipt ledger](../terminology.md#term-receipt-ledger) 保存
+Broker 权威 Receipt，Audit 是不可改事件锚，Evidence 是内容寻址的来源和
+关系图。四者不得相互替代。
+
+## 2. 控制环观测模型
 
 ```text
-Fast loop event -> bounded volatile window -> Working State
-Slow loop trace -> plan/tool/evidence journal -> Memory/Artifact
-Safety fault    -> independent fail-safe audit path
+Fast Loop event -> bounded volatile window -> Workspace
+Slow Loop trace -> plan/tool/evidence journal -> Memory/Artifact
+Safety fault    -> independent fail-safe Audit path
                        |
                        v
               actor/request/effect/device correlation
 ```
 
-- 快环记录低延迟 event/metric、队列丢失、预测误差、状态估计和动作反馈。
-- 慢环记录 goal/plan、模型调用摘要、候选、工具、Artifact 和评估结果。
-- Safety 审计优先于普通模型/模型日志；安全状态机仍可在持久后端失效时
-  独立停止。
-- attention 是采样/保留提示，不得删除拒绝、Safety fault、物理效应或
-  `effect=UNKNOWN`；affect 只能作为有界内部字段，不是 event actor/approval。
-- 多种 memory store 只接收经 consent、policy 和 schema 筛选的摘要；Audit
-  不因用户删除 episodic memory 而被 App 擅自改写。
+- [Fast Loop](../terminology.md#term-fast-loop) 记录低延迟 event、metric、
+  queue drop、prediction error、state estimate 和反馈。
+- [Slow Loop](../terminology.md#term-slow-loop) 记录 goal、plan、模型调用
+  摘要、候选、Tool、Artifact 和评估结果。
+- [Safety Path](../terminology.md#term-safety-path) 的 Audit 优先于普通
+  模型日志；持久后端失效时 Safety 仍必须独立停止。
+- [attention metadata](../terminology.md#term-attention-metadata) 只影响
+  采样/保留；不得删除拒绝、Safety fault、物理 effect 或
+  `effect=UNKNOWN`。
+- [Affect/Drive](../terminology.md#term-affect) 只能作为有界内部字段，不是
+  event actor、approval 或 truth source。
+- Memory Store 只接收经 consent、
+  [policy](../terminology.md#term-policy) 和
+  [schema](../terminology.md#term-schema) 筛选的摘要；App 不得借删除
+  Episodic Memory 改写 Audit。
 
 ## 3. 组件
 
 | 组件 | 责任 |
 | --- | --- |
-| EventBus | 短期同步/ISR 事件、借用寿命和丢失计数 |
-| MetricWindow | 有界时间窗、单位、来源和质量 |
-| ActionTrace | request/parent/task/adapter/receipt 关联 |
-| AuditWriter | App 不可修改的 append-only 记录与持久错误 |
-| EvidenceStore | digest、builder/toolchain、输入输出和签名者图 |
-| SensorimotorTrace | sample/prediction/error/readback/confirmation |
-| AffectiveTagFilter | valence/arousal/relevance 上下界与去敏 |
-| MemoryLineage | consent/provenance/delete tombstone 引用 |
-| QueryPlane | 按 actor、request、artifact、device、窗口过滤 |
-| ExportGuard | 红线、权限、外发预算和 destination digest |
+| `EventBus` | 短期同步/ISR event、borrowed lifetime 和 drop count |
+| `MetricWindow` | 有界窗口、unit、source 和 quality |
+| `ActionTrace` | request/parent/task/Adapter/Receipt 关联 |
+| `AuditWriter` | App 不可修改的 append-only record 与持久错误 |
+| `EvidenceStore` | digest、builder/toolchain、input/output 和 signer graph |
+| `SensorimotorTrace` | sample/prediction/error/readback/confirmation |
+| `AffectiveTagFilter` | valence/arousal/relevance 上下界与 redaction |
+| `MemoryLineage` | consent/provenance/delete/tombstone 引用 |
+| `QueryPlane` | actor/request/Artifact/device/window 查询过滤 |
+| `ExportGuard` | data class、权限、egress budget 和 destination digest |
+
+组件名是逻辑职责，不表示额外服务或授权面。`AuditWriter` 和
+`EvidenceStore` 不改变 Broker Receipt，`ActionTrace` 只关联投影和 evidence。
 
 ## 4. 数据类别与类型
 
@@ -75,46 +106,69 @@ EvidenceNode
   builder_id, verifier, result, attestations, signer
 ```
 
-所有时间携带时基 ID/quality。墙钟未知时记录 `unknown`，不能填零伪装 epoch；
-跨重启 monotonic seq 依靠存储序号和设备 epoch 组合。
+`Event`、`MetricSample`、`AuditRecord`、`SensorimotorRecord` 和 `EvidenceNode`
+是 Observability 记录类型。`AuditRecord.result/effect`、`actor_principal` 和
+request ID 只能投影可信来源，不得自行生成许可或重写 Receipt。
+
+所有时间必须携带 clock domain ID 和
+[quality](../terminology.md#term-quality)。墙钟未知时必须显式记录 unknown，
+不得填零伪装 epoch。跨重启 monotonic sequence 必须由 Storage sequence 与
+device epoch 组合，不得跨域直接比较。
 
 ## 5. 归属与关联
 
-- `principal` 仅来自可信 host；模型来源 ID、peer sender 或 app_id 不等价
-  于执行者。
-- Action 相关记录至少包含 `request_id/parent_goal_id/target/service/operation`。
-- 物理记录追加 channel、prediction id、expected range、actual/readback、
+- `principal` 只能来自可信 [host](../terminology.md#term-host) 或 IPC
+  上下文；model source ID、peer sender 和 `app_id` 都不自动等于 actor。
+- Action 相关记录至少包含 `request_id`、`parent_goal_id`、target、service
+  和 Operation。
+- 物理记录必须追加 channel、Prediction ID、expected range、actual/readback、
   tolerance、safety revision 和 confirmation source。
-- 跨设备记录保留 sending device 与 verifying local device；禁止把 peer 字段
-  改写成本机 actor。
-- Artifact 引用使用 digest + version/target/profile，不能仅使用路径。
-- Working Memory 可引用事件 id；不复制 Secret、私钥、原始凭据或未脱敏音视频。
+- 跨设备记录必须同时保留 sending device 和 verifying local device；不得把
+  peer 字段改写为本机 actor。
+- [Artifact](../terminology.md#term-artifact) 引用必须使用 digest、version、
+  target 和 profile，不能只使用 path。
+- Working Memory 可以引用 event ID，但不得复制 Secret、私钥、原始凭据或
+  未经 consent/redaction 的音视频。
+
+`actor_hint` 只是可观测性输入，不是
+[`principal`](../terminology.md#term-principal)；模型、peer 或 App 文本
+不得借该字段升级身份。
 
 ## 6. 存储语义
 
 | 数据 | 特征 | 丢失策略 |
 | --- | --- | --- |
-| volatile event/metric | 短生命周期、来源/质量 | 有界丢旧或采样，记录 dropped |
-| audit | append-only、有 actor/effect | 写失败可见，App 不可改 |
-| receipt journal | 任务状态对账 | 保持终态单调 |
-| evidence | 内容寻址、关系图 | digest mismatch 拒绝 |
-| trace | 调试/窗口化 | retention/redaction |
-| memory projection | consent/deletion/provenance | 从源过滤并尊重 tombstone |
+| volatile event/metric | 短生命周期、source/quality | 可以有界丢旧或采样，但必须记录 dropped |
+| audit | append-only、actor/effect | 写失败可见，App 不得改写 |
+| Receipt ledger projection | Broker 权威状态的本地投影 | terminal state 单调；Storage failure 不改变权威 |
+| evidence | content-addressed graph | digest mismatch 必须拒绝 |
+| trace | 调试和窗口化数据 | retention/redaction |
+| Memory projection | consent/delete/provenance | 从源过滤并尊重 tombstone |
 
-audit 环必须区分空环、外来内容、部分写入和损坏；损坏不能伪造为“0 条”。
-Evidence 删除需要处理派生索引和权限引用；无法证明已从所有副本删除时，
-删除 Action 的 Receipt 进入 `FAILED`，且 `effect=UNKNOWN`，不谎报完成。
+Observability 不拥有
+[Receipt ledger](../terminology.md#term-receipt-ledger)，只持有投影、索引
+和查询引用。投影不得覆盖、回退或伪造 Broker terminal state。
+
+Audit ring 必须区分 empty、foreign content、partial write 和 corruption；
+损坏不得伪造为“0 条”。Evidence 删除必须处理 derived index 和权限引用。
+无法证明已从所有副本删除时，相关删除 Action 必须返回实际失败终态，并在
+效果不明时记录 `effect=UNKNOWN`，不得谎报完成。
 
 ## 7. 时序、优先级与背压
 
-- Safety fault/estop/commit denial 使用独立小记录路径，优先于 telemetry。
-- Action accept/terminal 不可被高吞吐模型 token 流饿死。
-- 快环先写固定大小 volatile ring 和最小审计字段，慢路径做压实/索引。
-- telemetry 可 drop-oldest；Audit、Receipt 和 physical confirmation 不与可丢
-  队列共享容量。
-- 审计后端慢时不得让 Safety 等待无界磁盘；按策略返回 DEGRADED、保存
-  最小无缓存计数或 fail-closed。
-- Attention 可建议提高普通观测的采样频率，由宿主在既定 CPU/I/O/storage 预算内裁决；不能降低安全采集或关键回读的要求。
+- Safety fault、e-stop 和 commit denial 必须使用独立小记录路径，优先于
+  telemetry。
+- Action `ACCEPTED`、terminal Receipt 和关键 readback 不得被模型 token
+  [telemetry](../terminology.md#term-telemetry) 洪峰饿死。
+- Fast Loop 先写固定大小 volatile ring 和最小 Audit 字段；慢路径进行
+  compaction/index。
+- telemetry 可以 drop-oldest；Audit、Receipt 和 physical confirmation 不得与
+  可丢队列共享容量。
+- Audit backend 慢时不得让 Safety 等待无界磁盘；必须返回明确 `DEGRADED`、
+  保存最小 in-memory counter，或按合同
+  [fail-closed](../terminology.md#term-fail-closed)。
+- attention metadata 只能建议提高普通观测采样；host 必须在既定 CPU/I/O/
+  storage budget 内裁决，不能降低 Safety 采集或关键 readback。
 
 ### 7.1 AIC-3 分路观测
 
@@ -122,11 +176,15 @@ Evidence 删除需要处理派生索引和权限引用；无法证明已从所�
 
 | 路径 | 观测与查询语义 |
 | --- | --- |
-| L0 安全路径 | 记录故障与停止证据；日志写入或查询失败不能阻塞本地保护。 |
-| 关键控制与回读 | 单独记录积压、时效失效和证据缺口；以 I/O 子动作 ID 关联实际提交、可信回读及 Broker 终态，并保留父操作关联。取消和撤销走预留控制通道；关键记录不进入普通遥测的可丢队列。 |
-| 普通遥测与注意力 | 普通遥测可按来源合并或降采样，分别统计采集丢样、窗口降采样和策略未选中项。记录窗口引用、策略/配置版本、延迟和降级原因；模型打分是派生数据。 |
+| L0 Safety Path | 记录 fault/stop evidence；日志写入或查询失败不能阻塞本地保护 |
+| 关键控制与 readback | 单独记录 backlog、freshness 失效和 evidence gap；以 I/O 子 Action ID 关联 submission、可信 readback 和 Broker terminal state，并保留父 Operation 关联 |
+| 普通 telemetry 与 Attention | 普通 telemetry 可以按 source 合并/采样，分别统计采集 drop、窗口 downsample 和未选中项；模型 score 只是 derived data |
 
-首批应验证遥测洪峰下关键回读和终态仍可查询；关键路径也达到容量上限时，应显式报告缺口，不能显示为空链或成功。未来对同一输入窗口比较规则与模型时，使用经批准且有保留上限的窗口或可复核引用，不要求持久化全部原始遥测。
+取消和撤销必须走预留控制通道；关键记录不得进入可丢 telemetry queue。
+AIC-3 必须验证 telemetry 洪峰时关键 readback 和 terminal query 仍可用。
+关键路径达到容量上限时必须显式报告 gap，不得显示为空链或成功。
+未来比较 rule/model 时，只使用经批准、有保留上限的 window 或可复核
+reference，不要求持久化全部原始 telemetry。
 
 ## 8. 预测与闭环证据
 
@@ -138,78 +196,111 @@ observation -> estimator/prediction -> ActionRequest
             -> error + confirmation + receipt
 ```
 
-`prediction` 是来源 `MODEL/DERIVED`，`readback` 才是物理观测。模型输出
-不覆盖 observation；AffectTag 不解释控制成功。可能已产生副作用且缺乏有效确认时，
-记录 `effect=UNKNOWN`；不得凭 timeout 后的状态估计写为 `CONFIRMED`。
+Prediction 的 source 必须标为 `MODEL/DERIVED`；readback 才是物理观测。
+模型输出不得覆盖 observation；AffectTag 不得解释控制成功。可能已产生
+副作用但缺有效确认时，Broker 记录 `effect=UNKNOWN`；Observability 只
+记录关联 evidence，不得自行改写为 `CONFIRMED`，也不得凭 timeout 后状态
+估计推导完成。
 
 ## 9. 失败、未知与恢复
 
-- 普通事件队列满：按策略丢弃或合并并计数。关键跟踪容量不足时拒绝新增相关动作；已提交动作出现证据缺口时保留对账，不将缺口当成无效果或成功。
-- Audit append 失败：返回明确错误，保留 in-memory fault counter；不得假定
-  写入成功，也不得把观察降级升级为伪造完成。
-- 单个序号/CRC 损坏不得擦除无关页面，查询返回 partial + error。
-- 重启时从可验证 seq/双副本恢复；两副本不一致时该存储域的
-  `recovery_status=UNKNOWN`（不是 ActionReceipt state），不选最宽松。
-- Export/copy 到一半：只保留已验证对象；ActionReceipt 为 `FAILED` 或
-  `CANCELLED`，可能有已发副作用时 `effect=UNKNOWN`。
-- Cancel 只能停止未发送导出；已发数据不可撤回。
-- Clock rollback 将相关窗口质量标为 degraded；不倒推请求 order。
+- 普通 event queue 满时，可以按 policy drop/merge 并计数。关键 tracking
+  容量不足时必须拒绝新增相关 Action；已提交 Action 出现 evidence gap
+  时必须保留对账，不得当作 `effect=NONE` 或成功。
+- Audit append 失败必须返回明确错误并保留 in-memory fault counter；不得
+  假定写入成功，也不得把观测降级伪造成完成。
+- 单个 sequence/CRC 损坏不得擦除无关 page；查询必须返回 partial + error。
+- 重启必须从可验证 sequence 和双副本恢复。副本不一致时，只能把该
+  Observability storage domain 标为 `recovery_status=UNKNOWN`；该值不是
+  Receipt `state`，不得选择最宽松副本。
+- export/copy 中断时只保留已验证对象。关联 Action 由 Broker 写入实际
+  `FAILED` 或 `CANCELLED`；可能已外发且缺确认时使用 `effect=UNKNOWN`。
+- cancel 只能阻止尚未发送的 export；已经外发数据不可撤回，cancel 不得
+  改成“未导出”。
+- clock rollback 只能把窗口
+  [quality](../terminology.md#term-quality) 标为 degraded，不得倒推 request
+  order 或扩张 deadline。
 
 ## 10. 查询、保留与删除
 
-QueryPlane 要求观测/审计/证据/管理的独立 capability。默认输出为摘要和
-引用；模型读取 audit/evidence 必须经过 redaction 和预算。删除按数据域：
+`QueryPlane` 必须对观测、Audit、Evidence 和管理查询分别使用
+[`capability`](../terminology.md#term-capability)、
+[scope](../terminology.md#term-scope) 和 purpose。默认输出只包含摘要和
+reference；模型读取 Audit/Evidence 必须经过 redaction 和
+[budget](../terminology.md#term-budget)。
 
-- Audit 按 owner-approved retention/compaction，不允许 App 单点擦除；
-- Working/Episodic/semantic/procedural memory 使用各自删除与 tombstone；
-- AffectTag 跟随源记录和 consent，删除后不得从 index 复活；
-- Artifact 由引用计数或 GC 政策处理，但 Safety/Fault evidence 受保护；
-- Secret 不进入 observability；只记录操作类别、目的和 digest。
+删除和 retention 必须按数据域执行：
+
+- Audit 按 Owner 批准的 retention/compaction；App 不得单点擦除。
+- Working、Episodic、Semantic 和 Procedural Memory 使用各自 delete policy
+  与 tombstone。
+- AffectTag 跟随父记录和 consent；删除后不得从 index 复活。
+- Artifact 可以按 reference count 或 GC policy 处理，但 Safety/Fault
+  evidence 必须受保护。
+- Secret 不进入 Observability；只可记录操作类别、目的和
+  [digest](../terminology.md#term-digest)。
 
 ## 11. 安全与能力边界
 
-- App 只可写作用于自身的 Event/Metric，不可写 Audit、Evidence signer 或
-  全局 actor。
-- peer event 的 signer/target 必须验证；跨设备 Evidence 不授予本地权限。
-- ExportGuard 限制 destination、data class、redaction、总字节和次数。
-- Affect 记录必须 clamp，不能用于身份、approval、capability 或预算计算。
-- 日志不得包含 private key、token、完整 prompt/响应凭据、未同意原始媒体。
-- 观测平台不读 Safety/Identity 私钥；签名审计采用受限签名接口。
+- App 只能写绑定到自身实例的 Event/Metric，不得写 Audit、Evidence signer
+  或全局 actor。
+- peer event 的 signer、target 和 signature domain 必须验证；跨设备
+  Evidence 不授予本地权限。
+- `ExportGuard` 必须限制 destination、data class、redaction、总字节和次数。
+- Affect/Drive 记录必须 clamp，不得用于 identity、approval、capability 或
+  budget 计算。
+- log 不得包含 private key、token、完整 prompt/response credential 或未经
+  consent 的原始媒体。
+- Observability platform 不得读取 Safety/Identity 私钥；签名 Audit 只能经
+  受限 signer interface。
+- Observation/Audit/Evidence 不得直接调用 App、Tool、I/O、Factory 或
+  Safety 输出；它们只关联投影和证据。
 
 ## 13. 负向测试
 
-- 伪造 actor/principal、request id、设备 id、builder 或 confirmation source；
-- seq 回绕、单槽 CRC、整页/双副本损坏、外来数据、全环擦除；
-- 事件队列 100% 饱和时 Safety/Audit 是否被 telemetry 饿死；
-- 将 `effect=UNKNOWN` 隐藏或渲染为已确认，或把 peer receipt 当成本机完成；
-- readback 缺失/stale/mismatched sample 被标 CONFIRMED；
-- AffectTag 越界、写入权限或出现在 approval/signature 字段；
-- deletion 后索引/semantic retrieval 复活 episodic memory/artifact；
-- export 泄露 Secret/prompt/private path/未同意媒体；取消已发数据仍称回滚。
+负向测试至少验证：
+
+- 伪造 actor/principal、request ID、device ID、builder 或 confirmation source；
+- sequence 回绕、单槽 CRC、整页/双副本 corruption、foreign data、全环擦除；
+- Event queue 100% 饱和时 Safety/Audit/critical Receipt 不被 telemetry 饿死；
+- `effect=UNKNOWN` 被隐藏、渲染为已确认，或 peer Receipt 被当作本机完成；
+- readback 缺失、stale 或 mismatched sample 被标 `CONFIRMED`；
+- AffectTag 越界、写入权限越界或出现在 approval/signature 字段；
+- delete 后 index、semantic retrieval 或 backup 复活 Episodic/Artifact；
+- export 泄露 Secret、prompt、private path 或未经 consent 的媒体；
+- cancel 已外发数据后仍报告 rollback 或 `effect=NONE`；
+- `DeliveryJournal` 或 Storage recovery 改写 Broker Receipt terminal state；
+- Audit/Evidence 缺失被返回为 success-shaped empty chain。
 
 ## 14. 验收指标
 
-- 每项产品 Action 都能从单一 `request_id` 关联 accept、运行、receipt、
-  资源和 effect；关键缺口为可见错误而非空链。
-- Safety/Audit 丢失率按类别测量；关键事件不得进入普通可丢队列。
-- 100% effect=CONFIRMED 记录有匹配 readback 或契约确认来源。
-- Audit 写入与查询权限测试覆盖 App、peer、owner/operator 三类主体。
-- 导出内容通过 Secret/PII 负测；模型上下文只含允许的数据 class。
-- 保留、压实、删除、恢复和跨设备证据验证均有确定性和故障注入用例。
+- 每个产品 Action 都能从单一 `request_id` 关联 Broker accept、运行、
+  Receipt、资源和 effect；关键缺口必须显示为错误而不是空链。
+- Safety/Audit 丢失率必须按类别测量；关键事件进入普通可丢队列的次数为 0。
+- 每个 `effect=CONFIRMED` 的 Action projection 都必须关联匹配 readback
+  或合同认可的 confirmation evidence。
+- Audit 写入和查询权限必须覆盖 App、peer、Owner/operator 和 service。
+- 导出内容必须通过 Secret/PII 负测；模型 context 只包含允许的 data class。
+- retention、compaction、delete、restore 和跨设备 Evidence 验证必须有
+  deterministic/fault-injection 用例。
+- Observability 改写 Receipt terminal state、授予 Action 权限或把缺失记录
+  变成完成的次数为 0。
 
 ## 15. 未决项
 
-1. AIC-3 记录由宿主绑定的主体及父子请求关联。完整跨服务 actor 链与受保护签名格式留待后续批次。
+1. AIC-3 记录由 host 绑定的主体及父子请求关联；完整跨服务 actor 链与
+   受保护签名格式留待后续批次。
 2. Zephyr 事件与审计容量、采样和保留参数。
 3. Evidence Graph schema、SLSA/in-toto/CycloneDX 投影和对象后端。
 4. 跨设备证据信任、撤销、时钟证据和 signer 身份。
-5. Memory、Artifact、Audit 各数据域的删除/合并/加密策略。
-6. Full profile 日志外发、PII/媒体脱敏与 owner 导出工具。
+5. Memory、Artifact、Audit 各数据域的删除、合并和加密策略。
+6. Full profile 日志外发、PII/媒体脱敏与 Owner 导出工具。
 
 ## 16. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
+| 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

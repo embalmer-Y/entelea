@@ -1,16 +1,40 @@
-# LLD：预测性具身 I/O、制造工作单与受控复制
+# 低层设计（LLD）：预测性具身 I/O、制造工作单与受控复制
+
+> 本文遵循[术语与文档写作规范](../terminology.md)。
+> Physical I/O 是面向传感器、执行器、校准、workcell 和有限复制的
+> [domain capability](../terminology.md#term-domain-capability)（领域能力）。
+> [Receipt](../terminology.md#term-receipt) 的
+> [`state`](../terminology.md#term-receipt-state)、
+> [`result`](../terminology.md#term-receipt-result) 和
+> [`effect`](../terminology.md#term-receipt-effect) 是三类不同事实；
+> [API](../terminology.md#term-api)（应用编程接口）、字段和枚举值保留
+> 稳定英文写法。
 
 ## 1. 责任、范围与权威
 
-Physical I/O 定义传感器、执行器、新硬件模块、校准、试用、制造 workcell 和
-远期复制的控制合同。本文把数字设计与已授权物理动作明确分开；当前只允许
-设计、仿真、合同与负测，不授权制造、烧录、组装、硬件操作或复制。
+Physical I/O 定义传感器、执行器、新硬件模块、校准、试用、制造 workcell
+和远期复制的控制合同。本文必须区分数字设计、独立验证和已授权物理动作。
+当前批次只定义设计、仿真、合同和负测试，不授权制造、烧录、组装、硬件
+操作或复制。
 
-AI Core/模型只生成预测、计划和 Action proposal。Action Broker 判权并分配
-预算；Actuation/Safety Gateway 才能限幅、互锁并提交真实输出。物理 workcell
-只执行独立 permit 指定的动作，数字 candidate/Factory job 没有自动执行权。
+[AI Core](../terminology.md#term-ai-core) 和模型只生成
+[Prediction](../terminology.md#term-prediction)、计划和
+[`ActionCandidate`](../terminology.md#term-action-candidate)；
+[Action Broker](../terminology.md#term-action-broker)（受控动作准入器）才
+验证身份、能力、预算和审批；独立
+[Safety Plane](../terminology.md#term-safety-plane)（独立安全平面）才可
+通过受控
+[gateway](../terminology.md#term-gateway)（受控外部边界入口）限幅、互锁
+并提交真实输出。
 
-## 2. 脑式三环与 Action 主线
+物理 workcell 只执行独立
+[permit](../terminology.md#term-permit)（单次执行资格）指定的动作。
+Factory 数字 candidate 和 `FactoryJob` 不具有自动物理执行权。
+候选只有转换成
+[`ActionRequestV1`](../terminology.md#term-action-request)（版本化动作请求）
+并由 Broker 准入，才能进入物理执行路径。
+
+## 2. 控制环与 Action 主线
 
 ```text
 Fast sensorimotor loop:
@@ -24,32 +48,46 @@ Safety loop:
   limit/interlock/estop -> force safe -> halt
 ```
 
-三环只在 Action Broker/Safety Plane 相交：
+三条控制路径只在 Action Broker 与 Safety Plane 的已定义边界相交：
 
 ```text
-AI Core fast | slow -> ActionRequest + prediction
-                    -> local capability/policy/budget
-                    -> SafetyGate -> physical adapter
-                    -> observation/receipt -> Working State/Memory
+AI Core Fast Loop / Slow Loop
+        -> ActionRequestV1 + Prediction
+        -> principal / capability / policy / budget
+        -> Safety preflight
+        -> Physical Adapter / gateway commit
+        -> feedback / readback / evidence
+        -> ActionReceiptV1 + bounded state projection
 ```
 
-Global Working State/attention 发布 state estimate 和控制窗口；不能变成
-直接驱动接口。Affect 是 valence/arousal/homeostatic relevance 的有界调制，
-不能关闭限幅、提高能量、批准 L4/L5 或改变 identity。
+[Fast Loop](../terminology.md#term-fast-loop)（快环）只提交候选或预先批准
+的固定控制意图；[Slow Loop](../terminology.md#term-slow-loop)（慢环）只
+异步生成计划与预测。两者都不得旁过 Broker。
+
+[Global Cognitive Workspace](../terminology.md#term-global-workspace) 和
+[attention metadata](../terminology.md#term-attention-metadata) 只发布状态
+摘要和控制窗口，不能变成直接驱动接口。
+[Affect/Drive](../terminology.md#term-affect) 只提供有界调制，不得关闭
+限幅、提高能量、批准 `L4/L5` 或改变
+[identity](../terminology.md#term-identity)。
 
 ## 3. 组件
 
 | 组件 | 责任 |
 | --- | --- |
-| Sensor/Estimator | sample、unit、state/uncertainty、stale/fault |
-| ForwardModel | 在 bounded horizon 预测状态和 actuator effect |
-| ActionTranslator | 意图转 channel/value/trajectory，不授权 |
-| Actuation/Safety Gateway | 唯一 adapter、limit/interlock/readback/estop |
-| CalibrationManager | 模型校准、证书、有效期与回滚 |
-| CapabilityRegistry | module descriptor、health、safe envelope |
-| WorkcellAdapter | permit-bound queue/arm/execute/stop/receipt |
-| PhysicalEvidence | readback、measurement、lineage、operator |
-| ReplicationGuard | 唯一 identity、数量/资源/时间上限 |
+| `Sensor/Estimator` | sample、unit、state、uncertainty、stale/fault |
+| `ForwardModel` | 在 bounded horizon 预测状态和 actuator effect |
+| `ActionTranslator` | 将已准入意图转换为 channel、value 或 trajectory；不授权 |
+| `Actuation/Safety Gateway` | 唯一平台提交路径、limit、interlock、readback、e-stop |
+| `CalibrationManager` | 模型校准、证书、有效期与回滚 |
+| `CapabilityRegistry` | module descriptor、health 和 safe envelope 的已验证摘要 |
+| `WorkcellAdapter` | permit 绑定的 queue、arm、execute、stop 和证据回传 |
+| `PhysicalEvidence` | readback、measurement、lineage 和 operator 记录 |
+| `ReplicationGuard` | 唯一 identity、数量、资源和时间上限 |
+
+组件名是逻辑职责，不表示独立进程或服务。`CapabilityRegistry` 只提供
+平台真实能力和健康状态；它不能自行授予
+[`capability`](../terminology.md#term-capability)。
 
 ## 4. 传感器与动作数据类型
 
@@ -85,25 +123,61 @@ PhysicalReceipt
   stop_confirmation, material/tool/instance lineage
 ```
 
-未知 timestamp/unit/uncertainty/calibration 必须显式表示，不能补 0 或当前墙钟。
+[`Observation`](../terminology.md#term-observation)、
+[`StateEstimate`](../terminology.md#term-state-estimate) 和
+[`Prediction`](../terminology.md#term-prediction) 是
+[Sensorimotor](../terminology.md#term-sensorimotor) 数据的物理平台投影；
+其 source、channel、时基、unit、
+[quality](../terminology.md#term-quality)、uncertainty 和有效期语义仍由
+[Sensorimotor LLD](sensorimotor.md) 拥有。
+
+`PhysicalAction` 是 Broker 已准入请求到 Physical I/O Adapter 的受限投影，
+不是另一个 `ActionRequestV1`，也不是 permit。`PhysicalReceipt` 是 gateway、
+driver、workcell 和 readback 证据返回给 Broker 的投影，不拥有独立 Receipt
+权威；其中的 `state`、`result` 和 `effect` 必须与关联的
+[`ActionReceiptV1`](../terminology.md#term-receipt) 使用相同语义。
+
+未知 timestamp、unit、uncertainty 或 calibration 必须显式表示，不得补 `0`、
+当前墙钟或其他伪造值。
 
 ## 5. 闭环序列
 
-1. SensorGateway 验证 sample/source/channel/epoch。
-2. Estimator 生成带 uncertainty 的 state snapshot；stale/conflict 可见。
-3. ForwardModel 按模型版本预测下一个安全窗和预期 observation。
-4. AI Core 快/慢环形成候选动作；不读取 raw driver/key。
-5. Broker 验证 level、permit、capability、resource、target 和 confirmation ref。
-6. Safety preflight 检查 state/interlock/range/slew/energy/time/clock。
-7. Actuation Gateway 原子提交并记录 command/revision。
-8. 在冻结观测窗收集 fresh readback、设备测量与 operator/workcell record。
-9. Safety/adapter 提供物理效果的确认依据，Broker 按 Action/Receipt 合同记录 `NONE / CONFIRMED / UNKNOWN`。
-10. 回读与终态关联到观测证据；预测误差、状态摘要等可另行投影到 Working State/Memory。
+1. `Sensor/Estimator` 验证
+   [`SensorSample`](../terminology.md#term-sensor-sample) 的 source、
+   channel 和 epoch。
+2. Estimator 生成带
+   [uncertainty](../terminology.md#term-uncertainty) 的
+   [`StateEstimate`](../terminology.md#term-state-estimate)；stale 和
+   conflict 必须可见。
+3. `ForwardModel` 按模型版本预测下一个安全窗和预期
+   [feedback](../terminology.md#term-feedback)。
+4. Fast Loop 或 Slow Loop 形成
+   [`ActionIntent`](../terminology.md#term-action-intent)；AI Core 不得读取
+   raw driver 或 key。
+5. Broker 验证
+   [`principal`](../terminology.md#term-principal)（可信执行主体）、
+   [action level](../terminology.md#term-action-level)、permit、
+   capability、[policy](../terminology.md#term-policy)、
+   [budget](../terminology.md#term-budget)、target 和确认引用。
+6. Safety preflight 检查 state、interlock、range、slew、energy、time 和 clock。
+7. Actuation/Safety Gateway 在提交边界记录 command 和 revision，并按
+   Safety Plane 合同提交。
+8. Gateway 在冻结观测窗收集 fresh
+   [readback](../terminology.md#term-readback)、设备测量和
+   operator/workcell 记录。
+9. Safety 和 Adapter 提供可关联的
+   [evidence](../terminology.md#term-evidence)。Broker 独立写入
+   `ActionReceiptV1.effect=NONE|CONFIRMED|UNKNOWN`。
+10. readback 与 Receipt 关联到 request_id；prediction error、状态摘要可以
+    另行投影到 Workspace 和 Memory，但不得改写 Receipt 语义。
 
-没有 fresh readback 或独立契约确认时不报 CONFIRMED。模型预测与真实测量
-必须分字段存储。[模块化反馈链路](sensorimotor.md#51-模块化反馈与注意力)中，实际输出
-提交与可信回读构成可独立验证的路径；控制器输出锁存值、App 自报结果和
-注意力排序都不能作为独立物理回读。注意力不可延迟 L0 保护或改写效应证据。
+没有 fresh readback 或合同认可的独立确认时，Broker 不得写
+`effect=CONFIRMED`。Prediction 与真实测量必须分字段保存。
+[Sensorimotor 模块化反馈链路](sensorimotor.md#51-模块化反馈与注意力)
+中的真实提交与可信 readback 构成可独立验证的路径；控制器输出锁存值、
+[App](../terminology.md#term-app) 自报结果、网络 ACK 和注意力排序都不能
+单独作为独立物理 readback。
+Attention 不得延迟 L0 保护或改写效果 evidence。
 
 ## 6. I/O 模块生命周期
 
@@ -115,17 +189,25 @@ REQUIREMENT -> DIGITAL_DESIGN -> VERIFIED_ARTIFACT
 -> DEGRADED -> RETIRED/REVOKED
 ```
 
-模块 descriptor 至少包含：
+模块 descriptor 只声明接口、需求、资源和安全 envelope。它至少包含：
 
 - mechanical/electrical interface、power、thermal 和 connector；
-- protocol/driver/firmware digest、architecture、BOM 与 origin；
+- protocol、driver、firmware
+  [digest](../terminology.md#term-digest)、architecture、BOM 与 origin；
 - max output/rate/energy、safe state、interlock/e-stop；
 - sensor unit/range/uncertainty/readback 与 calibration trace。
 
-数字设计完成只到 VERIFIED_ARTIFACT；制造/安装需新的 permit，注册 capability
-前不得暴露可写 channel。
+descriptor 和 [manifest](../terminology.md#term-manifest) 只表明模块声明的
+能力、约束和版本，不授予
+capability。数字设计完成只到 `VERIFIED_ARTIFACT`；制造或安装仍须新的
+permit。模块注册 capability 前不得暴露可写 channel。
 
 ## 7. Work Permit 与安全工作单
+
+`WorkPermit` 是以下动作中
+[permit](../terminology.md#term-permit) 数据的结构化载体。permit 绑定一次
+具体目标、[Artifact](../terminology.md#term-artifact)、参数、时段、
+stop policy 和数量/能量上限，不表示动作已经提交或成功。
 
 ```text
 WorkPermit
@@ -138,48 +220,77 @@ WorkPermit
   stop_policy, audit/evidence policy
 ```
 
-每次 workcell action 绑定 permit digest、workcell identity、artifact digest 和
-当前 revocation epoch。arm/execute/stop 分步，permit 过期/撤销/数量耗尽或
-交互状态变化立即 fail-closed。operator/owner approval 不能从模型或 peer 消息
-自造。
+每次 workcell Action 必须绑定 permit digest、workcell
+[identity](../terminology.md#term-identity)、Artifact digest 和当前
+revocation epoch。arm、execute 和 stop 必须分步提交。permit 过期、撤销、
+数量耗尽或交互状态变化时必须
+[fail-closed](../terminology.md#term-fail-closed)。
+
+operator 或 [Owner](../terminology.md#term-owner) approval 不得由模型、
+[peer](../terminology.md#term-peer)、Artifact 文本或自报 identity 生成。
+[approval reference](../terminology.md#term-approval-reference) 必须指向
+独立、已验证的确认过程。
 
 ## 8. 时序、优先级与实时约束
 
 | 路径 | 语义 |
 | --- | --- |
-| Estimation/control fast | 周期/抖动/overrun 有界，最小动态分配 |
-| Model/planning slow | 异步，可取消，不阻塞 e-stop |
-| Safety/estop | 独立最高优先级，直达 safe output/halt |
-| Workcell | 阶段 deadline、arming window、独立 stop |
+| Estimation/control Fast Loop | 周期、抖动和 overrun 有界，最小动态分配 |
+| Model/planning Slow Loop | 异步、可取消，不阻塞 e-stop |
+| Safety/e-stop | 独立最高优先级，直达 safe output/halt |
+| Workcell | 阶段 deadline、arming window 和独立 stop |
 
-目标产品必须确认各传感器新鲜度、执行器 slew/jerk、最大能量、停止距离、
-workcell arm/stop 时限和控制并发。本文只定义机制，不假定数值。
-Attention 不能延迟 Safety；模型慢时 fast loop 进入已审批 fallback 或安全停。
+目标产品必须确认各传感器
+[freshness](../terminology.md#term-freshness)、执行器 slew/jerk、最大能量、
+停止距离、workcell arm/stop 时限和控制并发。本文只定义机制，不假定数值。
+
+Attention 不得延迟 Safety；Slow Loop 延迟时，Fast Loop 只能进入已批准
+fallback 或安全停止。
 
 ## 9. 失败、取消与未知效果
 
-- sample missing/conflict/stale：拒绝未被批准 fallback 的动作，标 estimator
-  degraded。
-- driver/actuator failure：根据 Safety contract 进入 channel fault/halt；
-  Receipt 进入 `FAILED` 等实际终态；已经提交但效果不明时 `effect=UNKNOWN`，
-  只有真实控制器/readback 可给出 `effect=CONFIRMED`。
-- action cancel before arm/commit：CANCELLED/effect=NONE。
-- cancel after burn/motion/power/assembly：停止新工作并等待 stop/readback，
-  Receipt 可为 `CANCELLED`/`FAILED`，effect 默认为 `UNKNOWN`。
-- workcell 断链/结果丢失：冻结 permit slot，不能自动重放非幂等动作。
-- partial assembly/burn：禁止按单纯 receipt 重试；先人工/独立测量识别状态。
-- identity provisioning 中断：新实例为 quarantined/unknown，不注册为可用设备。
+Physical I/O 领域状态和 `ActionReceiptV1` 是不同状态机：
+
+- sample missing、conflict 或 stale：必须拒绝未获批准 fallback 的新动作，
+  并将 estimator 标为 degraded；不得伪造有效估计。
+- driver 或 actuator failure：按 Safety 合同进入 channel fault/halt；关联
+  Receipt 进入实际终态。已提交但效果不明时只能写
+  `effect=UNKNOWN`；只有真实控制器 readback 或独立合同可写
+  `effect=CONFIRMED`。
+- arm/commit 前取消：Receipt 的 `state=CANCELLED`、
+  `result=ENTELEA_E_CANCELLED`、`effect=NONE`；`NONE` 仍须有独立未提交
+  或无副作用 evidence。
+- burn、motion、power 或 assembly 提交后取消：先停止新工作并等待
+  stop/readback；Receipt 为 `CANCELLED` 或 `FAILED`，其 `result` 由实际
+  结算确定，`effect` 在没有有效确认时为 `UNKNOWN`。
+- workcell 断链或结果丢失：冻结 permit slot，并不得自动重放
+  [非幂等](../terminology.md#term-idempotency) Action。
+- partial assembly/burn：不得仅凭 Receipt 重试；必须先由人工或独立测量
+  识别真实状态。
+- identity provisioning 中断：新实例的 Physical I/O 领域状态可以标为
+  quarantined/unknown，但该值不是 Receipt `state`，且不得注册为可用设备。
+
+`UNKNOWN` 只可表示 Receipt `effect` 的证据不足。它不表示 Action 未执行、
+执行成功或允许重试。
 
 ## 10. 记忆、学习与调整
 
-Procedural Memory 可保存操作步骤及已批准参数的版本引用。Episodic/Semantic
-Memory 按同意范围保存样本、故障与环境变化。AffectTag 只调节检索与重试策略。
-预测误差可触发 calibration proposal，但不能由模型直接修改安全 envelope。
+Procedural Memory 可以保存操作步骤和已批准参数的版本引用。Episodic/
+Semantic Memory 必须按 consent 保存样本、故障和环境变化。AffectTag 只调节
+检索或已获准动作的有限等待，不得改变 permit、capability、安全 envelope
+或重试资格。
 
-校准更新采用 candidate -> independent measure -> bounded trial -> promote，
-包含 rollback 及撤销；删除 experience/affect 后派生索引不可复活原始数据。
-Audit/evidence 的物理确认、permit 和 instance lineage 不与 episodic memory
-共享删除权限。
+prediction error 可以触发 calibration proposal，但模型不得直接修改安全
+envelope。校准更新必须采用：
+
+```text
+candidate -> independent measure -> bounded trial
+          -> promotion/rollback decision
+```
+
+删除 experience 或 Affect 数据时，派生索引不得复活原始数据。物理确认、
+permit 和 instance lineage 所属的 Audit/evidence 具有独立保留和删除策略，
+不得与 episodic memory 共用删除权限。
 
 ## 11. 数字候选与物理工作的边界
 
@@ -190,51 +301,81 @@ Audit/evidence 的物理确认、permit 和 instance lineage 不与 episodic mem
 | E3/E4 physical | 已验证 WorkOrder/permit-bound test | 自主产线/改安全 |
 | E5 bounded replication | 唯一身份、有限数量候选 | key clone/无限复制 |
 
-Factory 生成的 artifact digest 是 WorkOrder 输入，不是 physical authority。
-Workcell endpoint 不接受 peer/Factory 的通用网络 request，只接受本地已授权
-broker adapter。
+上述阶段描述边界，不表示阶段已经获批或实现。Factory 生成的 Artifact
+digest 只是 WorkOrder 输入，不是 physical authority。workcell endpoint
+不得接受 peer 或 Factory 的通用网络 request；它只接收本地 Action Broker
+已准入且经 Safety preflight 的受限 Adapter 调用。
+
+E3–E5 的真实烧录、装配、测试、复制和身份注入仍须独立许可、workcell
+互锁、真实停止面和本轮之外的所有者授权。
 
 ## 12. 安全与能力边界
 
-- AI Core/App/Factory/Zenoh 不能直接读写 GPIO、driver、toolcell 或 e-stop。
-- production driver write 只来自 Safety commit；诊断镜像须独立 target 标记。
-- identity 私钥只在设备安全域生成，子设备不得复制 parent/root key。
-- WorkPermit 由 owner/operator/安全策略发行，不能被 affect、attention、模型
-  或 Artifact 文本修改。
-- sensor/motor module 不继承 bus/host 的全权；registration 描述有限 instance。
-- camera/audio/storage 采集、保存、外发和 model use 分四个 capability。
+- AI Core、App、Factory 和 Zenoh 不得直接读写 GPIO、driver、toolcell 或
+  e-stop。
+- production driver write 只能来自 Safety commit；诊断镜像必须使用独立
+  target 标记，不得与真实 target 共用接口。
+- identity 私钥必须只在设备安全域生成；子设备不得复制 parent/root key、
+  [trust root](../terminology.md#term-trust-root) 或安全启动根。
+- `WorkPermit` 由 Owner、operator 和安全
+  [`policy`](../terminology.md#term-policy)（稳定规则）发行；模型、
+  Affect/Drive、attention metadata、peer 或 Artifact 文本不得修改它。
+- sensor/motor module 不继承 bus/host 的全权；registration 只描述有界
+  instance、channel 和 safe envelope。
+- camera、audio、storage 的采集、保存、外发和 model use 必须使用独立
+  capability。
+- App、peer 或模型自报的 ID 不得升格为 `principal`。
+- 任何 capability、permit 或 Artifact digest 都不能替代 Safety Plane 对
+  output、e-stop、数量、能量和物理区域的最终检查。
 
 ## 14. 负向测试
 
 - stale/mis-timestamped sample、sensor conflict、unit/channel/calibration mismatch；
-- prediction/attention/affect 扩展 actuator range、energy、trajectory 或 fallback；
+- Prediction、attention metadata 或 Affect/Drive 扩展 actuator range、energy、
+  trajectory 或 fallback；
 - peer/Factory/Artifact 直接调用 workcell、driver 或修改 permit/identity；
 - expired/revoked/exhausted permit、wrong workcell/target/artifact/recipe；
 - e-stop 与 commit/ramp/arm 同时发生、readback missing/mismatched；
-- burn/assembly 中断与 `effect=UNKNOWN` 后重放；cancel 后 endpoint 仍运行；
+- burn/assembly 中断且 `effect=UNKNOWN` 后自动重放；cancel 后 endpoint
+  仍运行；
 - duplicate child key/instance id、parent private key copy、未登记设备；
-- calibration/driver update 的 unsafe trial、rollback failure、capability leak。
+- calibration/driver update 的 unsafe trial、rollback failure、capability leak；
+- 将 `UNKNOWN` 写入 Receipt `state`，或把 driver 函数返回值直接写为
+  `effect=CONFIRMED`；
+- `PhysicalReceipt` 修改 `ActionReceiptV1` 终态，或只凭 Prediction 判定
+  物理效果成功；
+- 非幂等 Action 在 `effect=UNKNOWN` 时自动重试；
+- permit 过期、撤销、数量耗尽或 target/digest mismatch 后仍执行。
 
 ## 15. 验收指标
 
-- 100% 产品 actuating write 走 Safety commit，diagnostic/real target 明确分离。
-- `CONFIRMED` physical effects 均有新鲜 readback/独立工作单 Receipt。
-- permit expire/revoke/quantity/energy/target mismatch 接受率为 0。
-- stop/estop 时效、控制抖动、预测窗口和 readback 容忍在真实负载冻结。
-- replication 每实例 identity unique；parent key/safety root copy 次数为 0。
-- unknown non-idempotent 自动重试为 0；本阶段不执行真实 acceptance call。
+- 100% 产品 actuating write 经过 Safety commit；diagnostic/real target
+  必须明确分离。
+- 每个 `effect=CONFIRMED` 的物理 Action 都有有效时窗、来源和 request
+  关联的 fresh readback，或合同明确认可的独立工作单证据。
+- permit 过期、撤销、数量或 energy 超限、target/Artifact mismatch 的接受
+  数为 0。
+- stop/e-stop 时效、控制抖动、Prediction 窗口和 readback tolerance 必须
+  在真实负载定标并由 Owner 确认；本文不预先声明数值。
+- replication 每个实例 identity unique；parent key、safety root 或 trust
+  root 复制次数为 0。
+- `effect=UNKNOWN` 的非幂等 Action 自动重试次数为 0。
+- 本阶段只进行设计与负测试，不执行真实制造、烧录、装配、硬件操作或
+  复制验收。
 
 ## 16. 未决项
 
 1. 首个代表 I/O 模块、传感器/执行器、电气/机械接口与独立 e-stop。
-2. state estimator/model、uncertainty/freshness/tolerance 契约。
+2. state estimator/model、uncertainty/freshness/tolerance 合同。
 3. workcell 产品、网络、arming、operator、认证与停止体系。
-4. 平台阈值/测量及 calibration/E4-E5 permit/identity/数量/费用/撤销。
+4. 平台阈值、测量方法以及 calibration、E4–E5 permit、identity、数量、
+   费用和撤销合同。
 
 ## 17. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
+| 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

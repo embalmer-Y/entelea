@@ -1,25 +1,63 @@
-# LLD：App Manager 与受限运行时
+# 低层设计（LLD）：App Manager 与受限运行时
 
-> 2026-12-03 已确认 AIC-3 的共享数据模型、调用与生命周期方案及平台映射。文中的 C 接口是源级设计，不是已发布 ABI；字段编号、缓冲区大小等随实现固定并由合同测试保护。
+> 本文遵循[术语与文档写作规范](../terminology.md)。
+> [App](../terminology.md#term-app)（受管软件单元）的
+> [manifest](../terminology.md#term-manifest)、
+> [Operation](../terminology.md#term-operation)（可调用操作）、实例生命周期
+> 和调用关联由 App Manager 拥有；版本资格由
+> [更新/交付](update-delivery.md)拥有，授权与 Receipt 由
+> [Action Broker](../terminology.md#term-action-broker) 拥有。
+> [Receipt](../terminology.md#term-receipt) 的
+> [`state`](../terminology.md#term-receipt-state)、
+> [`result`](../terminology.md#term-receipt-result) 和
+> [`effect`](../terminology.md#term-receipt-effect) 是三类不同事实。
+> 2026-12-03 已确认
+> [Architecture Increment](../terminology.md#term-aic) 3（AIC-3）的共享
+> 数据模型、调用、生命周期和平台映射。
+> 本文 C 接口是源级设计，不是已发布
+> [C ABI](../terminology.md#term-c-abi)；字段编号、容量和编码由实现合同
+> 固定并由测试保护。
 
 ## 1. 责任与权威
 
-App Manager 负责受管 App 的实例启动、停止、健康检查和恢复。运行方式
-由平台适配器提供，可包括固定原生服务、Wasm、Lua、隔离进程和容器。
-首批验证范围见 [HLD 的 AIC-3](../hld.md#aic-3-首批平台与运行时验证)。
+App Manager 拥有以下权威：
 
-AI Core 通过 Action Broker 请求管理 App 或调用 App 暴露的操作。安装、
-授权、晋升与执行均由可信策略裁决。
+- App manifest 和已验证 Operation 目录的共享视图；
+- App 实例启动、就绪、停止、健康、崩溃和恢复状态；
+- 版本引用、实例 [generation](../terminology.md#term-generation)、请求关联
+  和运行时证据的组织；
+- 公共管理 API、平台运行时端口与实例容量规则。
+
+运行时隔离由
+[platform adapter](../terminology.md#term-platform-adapter)（平台适配器）
+实现，可以使用固定原生服务、Wasm、Lua、隔离进程或容器。适配器只实现
+`AppRuntimeOps` 和平台 [evidence](../terminology.md#term-evidence)，不重新
+定义 App lifecycle。
+
+交付服务拥有版本验证、candidate、trial、stable、rollback 和撤销资格。
+Broker 拥有 [`principal`](../terminology.md#term-principal)、
+[`capability`](../terminology.md#term-capability)、
+[`budget`](../terminology.md#term-budget)、审批、
+[Action](../terminology.md#term-action) 调度和 Receipt。
+[AI Core](../terminology.md#term-ai-core) 只能请求管理 App 或调用 App
+提供的 Operation，不能直接创建实例、授予权限或宣布晋升。
+
+首批验证范围见 [HLD 的 AIC-3](../hld.md#aic-3-首批平台与运行时验证)。
 
 ## 2. App 的运行与接口
 
-App 是拥有身份、依赖、资源和数据域的受管软件单元。它可以独立提供
-业务功能，并按需声明零个或多个供 AI Core 调用的操作。同一个 App
-可以在自行运行时发布状态和事件，同时响应操作调用。
+App 是拥有 [identity](../terminology.md#term-identity)、依赖、资源和数据域的
+受管软件单元。它不等同于进程；同一
+App 可以由进程、Wasm、Lua 或其他运行时承载。它可以独立提供业务功能，并
+按需声明零个或多个 Operation。
 
-App 分别声明启动方式、可调用操作、可发布事件和它需要的宿主接口。`Operation`
-指 App 向 AI Core 提供的单项接口。`Capability` 用于描述和约束相关资源访问，
-调用授权由 Broker 裁决。启动方式或操作声明本身均不授予权限。
+App 分别声明启动方式、Operation、事件和所需
+[host](../terminology.md#term-host) 接口。
+[`manifest`](../terminology.md#term-manifest) 是这些需求和约束的结构化
+声明；声明本身不授予 capability、
+[permit](../terminology.md#term-permit) 或执行权。Broker 必须将 manifest、
+交付资格、设备
+[`policy`](../terminology.md#term-policy) 和运行时健康交集后，才可准入调用。
 
 ```mermaid
 flowchart LR
@@ -37,48 +75,65 @@ flowchart LR
 公共类型、校验和生命周期逻辑由各平台共同编译。
 [HLD 目标目录](../hld.md#19-目标目录)中的 `framework/system/app/` 承载平台无关的
 App Manager，`framework/common/` 实现 [Common 公共基础合同](common.md)。
-App Manager 使用 Common 的结果码、instant/digest 表示、编码和缓冲所有权规则，
-但 App manifest、生命周期、权限和运行时语义仍由本文拥有。管理 API 通过
-Common 时钟接口注入时基，以便测试超时与恢复。`platform/linux/` 和
-`platform/zephyr/` 实现各自的
-启动、隔离、消息编码、运行时调度和资源回收。产品装配按平台选入所需后端。
+App Manager 使用 Common 的结果码、
+[instant](../terminology.md#term-instant)、
+[digest](../terminology.md#term-digest)、
+[schema](../terminology.md#term-schema) 和缓冲所有权规则，但不继承平台
+执行状态或 Receipt 语义。管理 API 通过 Common 时钟接口注入时基，以便测试
+deadline 与恢复。
+
+`platform/linux/` 和 `platform/zephyr/` 只实现各自的启动、隔离、消息编码、
+运行时调度和资源回收。平台 Adapter 的状态和证据进入 App Manager 的实例
+事实或 Broker 的执行证据，但不得修改公共 lifecycle。
 
 ## 3. 共享数据模型
 
-Linux 和 Zephyr 共用一套 C 源级类型与校验规则。内存中的 C 结构体、平台
-函数表和序列化协议各自版本化。跨进程、宿主与来宾、持久记录均通过显式编码
-投影，字段大小、长度、字节序和兼容规则由各自格式定义，并遵循
+Linux 和 Zephyr 共用一套 C 源级类型与校验规则。内存中的 C `struct`、平台
+函数表和序列化协议各自版本化。跨进程、host/guest 和持久记录边界必须通过
+显式 [schema](../terminology.md#term-schema) 与
+[serialization](../terminology.md#term-serialization) 投影；字段大小、长度、
+字节序和兼容规则由各自格式定义，并遵循
 [Common schema、序列化与版本规则](common.md#7-schema序列化与版本投影)。
 
 | 对象 | 最小字段 | 权威来源 |
 | --- | --- | --- |
-| `AppVersionRef` | `app_id`、`version`、`package_digest` | 交付服务验证的包记录。版本号与摘要共同固定实际载荷 |
-| `AppManifest` | `schema_version`、目标平台和架构、`runtime_kind`、`entry_ref`、启动策略、依赖和健康判据、资源上限、宿主能力需求、操作表、事件表 | 经验证的版本声明。`entry_ref` 由适配器解释为包内启动入口 |
-| `AppOperationDecl` | 稳定 `operation_id`、`interface_version`、`description`、输入/输出 schema、长度上限、时限、消耗上限、副作用类别、调用者所需的能力集合 | 嵌入 `AppManifest`。Broker 还须校验已批准策略与执行约束 |
-| `AppEventDecl` | `event_id`、schema、最大长度和速率、数据类别 | 嵌入 `AppManifest`。来源身份和系统优先级由宿主给出 |
-| `AppInstanceRef` | `manager_epoch`、`slot`、`generation` | App Manager 分配。同槽重新启动产生新代际 |
-| `AppInstanceRecord` | 版本引用、实例引用、运行状态、健康及其有效期、授权代次、资源预留、私有运行时句柄 | App Manager 根据可信运行时证据维护 |
-| `AppInvocation` | `request_id`、版本与实例引用、操作 ID 和接口版本、参数摘要/有界载荷、deadline | Broker 准入后形成的本地快照。授权与预算保存在 Broker 的请求记录中 |
+| `AppVersionRef` | `app_id`、`version`、`package_digest` | 交付服务验证的包记录；版本号与 digest 共同固定实际载荷 |
+| `AppManifest` | `schema_version`、目标平台/架构、`runtime_kind`、`entry_ref`、启动策略、依赖/健康、资源上限、host 需求、Operation/Event 表 | App Manager 解释的已验证声明；`entry_ref` 由 Adapter 映射到包内入口 |
+| `AppOperationDecl` | 稳定 `operation_id`、`interface_version`、`description`、输入/输出 schema、长度/时限/消耗上限、副作用类别、调用者 capability 集合 | 嵌入 `AppManifest`；声明不授予权限，Broker 仍复查 policy 和执行约束 |
+| `AppEventDecl` | `event_id`、schema、最大长度/速率、data class | 嵌入 `AppManifest`；来源 identity 和优先级由可信 host 给出 |
+| `AppInstanceRef` | `manager_epoch`、`slot`、`generation` | App Manager 分配；同槽重新启动产生新 generation |
+| `AppInstanceRecord` | 版本、实例、运行状态、健康/有效期、grant revision、资源预留、私有 runtime handle | App Manager 根据可信运行时 evidence 维护 |
+| `AppInvocation` | `request_id`、版本/实例/Operation 引用、参数 digest 或有界载荷、[deadline](../terminology.md#term-deadline) | Broker 准入后形成的本地快照；授权和 budget 留在 Broker 请求记录 |
 
-操作身份为 `app_id + operation_id + 接口版本`。操作 ID 在同一 App 内保持稳定，删除后不复用。
-不兼容变更提升接口主版本。首批要求接口版本与输入/输出 schema 引用精确匹配，
-不做隐式转换。App 声明的
-资源及能力需求用于校验和路由，最终授予量来自签名与试用约束、设备策略和宿主
-可用能力。整包摘要由交付服务计算并放在版本引用中，包内 manifest 引用载荷
-摘要。操作声明、事件声明和宿主接口需求须由签名覆盖，或由可信装配清单与载荷摘要
-绑定。AIC-3 可用受信测试装配配置声明和校验测试载荷；没有验证过的声明就不暴露操作。
-生产包格式由后续交付批次定义，不引入旧格式兼容层。
+Operation 身份为 `app_id + operation_id + 接口版本`。Operation ID 在同一
+App 内必须保持稳定，删除后不得复用。不兼容变更必须提升接口主版本。
+首批要求接口版本与输入/输出 schema 引用精确匹配，不做隐式转换。
+
+App 声明的资源与 host 能力需求只用于验证和路由。最终授权来自已验证包、
+trial/stable 资格、设备 policy、host 可用约束和本次
+[scope](../terminology.md#term-scope)/capability 交集。
+整包 digest 由 Update/Delivery 计算并放入版本引用；包内 manifest 必须绑定
+载荷 digest。Operation、Event 和 host 接口声明必须由签名覆盖，或由可信
+装配清单与载荷 digest 绑定。
+
+AIC-3 可以使用受信测试装配配置声明和校验测试载荷；没有验证过的声明不得
+暴露 Operation。生产包格式由后续交付批次定义，不引入旧格式兼容层。
 
 `description` 是面向 AI Core 的简短 UTF-8 操作说明，列出用途、适用场景和重要
 副作用。新清单的每项操作必填，长度为 1 至 256 个 UTF-8 字节；可信装配补充声明也遵循
 此规则。`description_len` 不含终止符，宿主拒绝缺失、空值、非法 UTF-8 或超长声明。
-说明与操作声明一起绑定到已验证的版本。AI Core 将说明作为 App 提供的参考数据。
-参数和返回值以 schema 为准，权限由 Broker 裁决。
+说明与 Operation 声明一起绑定到已验证版本。AI Core 只能将它作为 App 提供
+的参考数据；参数和返回值以 schema 为准，权限仍由 Broker 裁决。
 例如，`set_output` 可描述为「设置测试通道的目标状态。实际输出以独立回读为准。」
 
-以下 C 类型展示宿主侧接口形状；示例头文件和结果类型随新公共合同实现，目前不提供头文件。操作说明用于发现，数字 ID 和接口版本用于路由。
+以下 C 类型只展示 host 侧源级接口形状，不发布 C ABI，也不定义
+[wire protocol](../terminology.md#term-wire-protocol)。示例头文件和结果类型
+随新公共合同实现，目前不提供头文件。Operation 说明用于发现，数字 ID
+和接口版本用于路由。
+
 `entelea_result_t` 和 `entelea_instant_t` 的基础语义来自 Common；本文只
-规定它们在 App 调用、实例和 deadline 中的领域含义。
+规定它们在 App 调用、实例和
+[deadline](../terminology.md#term-deadline) 中的领域含义。
 
 ```c
 #include <stddef.h>
@@ -174,47 +229,68 @@ typedef struct {
 } AppInstanceSnapshot;
 ```
 
-`AppInstanceSnapshot` 是查询投影。管理记录另持后端句柄、健康细节和资源预留。
-`AppManifestView` 节选只展示入口与声明表。完整清单还包括依赖、资源和授权请求。
-管理器复制清单或持有经验证的不可变快照，版本、实例和在途请求占用有界槽位。
-装配方提供缓冲区及容量。Zephyr 可静态分配，Linux 可在初始化时分配同一结构。
-`args` 指向宿主已校验的缓冲区，线协议显式编码传输字段与载荷。授权与预算由
-可信宿主关联到请求记录。示例中的 `package_digest[32]` 和
-`args_digest[32]` 是所属 schema 的紧凑投影；实现前须固定唯一算法、长度和
-canonical bytes，不得把裸数组当作跨 schema 的通用 digest。
-PID、VM 指针、文件描述符与 RTOS 对象由适配器持有。
+`AppInstanceSnapshot` 是查询投影。管理记录另持 backend handle、健康细节和
+资源预留。`AppManifestView` 只展示入口与声明表；完整清单还包括依赖、
+资源和授权请求。管理器复制清单或持有经验证的不可变 snapshot，版本、
+实例和在途请求必须占用有界槽位。
 
-各平台可为同一逻辑 App 交付不同包，保留相同 App ID、操作 ID 和接口语义。每个
-包仍以本机验证的摘要绑定。测试对拍比较调用结果、状态及效果语义。平台的包、
-资源计量和来宾 ABI 可以不同。
+装配方提供缓冲区和容量。Zephyr 可以静态分配，Linux 可以在初始化时分配同一
+逻辑结构。`args` 指向 host 已校验的缓冲区；wire protocol 必须显式编码
+字段和载荷。授权与
+[budget](../terminology.md#term-budget) 由可信 host 关联到请求记录。
+
+`APP_INSTANCE_UNKNOWN` 只表示 App Manager 无法确认实例存活、清理或恢复
+状态；它不是 Receipt `state=UNKNOWN`。V1 Receipt 没有 `UNKNOWN` state，
+Action 的不确定效果只写入 `effect=UNKNOWN`。
+
+示例中的 `package_digest[32]` 和 `args_digest[32]` 是所属 schema 的紧凑
+投影；实现前必须固定唯一算法 ID、长度、字节序和
+[canonical bytes](../terminology.md#term-canonical-bytes)，不得把裸数组
+当作跨 schema 通用 digest。PID、VM pointer、文件描述符与 RTOS object 只由
+Adapter 持有，不进入公共 wire schema。
+
+各平台可以为同一逻辑 App 交付不同包，但必须保留相同 `app_id`、Operation
+ID 和接口语义。每个包仍以本机验证的 digest 绑定。测试对拍比较调用结果、
+instance state 和 Action effect 语义；平台包格式、资源计量和
+[guest ABI](../terminology.md#term-guest-abi) 可以不同。
 
 ## 4. 生命周期
 
-包版本、运行实例和单次请求各有状态。它们通过版本摘要、实例代际和请求 ID
-关联。
+包资格、运行实例和单次 Action 是三个独立状态域。它们通过版本
+digest、实例 generation 和 request ID 关联，任何一层都不得替代另一层。
 
 | 对象 | 主路径 | 故障与恢复 |
 | --- | --- | --- |
-| 包版本 | 暂存 → 验签 → 待确认 → 试用 → 稳定 | 交付服务处理拒绝、撤销和稳定版本选择。槽位记录不授予执行资格，资格由交付策略裁决 |
-| 运行实例 | `STARTING → READY → STOPPING → STOPPED` | 受控停止且清理完成后进入 `STOPPED`。启动失败或异常退出且清理完成后进入 `FAILED`。存活或清理状态无法确认时进入受限的 `UNKNOWN`，保留资源预留直到对账完成 |
-| 单次动作 | `ACCEPTED → RUNNING → SUCCEEDED / FAILED / CANCELLED`，受理后、执行前也可取消 | 使用 Action/Receipt 公共合同。执行结果和外部效果分别记录。效果不明使用 `effect=UNKNOWN` |
+| 包版本 | 暂存 → 验证 → 待确认 → trial → stable | Update/Delivery 处理拒绝、撤销、stable 选择和 rollback；App Manager 槽位不授予资格 |
+| 运行实例 | `APP_INSTANCE_STARTING → APP_INSTANCE_READY → APP_INSTANCE_STOPPING → APP_INSTANCE_STOPPED` | 停止/清理完成进入 `APP_INSTANCE_STOPPED`；启动或运行失败且清理完成进入 `APP_INSTANCE_FAILED`；存活或清理不明进入受限的 `APP_INSTANCE_UNKNOWN` |
+| 单次 Action | `ACCEPTED → RUNNING → SUCCEEDED / FAILED / CANCELLED` | 只使用 Action/Receipt 公共合同；`result` 和 `effect` 分开记录，证据不足时写 `effect=UNKNOWN` |
 
-实例启动先固定已具备执行资格的版本，再预留实例槽和运行资源。创建运行环境后
-启动程序。适配器能证明端点绑定、启动握手和声明的就绪条件满足时，管理器才
-发布 `READY`。进程存活、实例就绪和心跳新鲜度分别记录。停机开始时关闭新调用，
-随后请求停止并等待进程树、VM 或宿主工作终结的证据，再回收资源。
+实例启动必须先固定 Update/Delivery 已授予执行资格的版本，再预留实例槽和
+资源。创建运行环境后启动程序。Adapter 只有能证明端点绑定、启动握手和声明
+的就绪条件均满足时，App Manager 才能发布 `APP_INSTANCE_READY`。
 
-首批每个测试环境预启动一个实例，每实例只允许一个在途操作，异步执行；第二个普通
-调用返回 `ENTELEA_E_BUSY`。停止、取消、撤销、宿主 I/O 子请求和回执对账不占用普通调用槽，
-分别保留推进所需容量。发布 `READY` 前须通过首次健康检查；心跳过期关闭新调用。
-按需冷启动、滚动升级和多实例路由不在首批范围。首批版本切换须
-先关闭旧实例入口，确认在途调用和停止结果，再以新代际启动。启动和停止操作
-自身也有回执，调用失败后不会静默转交另一个实例。
+进程存活、实例就绪和 health
+[freshness](../terminology.md#term-freshness) 必须分别记录。停机开始时先
+关闭新
+调用，再请求停止并等待进程树、VM 或 host 工作终止 evidence，最后回收
+资源。
+
+AIC-3 首批必须在每个测试环境预启动一个实例，每实例只允许一个在途普通
+Operation，异步执行；第二个普通调用返回 `ENTELEA_E_BUSY`。停止、取消、
+撤销、host I/O 子请求和 Receipt 对账不占普通调用槽，必须各自预留推进
+容量。
+
+发布 `READY` 前必须通过首次健康检查；health 过期必须关闭新调用。按需冷
+启动、滚动升级和多实例路由不在首批范围。版本切换必须先关闭旧实例入口，
+确认在途调用和停止结果，再以新 generation 启动。启动和停止自身也有
+Action Receipt；调用失败时不得静默切换到其他实例。
 
 ## 5. 公共管理 API
 
-以下接口描述框架内的逻辑 API。AI Core 与 App 通过 Broker 或适配器协议到达，
-启动、停止、调用与取消的入口接收 Broker 在可信上下文中形成的请求。
+以下接口描述可信装配层内部使用的逻辑
+[API](../terminology.md#term-api)。AI Core 和 App 不直接调用 C 管理函数；
+它们必须通过 Broker 或已声明 Adapter 协议提交 Action。
+启动、停止、调用与取消的入口只接收 Broker 在可信本地上下文形成的请求。
 
 ```c
 typedef struct AppManager AppManager;
@@ -249,36 +325,60 @@ entelea_result_t app_ack_evidence(AppManager *mgr, uint64_t request_id);
 entelea_result_t app_advance(AppManager *mgr, uint32_t max_steps);
 ```
 
-交付服务通过 `app_register_verified` 登记版本，通过 `app_apply_eligibility` 发布
-资格变化。查询返回版本、接口和就绪状态，Broker 按调用者权限投影结果。
-`AppManagerConfig` 持有后端绑定和容量配置。`AppManagerStorage` 由宿主装配层按
-内部定义提供，App 作者只接触来宾接口。`AppAdmittedRequest` 是可信宿主内带类型的
-请求，包含启动、调用、取消、停止及其目标。内部接口以请求 ID 关联预留、提交和结果。
-生命周期逻辑分别记录运行状态与健康状态。心跳过期时关闭新调用，停止或重启仍按策略
-发起独立的动作请求。
+Update/Delivery 通过 `app_register_verified` 登记其已经验证的版本引用和
+manifest，通过 `app_apply_eligibility` 发布 trial/stable/revoke 等资格变化。
+`app_register_verified` 不执行包验证、签名验证或晋升决策。
 
-`reserve` 固定输入并预留容量。预留期间请求对后端不可见。Broker 按[回执持久化合同](action-broker.md#61-aic-3-持久化与调度边界)
-持久化 `ACCEPTED` 后才调用 `commit` 并对外确认受理。仅在证明登记未成功时释放预留；提交结果不明先对账。
-仍处于 `ACCEPTED` 且调度前失效的请求以 `CANCELLED / effect=NONE` 结算并记录原因。
-已提交的请求通过独立的取消或停止请求处理。同一宿主代次内，相同请求 ID 和绑定信息
-重复提交时返回已有记录。相同 ID 绑定不同内容时拒绝。新代次拒绝旧请求重新绑定实例。
+查询返回版本、接口、实例和就绪状态；Broker 必须按调用者权限投影结果。
+`AppManagerConfig` 持有 backend binding 和容量配置。`AppManagerStorage` 由
+可信 host 装配层提供，App 作者只接触 guest interface。
+`AppAdmittedRequest` 是 Broker 在可信上下文建立的类型化请求，包含 start、
+invoke、cancel、stop 及其目标。内部接口必须以 request ID 关联预留、提交和
+evidence。
 
-Broker 复查授权与时限，持久化 `RUNNING` 后签发仅供可信宿主使用的调度许可。
-许可由 Broker 在本机可信上下文创建，不接受来宾或网络提供的许可，不跨重启复用。
-许可绑定请求 ID、参数摘要、目标版本与实例代际、授权代次和有效期。管理器在调度前
-复查这些绑定及本地队列状态，并一次性消费许可。若此时拒绝且可证明未交付，按
-`FAILED / effect=NONE` 结算。运行时在开始执行前复查截止时间，资源网关在提交受控
-I/O 前复查授权与安全状态。
+App Manager 分别记录实例运行状态和 health。health 过期时必须关闭新调用；
+停止或重启仍须作为独立 Action 请求，经 Broker 准入。
 
-`app_advance` 每轮限制处理量，消费可查询的后端证据并更新实例状态。管理器向 Broker
-交付应用结果与证据引用，Broker 确认已记录后，管理器才确认消费适配器的结果槽。
+`app_reserve_request` 固定输入并预留容量；预留期间请求对后端不可见。
+Broker 按[回执持久化合同](action-broker.md#61-aic-3-持久化与调度边界)
+持久化 `ACCEPTED` 后，才能调用 `app_commit_request` 并对外确认受理。
+登记未成功且有独立证据时才可释放预留；提交结果不明必须先对账。
+
+仍处于 `ACCEPTED` 且未调度即失效的请求可结算为
+`state=CANCELLED/result=ENTELEA_E_CANCELLED/effect=NONE`，并记录原因。
+已经提交的请求必须通过独立 cancel 或 stop Action 处理。同一 manager epoch
+内，相同 request ID 和绑定信息的重复提交必须返回已有记录；ID 绑定不同内容
+必须拒绝。新 epoch 必须拒绝旧请求重新绑定实例。
+
+Broker 复查授权和 deadline 后，先持久化 `RUNNING`，再创建仅供可信 host
+使用的一次性 `AppDispatchPermit`。这里的 permit 是 App Manager 内部调度
+许可，不是 Physical I/O
+[permit](../terminology.md#term-permit)，也不是可跨进程、跨设备或跨重启
+转移的 capability。
+
+`AppDispatchPermit` 绑定 request ID、参数 digest、目标版本和实例 generation、
+grant revision 与 expiry。guest、[peer](../terminology.md#term-peer) 或网络
+消息不得构造该对象。App
+Manager 必须在调度前复查全部绑定和队列状态，并一次性消费。
+
+若调度前拒绝且 Adapter 提供独立未提交 evidence，可记录
+`state=FAILED`、对应错误 `result` 和 `effect=NONE`。运行时在开始执行前
+必须复查 deadline；资源 gateway 在提交受控 I/O 前必须复查授权和 Safety
+state。
+
+`app_advance` 必须限制每轮处理量，只消费可查询的 backend evidence 并更新
+实例状态。App Manager 向 Broker 交付应用结果和 evidence reference；Broker
+确认已记录后，App Manager 才确认消费 Adapter 结果槽。
 
 ## 6. 平台兼容层
 
-可信装配代码为每个后端绑定只读 `AppRuntimeOps`、只读配置和可变的 `ctx`。
-管理器按 `runtime_kind` 选择后端，并为每个实例固定后端和私有句柄。相同后端可
-服务多个实例，来宾执行状态由适配器隔离。函数表是宿主内部的 C 接口，同一构建
-使用匹配头文件。App 包只声明运行时与接口要求。
+可信装配代码为每个后端绑定只读 `AppRuntimeOps`、只读配置和可变 `ctx`。
+App Manager 按 `runtime_kind` 选择后端，并为每个实例固定 backend 和私有
+handle。相同后端可以服务多个实例，但 guest 执行状态必须由 Adapter 隔离。
+
+`AppRuntimeOps` 是 host 内部函数表，不是 C ABI、wire protocol 或
+[guest ABI](../terminology.md#term-guest-abi)。同一构建使用匹配头文件；
+App 包只声明 runtime kind 与接口需求。
 
 ```c
 typedef uint64_t AppRuntimeHandle;
@@ -335,37 +435,50 @@ typedef struct {
 } AppRuntimeBinding;
 ```
 
-`AppManagerConfig` 持有后端绑定表。装配层初始化 `ctx` 时应用对应的只读配置。
-`prepare/start/submit/stop/query/query_request/ack_request/release` 是必选入口。
-`features` 声明后端是否支持单次协作取消；仅声明该能力时要求 `cancel`。否则按已批准的
-实例停止策略处理，没有该权限则拒绝，不把取消权限当作停止权限。
+`AppManagerConfig` 持有 backend binding table。装配层初始化 `ctx` 时必须应用
+只读配置。`prepare/start/submit/stop/query/query_request/ack_request/release`
+是必选入口。`features` 只声明后端是否支持单次协作取消；只有声明时才
+要求 `cancel`。否则必须按已批准的实例停止策略处理，缺权限时拒绝。
+cancel capability 不等于 stop capability。
 
-- `AppLaunchSpec` 绑定版本摘要、实例代际、已验证载荷引用、启动入口和宿主资源配置。
-  `prepare` 预留后端记录和邮箱，失败时归还预留且不运行 App。后端工作线程在
-  `start` 后建立隔离环境，环境就绪后才运行 App。`release` 仅在确认执行和宿主调用均已
-  结束、结果已结算时回收记录。未启动的预留可以直接释放。
-- `start/submit/cancel/stop` 都返回提交状态。`NOT_SENT` 带拒绝原因，并保证该请求未交给
-  后端执行。`QUEUED` 带 `ENTELEA_PENDING`，表示后端接手。`DISPATCH_UNKNOWN` 表示无法
-  证明是否接手，保留请求记录并进入对账，禁止盲目重发。取消请求的提交结果和被取消请求的
-  停止证据分别记录。同一实例同一请求的结果保留到确认消费，去重期限由 Broker 账本决定。
-- `query` 读取实例代际、就绪/退出状态和清理证据。`query_request` 按实例和请求 ID 读取
-  执行阶段、提交证据、结果码以及有界结果或证据引用。后端可报告待执行、执行中或已结束，
-  由 Broker 映射成对外状态。`ack_request` 在管理器完成消费且 Broker 已记录所需结果后
-  才释放结果槽。通知只负责唤醒，可以合并。终态槽、停止与取消容量在受理时分别预留，
-  普通遥测不能占用。
-- 函数表入口只做有界工作。提交接手前复制所需字段或持有有明确释放点的缓冲引用。
-  回传快照使用调用方提供的有界缓冲，后端保留原记录直到确认消费。初始化核对函数表
-  版本、大小和必要入口。未实现所需行为的后端拒绝对应请求。
+- `AppLaunchSpec` 必须绑定版本 digest、实例 generation、已验证载荷引用、
+  启动入口和 host 资源配置。`prepare` 预留 backend 记录和 mailbox；失败时
+  必须归还预留且不运行 App。backend worker 在 `start` 后建立隔离环境，
+  环境就绪后才能运行 App。`release` 只在执行和 host call 均已结束、结果
+  已结算时回收记录；未启动预留可以直接释放。
+- `start/submit/cancel/stop` 返回的是
+  `AppDispatchState`，不是 Receipt `state` 或 Action `result`。
+  `APP_RT_NOT_SENT` 必须带拒绝原因，并有证据证明请求没有交给 backend。
+  `APP_RT_QUEUED` 可以带 `ENTELEA_PENDING`，只表示 backend 接手，不能证明
+  App 已开始执行。`APP_RT_DISPATCH_UNKNOWN` 表示无法证明是否交付，必须
+  保留记录并对账，禁止盲目重发或写 `effect=NONE`。
+- cancel 请求的 dispatch state 与被取消请求的 stop evidence 必须分别记录。
+  同一实例和 request ID 的结果保留到确认消费；去重期限由 Broker
+  [Receipt ledger](../terminology.md#term-receipt-ledger) 决定。
+- `query` 读取实例 generation、就绪/退出状态和 cleanup evidence。
+  `query_request` 按实例和 request ID 读取 backend 阶段、submission evidence、
+  result 和有界输出/evidence 引用。backend `result` 是平台结果，不是
+  `ActionReceiptV1.result`；Broker 必须按公共状态合同映射对外 Receipt。
+- `ack_request` 只有在 App Manager 完成消费且 Broker 已记录所需结果后才
+  释放结果槽。通知只负责唤醒，可以合并。terminal、stop 和 cancel 容量
+  必须在受理时分别预留，普通 telemetry 不得占用。
+- 函数表入口只做有界工作。接手提交前必须复制所需字段或持有明确释放点的
+  [borrowed reference](../terminology.md#term-borrowed-input)。回传 snapshot
+  使用
+  [caller-provided buffer](../terminology.md#term-caller-provided-output)；backend
+  保留原记录直到确认消费。初始化必须核对函数表版本、大小和必要入口。
+  未实现所需行为的 backend 必须拒绝对应请求。
 
 | 后端 | 首批映射 |
 | --- | --- |
-| Linux 隔离进程 | Linux 适配器管理隔离环境、启动入口、进程树与健康。使用启动器创建的私有 Unix 域 `SOCK_SEQPACKET` 通道。常驻进程和由解释器启动的程序采用同一消息合同 |
-| Zephyr WAMR/Wasm | 适配器管理模块、实例和来宾缓冲，按版本绑定导出操作和导入宿主 API |
-| Zephyr Lua | 适配器管理 Lua 状态、分配器、受限库、导出函数和宿主绑定。首批分别验证 VM、宿主 C 调用和物理输出的停止边界。生产隔离与停止能力待实测裁决 |
+| Linux 隔离进程 | Linux Adapter 管理隔离环境、启动入口、进程树和 health；使用 launcher 创建的私有 Unix domain `SOCK_SEQPACKET` 通道 |
+| Zephyr WAMR/Wasm | Zephyr Adapter 管理模块、实例和 guest buffer，并按版本绑定 export/import API |
+| Zephyr Lua | Zephyr Adapter 管理 Lua state、allocator、受限库、export function 和 host binding；首批分别验证 VM、host C call 和物理输出停止边界；生产隔离与停止能力须实测裁决 |
 
-三条路径使用同一逻辑 schema 和同一组测试向量。Linux IPC 信封明确版本、消息类型、
-请求 ID 和载荷长度，载荷使用有界 CBOR 子集。Zephyr 通过来宾绑定投影为同一逻辑类型，
-不复制 Linux 信封。字段编号、最大尺寸和新来宾 ABI 由实现固定并写入版本化合同。
+三条路径必须使用同一逻辑 schema 和同一组测试向量。Linux IPC envelope
+明确 version、消息类型、request ID 和 payload length，载荷使用有界 CBOR
+子集。Zephyr 通过 guest binding 投影为相同逻辑类型，不复制 Linux envelope。
+字段编号、最大尺寸和 guest ABI 由实现合同固定并版本化。
 
 - **Linux**：启动器为每个实例创建私有通道，宿主把通道绑定到该实例代际。握手校验
   协议版本和已签名声明对应的接口。通道仅授权此实例，启动器限制描述符继承，宿主
@@ -379,28 +492,46 @@ typedef struct {
 
 ## 7. 表容量与实例代际
 
-管理器在初始化时获得预分配的版本表、实例表、请求表和邮箱。每轮推进的上限
-以及每种表的容量由 profile 提供。容量不足在提交前返回 `E_NOMEM` 或 `E_BUSY`。
-每个活动实例记录 `manager_epoch / slot / generation`，早期代际的消息、回调
-和请求不能影响新实例。代际耗尽时拒绝继续分配该标识。管理器重启后先对账并更换
-epoch，旧句柄失效。未确认终止的实例独立保留资源与清理责任。
+App Manager 初始化时获得预分配的版本表、实例表、请求表和 mailbox。每轮
+推进上限和各表容量必须由 profile 提供。容量不足时必须在提交前返回
+`ENTELEA_E_NOMEM` 或 `ENTELEA_E_BUSY`，不得降级为动态无限队列。
+
+每个活动实例必须记录 `manager_epoch`、`slot` 和
+[generation](../terminology.md#term-generation)。早期 generation 的消息、
+回调和请求不得影响新实例。generation 耗尽时必须拒绝继续分配该标识。
+App Manager 重启后必须先对账并更换 epoch；旧 runtime handle 必须失效。
+终止未确认的实例必须独立保留资源与清理责任。
 
 ## 8. 操作调用
 
-1. Broker 通过 `app_list_operations()` 查询已验证的操作声明，先按调用者权限过滤，再向 AI Core
-   返回 `description`、输入/输出 schema 引用、包摘要、接口版本、可用实例代际和就绪状态。
-   每页同时限制条数和总编码字节，超出分页或上下文预算时不截断操作声明。就绪状态与权限在调用时复查；
-   旧目标失效时由调用方重新发现，不自动切换实例或版本。
-2. Broker 在可信上下文绑定调用主体、参数摘要、幂等键、预算和截止时间。验证参数 schema、
-   版本资格、实例就绪和授权，预留请求、调度和结果槽，再持久化 `ACCEPTED` 后确认受理。
-3. 调度前重查目标代际、版本资格、授权代次和截止时间。仍处于 `ACCEPTED` 时若资格失效，
-   以 `CANCELLED / effect=NONE` 结算，并另记原因。Broker 在交出执行权前持久化
-   `RUNNING`，适配器补充实际进入 App 的证据。若后端证明 `NOT_SENT`，登记
-   `FAILED / effect=NONE`。若可能已交付且缺少效果证据，进入对账。终态转换沿用
+1. Broker 通过 `app_list_operations()` 查询已验证 Operation 声明，先按
+   调用者 capability 过滤，再向 AI Core 返回 `description`、输入/输出
+   schema、包 digest、接口版本、可用实例 generation 和就绪状态。每页必须
+   同时限制条数和总编码字节；超出页面或上下文 budget 时不得截断单项声明。
+   就绪状态和权限必须在调用时复查；旧目标失效时由调用方重新发现，不得
+   静默切换实例或版本。
+2. Broker 在可信上下文绑定 `principal`、参数 digest、
+   [idempotency key](../terminology.md#term-idempotency)、budget 和 deadline。
+   Broker 验证参数 schema、Update/Delivery 资格、实例
+   就绪和授权，预留请求、调度与结果容量，再持久化 `ACCEPTED` 才确认受理。
+3. 调度前必须复查目标 generation、版本资格、grant revision 和 deadline。
+   仍处 `ACCEPTED` 时若资格失效，可结算为
+   `state=CANCELLED/result=ENTELEA_E_CANCELLED/effect=NONE`，并记录原因。
+   Broker 在交出执行权前持久化 `RUNNING`；Adapter 只补充实际 submission
+   evidence。
+4. 若 Adapter 返回独立 `APP_RT_NOT_SENT` 证据，Broker 才可登记
+   `state=FAILED`、对应错误 `result` 和 `effect=NONE`。若可能已交付且
+   效果 evidence 不足，必须进入对账，不能由
+   `APP_RT_DISPATCH_UNKNOWN` 推导 `effect=NONE`。终态迁移严格沿用
    [Action/Receipt 合同](action-broker.md#6-receipt-状态机)。
-4. 适配器关联请求 ID 和代际，校验输出 schema 与长度，向管理器提供运行证据。
-   Broker 生成对外回执。涉及物理效果时，以对应 I/O 的独立回读为证据，App 返回值仅说明
-   应用层结果。快环首批只提交有界异步请求，结果通过关键事件投影和账本查询消费。
+5. Adapter 关联 request ID 和 generation，校验输出 schema 与长度，并向
+   App Manager 提供运行 evidence。Broker 生成最终 Receipt；涉及物理效果
+   时必须使用 I/O 独立
+   [readback](../terminology.md#term-readback)，App 返回值只说明应用层结果。
+   AIC-3
+   [Fast Loop](../terminology.md#term-fast-loop) 只提交有界异步请求，结果
+   通过关键事件投影和 Receipt ledger
+   查询消费。
 
 ```mermaid
 sequenceDiagram
@@ -433,40 +564,60 @@ sequenceDiagram
     B-->>AI: 终态回执
 ```
 
-首批可用同一个测试 App 合同对拍三种后端。App 启动后周期性发布 `status`，并声明
-`set_output(enabled: bool)`。该操作只请求一个已授权的低风险测试通道。Broker 为
-宿主 I/O 分配子请求并关联 App 调用。验收时把调用目标、请求值与独立回读关联到同一
-证据。只有应用结果和所要求的读回均满足契约，父调用才报告 `SUCCEEDED / effect=CONFIRMED`。
-子动作若已确认输出、父调用随后失败，保留子动作回执并由父调用引用。按 V1 合同，
-父调用以 `FAILED / effect=UNKNOWN` 结算，通过关联证据
-呈现已确认的子动作效果。只有能证明无外部效果时才使用 `FAILED / effect=NONE`。
+首批必须用同一个测试 App 合同对拍三条后端。App 启动后周期性发布
+`status`，并声明 `set_output(enabled: bool)`。该 Operation 只请求一个已授权
+的低风险测试通道。Broker 为 host I/O 分配子 Action，并关联父 App Action。
+验收必须把调用目标、请求值和独立 readback 关联到同一 evidence。
 
-常驻 App 可发布声明过的状态和事件。源身份由宿主绑定，宿主校验代际、类型、大小和
-速率，记录来源时间及其质量、宿主接收时间和序号。普通事件采用有界合并或降采样。
-真实 I/O 回读、实例退出和动作终态分别以平台网关、实例记录与 Broker 账本为准。
+只有应用结果和合同要求的 readback 均满足时，父调用才可记录
+`state=SUCCEEDED/result=ENTELEA_OK/effect=CONFIRMED`。子 Action 已确认输出
+但父调用随后失败时，必须保留子 Receipt 并由父调用引用；父调用必须记录
+对应终态 Action error 为 `result`，并使用 `state=FAILED/effect=UNKNOWN`。
+只有独立证据证明父 Action 无外部效果时，才可使用 `effect=NONE`。
+
+常驻 App 可以发布已声明状态和 Event。可信 host 必须绑定来源
+[identity](../terminology.md#term-identity)，校验实例 generation、类型、
+大小和速率，并记录来源时间、
+[quality](../terminology.md#term-quality)、host 接收时间和序号。普通 Event
+采用有界合并或采样。真实 I/O readback、实例退出和 Action terminal state
+必须分别以平台 gateway、App 实例记录和 Broker Receipt ledger 为准。
 
 ## 9. 长时操作
 
-搜索、编译、EDA/CAD 和分析等长时工作可由 App 提供异步操作。请求和
-取消均经 Action Broker，运行时按策略隔离进程并约束工作区、输出与资源。
-有产物时记录证据。新 App 候选仍走正常的验证和试用流程。
+搜索、编译、EDA/CAD 和分析等长时工作可以由 App 提供异步 Operation。
+请求和 cancel 仍必须经过 Broker；runtime 仍须按 policy 隔离进程，并约束
+workspace、output、network 和 resource budget。有
+[Artifact](../terminology.md#term-artifact) 时必须记录 source、digest 和
+evidence reference。新 App candidate 仍须通过正常验证和 trial 流程。
 
 ## 10. 权限与数据
 
-App Manager 维护已验证的操作目录和实例事实；平台发布可用资源及约束，目录条目本身不授予权限。
-Broker 分别判定调用者能否调用指定实例的操作，以及 App 能否在该调用下访问宿主资源。
-宿主从已绑定通道或 VM 上下文取得 App 实例主体，从可信在途记录取得调用上下文。有效
-权限取 App 的版本授权、该调用获准委托的资源范围和本机策略的交集，并检查剩余预算。
-首批以整个 App 实例作为隔离单位。Linux 的操作处理器与后台线程共享实例身份，
-通道认证的粒度为实例。宿主要求 I/O 请求携带父调用的关联 ID，在当前通道绑定的
-实例代际下匹配唯一有效的在途记录。过期或不匹配的 ID 直接拒绝，迟到消息不能归入
-下一次操作。关联 ID 只用于查找记录，授权来自可信记录。I/O 子动作的截止时间和可用
-预算受父调用约束。宿主在父调用完成、超时或撤销时关闭上下文。实例内线程共同承担
-窗口内宿主调用的责任。按线程或调用隔离需要独立执行域，后台 I/O 授权另行评审。
+App Manager 维护已验证 Operation 目录和实例事实；平台 Adapter 发布可用
+资源及约束。目录项只说明“可调用目标”，不授予权限。
 
-撤销与新提交通过同一授权代次排序。已提交的请求进入停止或对账。硬件网关在提交前
-复查有效授权与 L0 状态。处理宿主调用和回读的执行面独立推进，App 发起的 I/O 子动作
-可以在父调用仍等待结果时完成。
+Broker 必须分别判定：
+
+1. 调用方是否可以调用指定实例的 Operation；
+2. App 实例是否可以在该调用下访问特定 host resource。
+
+可信 [host](../terminology.md#term-host) 从已绑定通道或 VM 上下文取得
+App 实例 `principal`，从可信在途记录取得调用上下文。有效授权必须取 App
+版本授权、父调用获准委托 scope 和本机 policy 的交集，并检查剩余 budget。
+
+AIC-3 以整个 App 实例作为隔离单位。Linux 的 Operation handler 与后台线程
+共享实例 identity，通道认证粒度为实例。host 必须要求 I/O 子 Action 携带
+父调用关联 ID，并在当前通道绑定的实例 generation 下匹配唯一有效记录。
+过期或不匹配 ID 必须拒绝；迟到消息不得归入下一次 Operation。关联 ID
+只用于查找记录，授权必须来自可信记录。
+
+子 Action deadline 和 budget 必须受父调用约束。父调用完成、timeout 或
+撤销时，host 必须关闭相关上下文。实例内线程共同承担该窗口 host call
+责任。按线程或单次调用隔离需要独立执行域；后台 I/O 授权不属于 AIC-3。
+
+撤销与新提交必须按同一 grant revision 排序。已经提交的请求进入 stop 或
+对账。硬件 gateway 在提交前必须复查有效授权、Safety revision 和 L0 状态。
+host call 与 readback 可以独立推进，App I/O 子 Action 可以在父调用等待时
+先终结。
 
 一个 App 不得读取：
 
@@ -478,7 +629,7 @@ Broker 分别判定调用者能否调用指定实例的操作，以及 App 能�
 
 ## 11. 资源与依赖
 
-App Manager 管理：
+App Manager 与平台 Adapter 必须共同维持以下资源边界：
 
 - CPU/thread/process/job；
 - RAM/stack/heap/file/output；
@@ -487,82 +638,129 @@ App Manager 管理：
 - startup/stop deadline；
 - dependency subset。
 
-Fast Loop 的 slot 与 Slow Loop worker 分池或显式 shared budget；Slow worker
-不得饿死 safety/Fast fixed service。资源耗尽时拒绝新启动，不静默降额。
+[Fast Loop](../terminology.md#term-fast-loop) slot 与
+[Slow Loop](../terminology.md#term-slow-loop) worker 必须分池或使用显式共享
+budget。Slow worker 不得饿死
+[Safety Path](../terminology.md#term-safety-path) 或固定 Fast Loop service。
+资源耗尽时必须拒绝新启动，不得静默降低已声明隔离或输出预算。
 
 ## 12. 试用与稳定
 
-- candidate manifest/digest/permission/version/slot/epoch 绑定；
-- trial 只对本 candidate bytes；
-- stable record 只对绑定摘要与权限；
-- `confirm/promote` 必须来自可信调用方真实策略；
-- 模型/Agent 自述不等于 owner/user confirmation；
-- 试用期间产生的 data 不能未经晋升进入 stable。
+- App candidate 必须绑定 manifest、digest、permission、version、slot 和 epoch。
+- trial 只对该 candidate bytes 生效。
+- stable record 只对已绑定 digest 和权限生效。
+- `confirm/promote` 必须来自可信调用方和独立 policy，不由 App Manager
+  自行生成。
+- 模型或 Agent 自述不等于 [Owner](../terminology.md#term-owner)/User
+  confirmation。
+- trial 期间产生的 data 不得未经明确晋升进入 stable。
+
+Update/Delivery 拥有 candidate/trial/stable/rollback 资格；App Manager 只
+消费已验证资格和运行时事实。Broker 仍对确认、晋升和回滚 Action 逐次判权。
 
 ## 13. 停止、取消与未知
 
-- 接受停止后先关闭新调用。正常停止等待已在途工作在限定时间内结束，超时按平台策略
-  请求取消或停止，并保留后端记录。策略撤销立即关闭授权入口和后续受控 I/O。
-- 停止成功要求适配器证明进程树或 VM 工作已终止且资源已回收。未能证明时，停止回执可为
-  `FAILED / E_TIMEOUT / effect=UNKNOWN`，实例保持受限，继续对账。
-- 取消单次请求与停止实例各有独立请求 ID。Broker 在发出已准入的取消请求前关闭目标调用的
-  宿主权限，再等待取消生效的证据。取消超时时保留清理责任，按原调用的
-  截止时间和执行证据结算。终态回执保持原样，后续查证按 Broker 合同追加关联证据。
-- Wasm/Lua 的 VM 执行、宿主 C 调用与物理输出分别验证停止条件。VM 或进程退出只证明
-  对应执行面已停止，物理输出按 Safety 与读回合同确认。效果未知的非幂等操作不自动重发。
+- 接受 stop Action 后必须先关闭新调用。正常停止可以等待在途工作在限定
+  时间内结束；超时后按平台 policy 请求 cancel 或强制 stop，并保留
+  backend 记录。policy 或 grant 撤销必须立即关闭授权入口和后续受控 I/O。
+- stop success 必须有 Adapter evidence 证明进程树、VM 或 host work 已终止，
+  且资源已回收。无法证明时，stop Receipt 可以记录
+  `state=FAILED/result=ENTELEA_E_TIMEOUT/effect=UNKNOWN`；实例保持受限并
+  继续对账。
+- cancel 单次 Action 与 stop 实例必须使用不同 request ID。Broker 在发出
+  cancel 请求前必须先关闭目标调用的 host 权限，再等待停止 evidence。
+- cancel timeout 不释放清理责任。Broker 必须依据原 Action 的 deadline、
+  submission evidence 和 stop evidence 结算，不得仅凭 cancel API 返回修改
+  Receipt。
+- Receipt [terminal state](../terminology.md#term-terminal-state) 不得被迟到
+  evidence 回写。迟到 readback 只能作为
+  关联 evidence 追加。
+- Wasm/Lua 的 VM 执行、host C call 和物理输出必须分别验证停止条件。VM
+  或进程退出只证明相应执行面停止；物理输出必须按 Safety 和独立 readback
+  合同判断。`effect=UNKNOWN` 的
+  [非幂等](../terminology.md#term-idempotency) Action 不得自动重放。
 
 ## 14. 崩溃恢复
 
-启动时先关闭普通调用入口，恢复交付服务的版本资格和 Broker 的回执记录，然后由
-适配器核对上一代的执行面残留。运行时私有句柄、PID 与 VM 指针不写入公共持久记录。
+启动时必须先关闭普通调用入口，恢复 Update/Delivery 资格和 Broker Receipt，
+然后由 Adapter 核对上一 generation 的执行面残留。runtime 私有 handle、PID
+和 VM pointer 不得写入公共持久记录。
 
-- Linux 首批按宿主记录的隔离域清理旧实例。确认进程树退出并清理完成后才允许启动
-  新代际。同一次系统启动内，管理器进程重启仍须执行这一步。
-- Zephyr 管理线程重启时仍需核对 VM 与宿主调用。整机复位能结束旧 VM 时，仍需从
-  Safety 和设备反馈核实外部状态。
-- 已受理请求无可靠交付证据时先对账。无法证明执行或清理结果的实例保持 `UNKNOWN`、
-  受限且继续占用其资源。损坏记录进入受限恢复。依赖就绪且有有效版本资格时，才可启动
-  新代际。
+- Linux AIC-3 必须按 host 记录的隔离域清理旧实例。只有进程树退出和清理
+  证据完整时，才可启动新 generation。同一 boot 内 App Manager 重启也必须
+  重复该检查。
+- Zephyr manager thread 重启时必须核对 VM 与 host call。整机复位结束旧 VM
+  后，仍须从 Safety 和设备
+  [feedback](../terminology.md#term-feedback) 核实外部状态。
+- 已受理请求缺少可靠 submission evidence 时必须先对账。无法证明执行或
+  清理结果的实例保持 `APP_INSTANCE_UNKNOWN`、受限并继续占用资源。
+- 损坏记录必须进入受限恢复。只有依赖就绪且 Update/Delivery 给出有效版本
+  资格时，才可启动新 generation。
 
 ## 15. AI Core 交互
 
-AI Core 可：
+AI Core 可以：
 
-- 查询实例和能力；
-- 提交 start/stop/upgrade 目标；
-- 发现并请求调用 App 声明的操作；
-- 读取 Receipt/health。
+- 查询已获权过滤的实例和 Operation；
+- 提交 start、stop 或版本切换 Action 候选；
+- 发现并请求调用 App 声明的 Operation；
+- 读取 Broker 允许投影的 Receipt 和 health。
 
-不能：
+AI Core 不得：
 
-- 构造 principal；
-- 改 manifest/capability；
-- 跳 verify/trial；
-- 复活 revoked app；
-- 把 memory/affect/confidence 当权限。
+- 构造 `principal` 或 App instance identity；
+- 修改 manifest、schema、capability、policy 或 grant；
+- 跳过 verify、trial、stable 或 rollback gate；
+- 复活 revoked App；
+- 将 Memory、[Affect/Drive](../terminology.md#term-affect)、
+  [confidence](../terminology.md#term-confidence) 或模型文本当作权限；
+- 直接调用 AppRuntimeOps、VM/进程或 host driver。
 
 ## 17. 验收与负测
 
-- **宿主合同**：用可注入时钟和假后端对拍启动、就绪、调用、取消、停止与恢复。覆盖握手失败、截止时间失效、受理后未提交、提交未知、重复和迟到结果、运行时退出。旧代际的事件和回执不得影响新实例。
-- **容量与权限**：覆盖槽满、消息过长、结果槽未确认、manifest/摘要不匹配和实例串权。快环与慢环使用同一授权规则。验证普通事件洪峰不影响取消、停止、回读和终态查询。
-- **平台对拍**：Linux 隔离进程与 Zephyr WAMR/Wasm、Lua 均运行等价的常驻 `status`、`set_output(enabled: bool)` 用例。覆盖正常、越权、回读缺失、普通遥测满载、取消超时和重启对账。Zephyr 先跑 `native_sim`，再在同一块 ESP32-S31 开发板上分别测量两个后端。
-- **物理闭环**：AIC-3 使用低风险夹具验证 `Operation → App → I/O 授权 → Safety 网关 → 独立回读`。检查越权时无输出变化，以及提交后读回缺失时的 `effect=UNKNOWN`。按 HLD 记录资源、延迟和实际停止证据。
+- **host 合同**：使用可注入 clock 和假 backend 对拍 start、READY、
+  Operation、cancel、stop 和 recovery。覆盖 handshake failure、deadline
+  失效、受理后未提交、dispatch unknown、重复和迟到结果、runtime exit。
+  旧 generation event/evidence 不得影响新实例。
+- **状态域负测**：`APP_INSTANCE_UNKNOWN` 不得变成 Receipt
+  `state=UNKNOWN`；`APP_RT_DISPATCH_UNKNOWN` 不得推导
+  `effect=NONE`；`APP_RT_QUEUED` 不得证明 Operation 已执行。
+- **容量与权限**：覆盖槽满、消息过长、结果槽未确认、manifest/digest
+  mismatch、实例串权和 stale generation。Fast Loop 与 Slow Loop 必须使用
+  同一授权规则。普通 Event 洪峰不得占用 cancel、stop、readback 或 terminal
+  query 容量。
+- **manifest/capability 负测**：manifest 声明、Operation ID 或 App
+  self-report 不得授予 capability；guest 或 peer 不得构造
+  `AppDispatchPermit`。
+- **平台对拍**：Linux 隔离进程与 Zephyr WAMR/Wasm、Lua 必须运行等价
+  `status` 和 `set_output(enabled: bool)` 合同。覆盖正常、越权、readback
+  缺失、telemetry 满载、cancel timeout 和 restart reconcile。Zephyr 先跑
+  `native_sim`，再在同一 ESP32-S31 开发板分别测量两个 backend。
+- **物理闭环**：AIC-3 使用经授权的低风险夹具验证
+  `Operation -> App -> I/O authorization -> Safety gateway -> independent readback`。
+  越权请求不得改变输出；提交后缺有效 readback 时必须保留
+  `effect=UNKNOWN`。资源、延迟和真实停止 evidence 按 HLD 记录。
 
 ## 18. 指标
 
-- no grant outside intersection；
-- unknown app effects auto-retry = 0；
-- untracked process/child = 0；
-- stable digest mismatch acceptance = 0；
-- max instances/resource usage within profile；
-- start/stop latency and p99 measured。
+- 超出 manifest/policy/host/当前请求 scope 交集的 grant 数为 0。
+- `effect=UNKNOWN` 的非幂等 App/host Action 自动重试次数为 0。
+- 未跟踪 process、child 或 VM instance 数为 0。
+- stable digest mismatch acceptance 数为 0。
+- active instance、queue 和资源使用必须在 profile 上限内。
+- start、stop、Operation-to-readback 和 restart reconcile 的 p99/最大值必须
+  在目标平台实测；本文不预先声明阈值。
 
 ## 19. 首批设计结论与依据
 
-本轮已确认 §3–§10 的操作发现、生命周期、运行时映射、授权与回执方案。
-实现时补全内部结构、线协议字段编号、分页与队列容量，并以假后端和共享测试向量验证；
-这些细节不能改变已确认的生命周期、兼容和副作用边界。按需启动、滚动升级、多实例路由、
-App 数据迁移和生产运行时留待相应批次。详见 [HLD 决策与实施边界](../hld.md#25-决策与实施边界)。
+2026-12-03 已确认本 LLD §3–§10 的 Operation 发现、lifecycle、runtime
+mapping、授权和 Receipt 方案。实现时只补内部结构、wire field number、
+分页与队列容量；必须用假 backend 和共享测试向量验证，且不得改变已确认的
+lifecycle、兼容和副作用边界。
+
+按需启动、滚动升级、多实例路由、App 数据迁移和生产 runtime 集合留待相应
+批次；Zephyr 产品运行时必须根据同板 AIC-3 evidence 裁决。详见
+[HLD 决策与实施边界](../hld.md#25-决策与实施边界)。
 
 - [Zephyr Device Driver Model](https://github.com/zephyrproject-rtos/zephyr/blob/main/doc/kernel/drivers/index.rst) 将只读配置、可变实例数据和函数表分开。本设计借鉴这一结构。
 - [OCI Runtime Specification 1.2.1](https://github.com/opencontainers/runtime-spec/blob/v1.2.1/runtime.md) 区分环境创建、程序启动、状态查询和资源销毁。本稿增加应用就绪判据，现阶段仅借鉴状态边界。
@@ -573,6 +771,7 @@ App 数据迁移和生产运行时留待相应批次。详见 [HLD 决策与实�
 
 | 项目 | 状态 |
 | --- | --- |
+| 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留；Common 依赖归属已在 T1 获所有者批准 |
-| 实现 | 未开始 |
+| 新实现 | 未开始 |
 | 实现验证与验收 | 未开始 |

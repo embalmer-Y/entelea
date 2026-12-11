@@ -1028,6 +1028,18 @@ AIC-3 先验证共享逻辑合同与假后端，再实现各平台绑定。真�
 | Common 与模块 LLD 归属 | 设计重组已获所有者批准 | Common 基础合同与领域合同已分层；不代表实现、测试或验收通过 |
 | HLD 与现有领域 LLD | 设计基线已保留 | 分组和依赖方向已同步 |
 | AI Core / Sensorimotor 术语 | T2 已获所有者批准 | 已统一认知帧、感知数据、预测、feedback/readback/evidence；未改变运行语义，未实现 |
+| Observability LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及 Telemetry/Audit/Evidence/Receipt/查询保留边界；未改变 AIC-3 分路观测决策 |
+| Storage/Memory LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及数据域、Secret/Audit/Evidence/Receipt 权威、删除与恢复边界；未改变记忆模型或平台后端决策 |
+| Communication LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及 Zenoh transport、Task、local Broker/Receipt 边界；未改变 AIC-7 通信决策 |
+| Update/Delivery LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及 package state、App、Broker、Receipt 边界；未改变 AIC-6 交付或回滚决策 |
+| App Manager LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及 App lifecycle、dispatch、Broker、Update、Receipt 边界；未改变 AIC-3 运行时或平台决策 |
+| Safety/Identity LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及 Safety、identity、Broker、Receipt 边界；未改变 Safety 否决、密钥或输出授权 |
+| Windows LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及 Windows 隔离证据、Service/Tool 与 Receipt 边界；未改变 AIC-8 或生产隔离要求 |
+| Linux LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及 Linux 证据、隔离与 Receipt 边界；未改变 AIC-3 或生产隔离要求 |
+| Physical I/O LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及 Physical I/O、Broker、Safety、Receipt 边界；未改变 AIC-11/AIC-12 的授权或硬件限制 |
+| Factory LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及两类状态机与 Receipt 表达；未改变 Factory 候选、验证、签名、部署或 workcell 边界 |
+| Affect/Drive LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及 Receipt 的 `state`、`result`、`effect` 表达；未改变 Affect 的调制、安全或授权边界 |
+| Zephyr LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及 Receipt 的 `state`、`result`、`effect` 表达；未改变 AIC-3 平台或运行时决策 |
 | 开发目录与代码风格 | 规范已记录 | SDK、构建配置与自动检查随首次使用的批次交付 |
 | AIC-1 公共控制合同 | 未开始 | Common 结果与 Broker 状态合同已文档化，待所有者确认首批实现范围 |
 | AIC-2 认知与感知合同 | 未开始 | 先做宿主数据合同和负测 |
