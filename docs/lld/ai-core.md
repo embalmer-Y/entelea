@@ -409,8 +409,8 @@ AI Core 维护三类估计：
 
 ## 9. Interoception、Affect 与 Drive
 
-[Affect/Drive](../terminology.md#term-affect) 不是让机器获得人类情绪，而是
-用于调制排序、采样和恢复策略的内部状态：
+[Affect/Drive](../terminology.md#term-affect) 是内部调制状态，用于调整
+排序、采样和恢复策略。它不表示机器获得人类情绪：
 
 - valence：当前状态对内置偏好/目标的偏差；
 - arousal/urgency：需要多快响应；
@@ -670,6 +670,7 @@ AI Core 将模型提出的候选转换为结构化 `ActionRequest`，由 Action 
 
 | 项目 | 状态 |
 | --- | --- |
+| 文档写作体感 | 已获所有者批准；只处理 1 处明确翻案腔，运行语义未改变 |
 | LLD 术语与语义边界 | T2 已获所有者批准；未实现 |
 | 实现 | 未开始 |
 | 实现验证与验收 | 未开始 |

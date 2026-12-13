@@ -188,13 +188,13 @@ ABI 或平台假设。Entelea 的跨平台领域术语仍由相应 LLD 独立定
 | <a id="term-salience"></a>**salience** | 对 AttentionItem 参与下一轮决策的有限排序分值。 | salience 不是 Safety priority、capability、policy 或 Action result。 |
 | <a id="term-sensorimotor"></a>**Sensorimotor** | 拥有传感样本、状态估计、预测、反馈关联和 prediction error 的领域模块。 | Sensorimotor 定义数据语义，不拥有 driver 生命周期、Action 授权或 Safety 输出否决。 |
 | <a id="term-sensor-sample"></a>**`SensorSample`** | 一次采样或平台事件的版本化记录，至少带 source、channel、clock/sequence、quality、payload reference 和有效性信息。 | sample 是采集事实，不是 StateEstimate、Action result 或物理效果确认。 |
-| <a id="term-observation"></a>**observation** | 从一个或多个 `SensorSample` 按明确转换生成的规范化观测记录。 | observation 必须保留 provenance；没有独立校验时不等同于真值或 readback。 |
+| <a id="term-observation"></a>**observation** | 标准化观测记录。它由一个或多个 `SensorSample` 按明确规则转换得到。 | observation 必须保留 provenance；没有独立校验时不等同于真值或 readback。 |
 | <a id="term-provenance"></a>**provenance** | 数据从 source、父 sample、转换算法到当前对象的可追溯关系和版本。 | provenance 说明来源与处理，不等同于签名有效、授权或内容正确。 |
 | <a id="term-quality"></a>**quality** | 采样、校验、校准或来源满足当前 schema 要求的程度或分类。 | quality 不等同于 confidence，也不代表动作成功。 |
 | <a id="term-confidence"></a>**confidence** | 对估计、分类或预测可靠性的有界量化。具体单位和范围由所属 schema 固定。 | confidence 不授予权限，不是成功概率声明，也不能把 `effect=UNKNOWN` 改为 `CONFIRMED`。 |
 | <a id="term-uncertainty"></a>**uncertainty** | 对值、状态或预测未知范围的显式表示。表示方法由所属 schema 固定。 | uncertainty 不得省略后由消费者猜测；高 uncertainty 不自动表示数据损坏。 |
 | <a id="term-freshness"></a>**freshness** | 样本、估计或预测在指定 clock domain 和 revision 下仍可用于特定判定的时间有效性。 | 过期称 stale，不自动等同于 corrupt；比较和拒绝规则由消费方合同定义。 |
-| <a id="term-state-estimate"></a>**`StateEstimate`** | 从一个或多个 sample/observation 融合出的当前状态假设，携带来源、revision、uncertainty 和 valid-until 信息。 | estimate 不是原始 sample，也不是未经确认的世界真值。 |
+| <a id="term-state-estimate"></a>**`StateEstimate`** | 当前状态假设。它由一个或多个 sample/observation 融合得到，并记录 source、revision、uncertainty 和 valid-until。 | estimate 不是原始 sample，也不是未经确认的世界真值。 |
 | <a id="term-device-frame"></a>**`DeviceFrame`** | Sensorimotor 使用的坐标系、单位、变换和安全边界定义。 | `DeviceFrame` 表示空间/坐标域，与 CognitiveFrame 无关。 |
 | <a id="term-world-model"></a>**World Model** | 对环境、设备或对象状态转移和 Action 后预期观测进行预测的版本化模型。 | World Model 不验证权限，不生成 Receipt，也不能把预测当作 effect evidence。 |
 | <a id="term-prediction"></a>**`Prediction`** | 基于已声明 state revision、ActionIntent 和 model version 对未来观测形成的有界预期。 | Prediction 不是 Action、Receipt 或真实 feedback；过期后只能用于诊断。 |

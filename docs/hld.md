@@ -56,8 +56,8 @@
   效果；
 - 安全控制核和物理互锁拥有最终否决权。
 
-目标不是让模型获得不受限 root，而是让所有可治理能力都有统一 Agent
-入口，同时把信任和安全放在更小、可验证的控制核。
+模型不得获得不受限 root。目标是让所有可治理能力都有统一 Agent 入口，
+并把信任和安全放在更小、可验证的控制核。
 
 ## 3. 目标分层
 
@@ -1028,6 +1028,7 @@ AIC-3 先验证共享逻辑合同与假后端，再实现各平台绑定。真�
 | Common 与模块 LLD 归属 | 设计重组已获所有者批准 | Common 基础合同与领域合同已分层；不代表实现、测试或验收通过 |
 | HLD 与现有领域 LLD | 设计基线已保留 | 分组和依赖方向已同步 |
 | AI Core / Sensorimotor 术语 | T2 已获所有者批准 | 已统一认知帧、感知数据、预测、feedback/readback/evidence；未改变运行语义，未实现 |
+| 文档写作体感（批 1） | 已获所有者批准 | 只处理 HLD、术语表与 AI Core 的 4 处明确句式命中；设计与权限边界未变，状态语义与测试/验收合同未变 |
 | Observability LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及 Telemetry/Audit/Evidence/Receipt/查询保留边界；未改变 AIC-3 分路观测决策 |
 | Storage/Memory LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及数据域、Secret/Audit/Evidence/Receipt 权威、删除与恢复边界；未改变记忆模型或平台后端决策 |
 | Communication LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及 Zenoh transport、Task、local Broker/Receipt 边界；未改变 AIC-7 通信决策 |
