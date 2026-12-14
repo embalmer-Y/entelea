@@ -407,6 +407,15 @@ AI Core 维护三类估计：
 
 详见 [Sensorimotor LLD](sensorimotor.md)。
 
+### 8.1 预测用途澄清
+
+上文描述已准入动作的反馈比较；规划阶段还可以对未获执行权的候选做预测，
+二者按 [Sensorimotor 预测用途](sensorimotor.md#81-预测角色与用途)
+分别绑定。比较必须使用实际提交对应的预测；转换或限幅使其失效时，
+显式重建或标为不适用，不能拿未执行候选计算实际控制误差。
+采样、关键反馈及独立保护不等待终态 Receipt；已终结动作的迟到反馈只
+关联追加，不能改写终态或自动重试未知非幂等效果。
+
 ## 9. Interoception、Affect 与 Drive
 
 [Affect/Drive](../terminology.md#term-affect) 是内部调制状态，用于调整
@@ -542,6 +551,79 @@ receipt(session)
 AI Core 将模型提出的候选转换为结构化 `ActionRequest`，由 Action Broker
 逐项裁决。
 
+### 13.1 计算角色与后端
+
+[模型角色](../terminology.md#term-model-role)是可单独验证的计算职责，
+不是新平面或必需的新进程：
+
+| 角色 | 输入 | 结果及语义所有者 |
+| --- | --- | --- |
+| 非安全状态估计 | 校验过的观测与有界历史 | Sensorimotor 的 StateEstimate |
+| 前向预测 | 状态、观测窗口、待评估动作 | Sensorimotor 的 Prediction |
+| 动作提案 | 目标、状态及可用操作投影 | AI Core 的 ActionIntent |
+| 高层规划 | ReasoningContext 与获准检索结果 | AI Core 的 PlanProposal |
+
+同一后端可以联合预测与提案，但 host 必须分别验证各结果的合同。只提供
+动作的模型不能作为预测器，生成视频不能当成数值力预测，更不能作为
+readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义；AI Core
+负责选取获准实现和编排，不重新定义传感合同。
+
+[`ModelCapability`](../terminology.md#term-model-capability)是实现的功能
+描述，不是执行授权。可信装配配置至少绑定：
+
+- 支持的角色、输入/输出 schema 与版本；
+- 必需/可选模态、窗口长度及最大输入/输出容量；
+- 模型与[模型数据变换](../terminology.md#term-model-transform)的版本/
+  摘要、所需设备与动作表示；
+- 无状态或有状态、初始化/重置条件、取消能力与未完成工作的清理条件；
+- 本地/隔离/远端部署要求、内存与推理预算、外发数据类别及可用性。
+
+描述由配置和验证结果确定，不信任模型自报支持的角色、费用或安全性。
+首版只装配所需角色，规则同样可以实现角色；不要求部署神经网络、训练器、
+云服务或统一插件 ABI。不能匹配必需输入/版本时拒绝调用，不自动换供应商。
+
+会话 API 只管理推理生命周期。`receipt(session)` 返回的推理调用结果不能
+代替下游设备 Action 的 Receipt；两者以各自请求关联，外发、费用或效果
+由对应受控调用记录。模型内的工具请求仍须变成候选并经 Broker 准入。
+不要求规则估计器伪装成有 token 的聊天会话。
+
+### 13.2 结果接纳、状态与替换
+
+每次调用固定输入快照、角色、适用的目标 epoch、所依赖的状态/校准/接口版本、
+后端实例 generation、deadline 和输出上限。结果返回后由 host 检查：
+
+1. 关联与 generation 匹配，调用未取消、过期或被新调用取代；
+2. 必需字段、维度、单位/坐标和有限数值符合该角色合同；
+3. 规划/动作候选依赖状态仍按 §6.3 合格；估计/预测按 Sensorimotor 的
+   输入有效性合同检查；当前安全、授权与预算仍允许后续请求；
+4. 不确定性按 schema 表达；没有提供时保留显式未知，不伪造 confidence。
+
+不同模型的 confidence 不得无校准地比较或作为自动切换资格。
+不合格结果标记拒绝原因，不覆盖当前状态、不进入 Action 投递。
+每个后端必须有最大在途数、队列与输出上限；超限显式拒绝，旧结果不能
+作为新结果填充。取消后仍可能运行的服务必须保留清理/用量对账责任。
+
+[模型内部状态](../terminology.md#term-model-state)属于适配实例。模型、
+处理器、设备绑定变化，或输入历史断裂且超出声明容差时，按合同重置/
+重新建立窗口或拒绝；不得把旧 latent 直接交给新模型。初始化未完成不能
+发布为可用结果。源观测 revision 与配置 revision 分别比较，不把正常
+采样更新等同于模型更新；具体依赖比较规则不能由模型输出临时放宽。
+
+后端替换复用 [App Manager](app-manager.md) 的受管实例或平台 worker
+端口，以及 [Update/Delivery](update-delivery.md#model-upgrade) 的资格。
+首版冷切换，不创建第二个模型运行管理器。[影子评估](../terminology.md#term-shadow-evaluation)
+只在获准输入上记录派生结果，禁止提交其工具/动作候选；资源超限时停止
+影子工作，不挤占固定控制。
+
+未来外部工具可以通过 MCP 等协议投影到现有操作发现与 Broker 边界。
+协议能力协商、描述、工具注解和远端成功标记不是本地权限或效果证据。
+默认不授予反向调用、采样或全上下文访问；每种扩展须单独批准与限额。
+
+本节的负测包括：角色不支持、缺必需模态、非有限数值、旧代际结果、取消
+后迟到结果、缓存不兼容、预算耗尽、远端断链与影子候选试图进入执行面。
+模型关闭时，原有规则与 L0 仍按自身依赖运行；无合格 fallback 则拒绝相关
+功能，不能退到任意 shell 或伪造推理结果。
+
 ## 14. Fast Loop / Slow Loop 模式切换
 
 建议三个运行模式：
@@ -655,6 +737,17 @@ AI Core 将模型提出的候选转换为结构化 `ActionRequest`，由 Action 
   仍只是参考，不是项目依赖：
   [DPT-Agent](https://arxiv.org/pdf/2502.11882)
 
+模型接口与行为研究参考：
+
+- [ReAct](https://arxiv.org/abs/2210.03629) 与
+  [SayCan](https://arxiv.org/abs/2204.01691)支持规划、技能与反馈分工，
+  不提供本地授权或物理确认。
+- [openpi 输入/输出变换](https://github.com/Physical-Intelligence/openpi/blob/main/src/openpi/policies/libero_policy.py)
+  与 [GR00T 本体配置](https://github.com/NVIDIA/Isaac-GR00T/blob/main/getting_started/finetune_new_embodiment.md)
+  表明处理器、动作表示和本体须匹配；不能仅按 tensor shape 互换。
+- [MCP 架构](https://modelcontextprotocol.io/specification/2025-11-25/architecture)
+  只作为可选外部工具适配依据，不成为本地运行时或授权协议。
+
 ## 21. 未决项
 
 1. Fast Loop 的权威实现：FSM、behavior tree、编译 policy 或小模型组合。
@@ -672,5 +765,6 @@ AI Core 将模型提出的候选转换为结构化 `ActionRequest`，由 Action 
 | --- | --- |
 | 文档写作体感 | 已获所有者批准；只处理 1 处明确翻案腔，运行语义未改变 |
 | LLD 术语与语义边界 | T2 已获所有者批准；未实现 |
+| 模型角色、后端与状态替换 | 已获所有者批准；未实现 |
 | 实现 | 未开始 |
 | 实现验证与验收 | 未开始 |

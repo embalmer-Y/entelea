@@ -202,6 +202,34 @@ descriptor 和 [manifest](../terminology.md#term-manifest) 只表明模块声明
 capability。数字设计完成只到 `VERIFIED_ARTIFACT`；制造或安装仍须新的
 permit。模块注册 capability 前不得暴露可写 channel。
 
+### 6.1 设备与模型映射
+
+设备 descriptor 描述真实传感/执行能力；模型的输入、归一化和动作表示
+由模型适配器承担。
+两者以版本化映射关联，不把模型 tensor shape 写成设备唯一接口。
+
+可信装配至少检查：通道顺序、单位/frame、绝对/相对目标、控制模式、更新/
+停止时限、校准、独立 readback 及资源。不得通过未声明的截断、重排、
+猜测单位或补零来“兼容”设备。电流是实测电流；其推导负载须另带算法、
+校准和不确定性，不能自动变成测得的接触力或确认依据。
+
+ActionTranslator 只转换准入范围内的请求；映射版本与最终参数须可关联，
+转换/限幅后由 gateway 再检查实际命令。无法证明转换未扩大范围时拒绝。
+新模态进入普通观测不自动获得安全输入或独立确认源资格。
+
+设备、驱动或校准变化时关闭受影响的新提交，按既有停止和对账规则处理
+在途动作，验证映射后才恢复；模型缓存与动作段必须按新绑定重建。
+安全停止是保持、减速还是断能，由设备/负载合同和独立验证决定，不全局
+假定“断电总是安全”。复制与制造仍保持原 permit/lineage 边界。
+
+仿真、假后端和真机可实现同一逻辑端口，但来源必须不同。假后端将命令
+镜像成状态只能验证软件连线，不能提供真实物理确认。验收包括错误单位/
+frame、校准切换、模型切换时旧段到达、映射失败和读回来源不合格。
+
+研究参考：[ros2_control 硬件接口](https://control.ros.org/jazzy/doc/ros2_control/hardware_interface/doc/hardware_interface_types_userdoc.html)
+与 [Mock Components](https://control.ros.org/jazzy/doc/ros2_control/hardware_interface/doc/mock_components_userdoc.html)
+支持硬件适配与假后端分离；本项目不以 ROS 为必需依赖。
+
 ## 7. Work Permit 与安全工作单
 
 `WorkPermit` 是以下动作中
@@ -377,5 +405,6 @@ E3–E5 的真实烧录、装配、测试、复制和身份注入仍须独立许
 | --- | --- |
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
+| 设备映射与升级验证 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

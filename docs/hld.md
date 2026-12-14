@@ -142,6 +142,107 @@ Factory 只通过受控工具与领域操作组合候选；Physical I/O 只定�
 workcell 和复制过程。两者都不能替代 Action Broker、Safety、Update 或
 App Manager 的权威。
 
+<a id="modular-upgrade"></a>
+### 4.2 模块化实现与升级边界
+
+本节约束不改变 AIC-1、AIC-3 已确认范围，也不授权具体模型、运行时、
+云服务或硬件操作。
+
+模块按可能变化的实现决策隔离，而不是按模型品牌划分。稳定的是领域语义、
+权限、结果和失败合同；可替换的是算法、运行后端、设备映射和存储投影。
+“可替换”要求兼容验证，不承诺任意模型或传感器直接互换。
+
+```text
+Common: schema / time / digest / ownership
+  ^             ^                 ^
+Sensorimotor   AI Core (AI)    System Services
+sample/state   plan/propose    App / Store / Update / Comm / Observability
+estimate       model adapter  domain ports
+predict             |                 |
+      observation / proposal / qualified artifact
+                    |
+              Action Broker (Control)
+                    |
+            admitted adapter request
+                    |
+       Platform adapter -> Safety gateway -> driver
+                    |
+       actual submission / independent readback
+```
+
+该图表示依赖与事实流，不表示一条共享队列。Safety 的独立停止路径不经过
+AI Core、普通 Broker 队列、模型或网络。Common 不拥有以上领域事实。
+
+```text
+Local trusted host                   Isolated compute (optional)
+  deterministic control  <---------- validated model result
+  bounded model input    ----------> local worker / approved remote service
+  App/runtime host       <---------> isolated App
+  Broker + Receipt
+  Safety gateway ------> hardware
+  independent readback < hardware
+  L0 stop/interlock ----> safe output (no model dependency)
+```
+
+端口可由同进程函数表、受控 IPC 或获准远端适配实现；部署形式不是权限。
+远端调用仍受数据外发、Secret、预算和取消规则约束；模型服务不可直接持有
+硬件写入或晋升权限。高带宽载荷通过受控引用交付，不内联进所有控制消息。
+
+| 变化点 | 语义所有者及端口 | 首版基线 | 后续可选替换 |
+| --- | --- | --- | --- |
+| 观测与非安全状态估计 | Sensorimotor 的 sample/window/state | 有界通道、规则、滤波 | 多模态编码与学习估计；不替换 L0 输入 |
+| 前向预测 | Sensorimotor 的 Prediction | 按操作定义的确定性预测/反馈合同 | 概率或学习世界模型；按任务声明覆盖范围 |
+| 动作与计划提案 | AI Core 的 ActionIntent/PlanProposal | 固定规则，慢环可关闭 | VLM/VLA、联合预测动作模型；仍只提案 |
+| 执行环境 | App Manager 端口、平台适配 | AIC-3 已选运行时与静态装配 | 经单独验证的新运行时；不承诺统一二进制 ABI |
+| 记忆与训练投影 | Storage/Memory 的查询与 Episode | 有界记录、来源/删除过滤 | 向量索引、训练格式导出；不作为 MCU 必需依赖 |
+| 交付与模型版本 | Update/Delivery 的版本资格 | 验证、明确确认、冷切换 | 模型与处理器联合试用；不自动热切换 |
+| 通信与诊断 | Communication/Observability 的领域投影 | Zenoh 与本地可查询证据 | 外部工具/trace 适配；不产生本地权威 |
+
+可信装配层必须在启动或激活前检查所需功能、schema、资源和平台事实。
+缺失必需能力时明确拒绝；仅可使用预先批准且满足当前依赖的备用实现。
+模块不得静默改用其他模型、实例、云端或泛化命令接口。
+
+#### 4.2.1 跨模块升级约束
+
+- 接口版本、实现/模型版本、实例代际、设备/校准版本分别绑定；名称相同
+  或张量维度相同不证明语义兼容。Common 的版本规则不变。
+- 输入生产者声明真实来源与类型，消费者声明必需/可选输入、窗口和有效期。
+  模型归一化、padding、latent 与供应商协议留在其适配实现，不成为公共真值。
+- 状态估计、给定动作预测后果、动作提案和高层规划是不同职责；同一实现
+  可以覆盖多个职责，但每类结果分别校验。功能描述不授予 capability。
+- 每个端口必须明确容量、时序、取消、状态失效和所有权；模型无法满足
+  时限时降级或拒绝，不能拖住 L0、关键反馈和终态交付。
+- 升级复用现有产物、资格、实例和回执机制。模型权重、输入处理、归一化
+  和输出映射按[兼容集合](terminology.md#term-compatibility-set)（一次激活
+  所需版本与配置的绑定集合）验证；不新建第二个模型发布或授权中心。
+- [影子评估](terminology.md#term-shadow-evaluation)是只消费获准输入、
+  不提交执行候选的比较模式。它受资源与外发限制，不自动取得试用资格。
+- 新模型可影响允许的估计与提案，不能把预测当实测、改变操作确认判据、
+  自行学习安全限值或清除独立 e-stop。
+
+#### 4.2.2 渐进实施与验收
+
+实施顺序仍以 §21 为准；本表只把扩展合同映射到原批次，不增加首批负担。
+
+| 批次 | 相关合同的落点 | 不要求 |
+| --- | --- | --- |
+| AIC-1 | 原 Common 与 Action/Receipt V1 | 模型、插件或新状态机 |
+| AIC-2 | 观测类型、窗口、预测用途、版本/失效与宿主负测 | GPU、训练、具体世界模型 |
+| AIC-3 | 原运行时与确定性 I/O 对拍，检查模型/通信关闭时的闭环 | 学习控制器、动作流、额外硬件 |
+| AIC-4 | 模型角色、后端适配、异步结果与只读影子比较 | 必选云 API、在线学习 |
+| AIC-5/6 | 经历/索引版本、派生数据、模型兼容集合与交付 | 无限历史、自动遗忘或自动晋升 |
+| AIC-7/8/9 | 远端合同投影、平台隔离与资源事实对拍 | 跨平台能力等价假设 |
+| AIC-10/11/12 | 候选生成/验证、设备映射与受控物理扩展 | 跳过工作单、安全和复制审批 |
+
+各替换点必须用相同领域合同检查正常、缺失输入、未知必选 schema、超时、
+旧 generation、撤销、队列满、重启与回滚。允许算法给出不同提案；不得
+改变准入、关键证据交付和 Receipt 语义。假后端、回放和仿真只证明对应
+软件行为，不证明未执行动作的后果，也不替代真机验收。
+
+领域 LLD 定义验收用例，平台批次冻结数值及测量方法：输入年龄、排队与推理
+的 p99/最大延迟、停止时限、资源峰值、预测误差及不确定性覆盖率。未实测
+时不借用论文频率作为产品承诺；后续仍按原 AIC 小批确认合同、实施与评审。
+
 ## 5. AI 运行核心
 
 AI Core 是多时钟、多记忆、双过程控制栈，不是单个 LLM 循环。本结构借鉴
@@ -745,7 +846,7 @@ CBOR。每个领域仍由所属 LLD 定义 canonical payload 和信任边界。
 
 1. DeviceDescriptor
 2. CapabilityManifest
-3. ModelCapability
+3. [`ModelCapability`](terminology.md#term-model-capability)（模型实现的功能描述，不是执行授权）
 4. AppManifest / AppVersionRef / AppInstanceRef
 5. AppOperationDecl / AppEventDecl
 6. Goal / Plan
@@ -1012,6 +1113,31 @@ I/O/driver/calibration、readback、烧录/试验/装配适配器和安全 workc
 - [Interoception and affect](https://pmc.ncbi.nlm.nih.gov/articles/PMC11222051/)
 - [DPT-Agent](https://arxiv.org/pdf/2502.11882)
 
+### 26.1 模块化与升级技术取舍
+
+以下区分论文方法、官方接口事实和本项目设计选择。论文成绩不证明本平台
+适用或安全；`main`/`latest` 链接是研究入口，不是构建锁。引入依赖时须
+分别固定代码、权重、数据、工具链的来源、版本、摘要及许可证。
+
+| 研究/实现 | 借鉴与设计落点 | 不采用或尚未验证 |
+| --- | --- | --- |
+| [Parnas 模块分解原则](https://cw.fel.cvut.cz/b181/_media/courses/a4m33sep/materialy/architecture_and_design/01-article_original_de_parnas.pdf) | 隐藏可变决策；领域端口不泄露后端布局 | 本次核对检索片段，未通读全文；不按流程图机械拆进程，不建立通用插件平台 |
+| [ReAct](https://arxiv.org/abs/2210.03629)、[SayCan](https://arxiv.org/abs/2204.01691) | 高层计划、受限技能与观测反馈分离 | 语言推理和技能成功概率不授予权限 |
+| [DreamerV3](https://pmc.ncbi.nlm.nih.gov/articles/PMC12003158/)、[TD-MPC2](https://arxiv.org/abs/2310.16828) | 编码/隐状态/动力学/策略可分职责，世界模型不必生成视频 | 不直接部署在线 RL，不公开统一 latent ABI |
+| [Reactive Diffusion Policy](https://arxiv.org/abs/2503.02881)、[Real-Time Chunking](https://arxiv.org/abs/2506.07339) | 触觉响应与慢策略分开；预测长度和执行长度不同 | 论文策略频率不等于 L0 实时保证，平滑动作不等于安全 |
+| [TouchWAM](https://arxiv.org/abs/2612.09653)、[N0-TWAM](https://arxiv.org/abs/2607.23783) | 联合预测接触与动作可实现多个角色 | 预印本和特定本体结果；非首版依赖，估计触觉不是实测 |
+| [openpi](https://github.com/Physical-Intelligence/openpi)、[GR00T 本体适配](https://github.com/NVIDIA/Isaac-GR00T/blob/main/getting_started/finetune_new_embodiment.md)、[Cosmos API](https://docs.nvidia.com/nim/cosmos/latest/api-reference.html) | 输入变换、动作表示、设备适配与模型后端分别绑定 | 张量维度/返回类型随模型变化；不直接作为 Entelea 线协议 |
+| [ros2_control](https://control.ros.org/jazzy/doc/ros2_control/doc/index.html) | 硬件/控制器端口、不同更新率与假后端验证 | 不引入整个 ROS；mock 镜像状态不能当独立物理回读 |
+| [Black-Box Simplex](https://arxiv.org/html/2102.12981) | 高级控制器与独立保障分离，备用行为有可恢复性前提 | 形式保证依赖模型与可达性假设，不能据此宣称 Entelea 已证明安全 |
+| [MemGPT](https://arxiv.org/abs/2310.08560)、[LeRobotDataset v3](https://huggingface.co/docs/lerobot/lerobot-dataset-v3.md) | 有界上下文、分层检索、episode 与训练格式投影 | 非无限记忆；GR00T 指南采用其 LeRobot v2 投影，不能默认兼容 v3 |
+| [MCP 架构](https://modelcontextprotocol.io/specification/2025-11-25/architecture)、[WIT](https://component-model.bytecodealliance.org/design/wit.html) | 外部工具会话与类型化 imports/exports 可留适配点 | 不替代 Broker/CDDL，不假定 WAMR 支持某版 Component Model |
+| [Zenoh 论文](https://zenodo.org/records/10635550)、[OpenTelemetry traces](https://opentelemetry.io/docs/concepts/signals/traces/) | 保留通信与可选诊断投影 | ACK、span OK 和采样 trace 均不是物理效果证据 |
+| [in-toto 论文](https://www.usenix.org/conference/usenixsecurity19/presentation/torres-arias)、[SLSA 1.2](https://slsa.dev/spec/v1.2/provenance)、[TUF](https://theupdateframework.github.io/specification/latest/) | 来源链、角色分离、版本新鲜度与防混搭 | 不代替独立验证、执行资格或批准回滚；本批不引入依赖 |
+
+平台能力依据仍由各平台 LLD 引用官方文档并实测。调研未运行论文代码或
+模型、未验证硬件性能。Simplex 的 Springer 页面访问受限，方法依据采用
+上表作者 arXiv 版本，不声称已核验期刊正文。
+
 ## 27. 首批实施接续
 
 1. **编码前**：由所有者确认本批范围、接口与失败行为、验收用例及明确不做的事项。首批只评审 AIC-1 的 Common 结果基础合同、Action/Receipt 领域状态合同和宿主测试。涉及的设计文档必须遵循[术语与文档写作规范](terminology.md)。
@@ -1027,6 +1153,7 @@ AIC-3 先验证共享逻辑合同与假后端，再实现各平台绑定。真�
 | 术语与文档写作口径 | T1 已获所有者批准 | 已建立全局规则并应用于 Common 与 Action Broker；其余 LLD 按后续批次扩展 |
 | Common 与模块 LLD 归属 | 设计重组已获所有者批准 | Common 基础合同与领域合同已分层；不代表实现、测试或验收通过 |
 | HLD 与现有领域 LLD | 设计基线已保留 | 分组和依赖方向已同步 |
+| 模块化、兼容与升级设计 | 已获所有者批准；未实现 | §4.2 与全部 16 份 LLD、术语和开发布局已联动；不授权开始实现，不改变下列既有批准记录或 AIC 状态 |
 | AI Core / Sensorimotor 术语 | T2 已获所有者批准 | 已统一认知帧、感知数据、预测、feedback/readback/evidence；未改变运行语义，未实现 |
 | 文档写作体感（批 1） | 已获所有者批准 | 只处理 HLD、术语表与 AI Core 的 4 处明确句式命中；设计与权限边界未变，状态语义与测试/验收合同未变 |
 | Observability LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及 Telemetry/Audit/Evidence/Receipt/查询保留边界；未改变 AIC-3 分路观测决策 |

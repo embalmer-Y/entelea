@@ -321,6 +321,24 @@ predict -> preflight -> reserve -> submit -> observe/readback
 `CONFIRMED`。预测误差是 Global Cognitive Workspace 和 Planner 的输入，但
 不能自动扩大权限。
 
+规则、模型、外部工具或动作段产生的请求都使用同一准入与结果规则，不增加
+“模型成功”或“预测成功”的 Receipt 状态，§4–§6 的 Action/Receipt V1 保持不变。
+
+Sensorimotor 的候选预测可以在物理 Action 准入前计算，不能作为执行资格。
+Broker 准入时固定请求参数与当前依赖；Adapter/Safety 对实际提交记录
+映射、限幅、command digest、generation 及 submission evidence 的关联。
+若实际命令与候选不同，不得把旧预测当作同一命令的验证；必需预测不能
+满足时拒绝或使用操作预先批准的基线，不能绕开反馈窗口。
+
+确认依据、成功 tolerance 和观察窗口由操作合同固定，不由模型 confidence、
+预测区间或 reward 动态重写。gateway 的限幅/干预可能合法保护设备，
+但是否达成原 Action 仍按原合同结算；不能因为“安全地做了别的事”就成功。
+
+延续既有快环异步语义：推理与候选比较不占用停止、回读、终态容量，
+Broker 不在持锁或 L0 路径等待模型。所有权仍分为领域结果、执行证据和
+Broker Receipt；完整关联可以用 Evidence 引用实现，不必扩张 V1 字段。
+迟到预测、旧代际结果和回读只能按各自合同拒绝或关联追加。
+
 ## 9. 失败、取消、幂等与恢复
 
 - 只对有独立 evidence 证明未发送的传输错误使用
@@ -376,6 +394,8 @@ predict -> preflight -> reserve -> submit -> observe/readback
 - 非幂等动作在 `effect=UNKNOWN` 时自动重试、发出取消后继续调度、
   进程退出而回执遗失；
 - stale readback、错误设备确认、预测窗口过期、重复但冲突的 confirmation；
+- 候选参数被替换、限幅后继续使用失效预测、模型成功但提交失败、
+  submission/readback 关联错误、影子结果请求执行、升级后旧动作段到达；
 - 预算预留成功后 Adapter 创建失败、Adapter 挂起、部分进程树未终止。
 
 ## 12. 验收指标
@@ -407,5 +427,6 @@ predict -> preflight -> reserve -> submit -> observe/readback
 | 项目 | 状态 |
 | --- | --- |
 | LLD 术语与领域合同 | T1 已获所有者批准；Common/Broker 边界已确认，未实现 |
+| 模型提案与实际提交关联 | 已获所有者批准；V1 不变，未实现 |
 | 实现 | 未开始 |
 | 实现验证与验收 | 未开始 |

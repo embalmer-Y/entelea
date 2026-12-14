@@ -146,6 +146,31 @@ Episode
 reference 不复制 Receipt 权威；只有关联字段可指向 Broker 持有的 Receipt。
 RAM 实验不能替代持久化验收。
 
+### 6.1 可学习经历与导出
+
+Episode 是关联视图，不复制其他模块的权威；在授权、保留与容量允许时，
+以有界引用关联：
+
+- 源观测、采样时基/序号、窗口与处理版本；
+- 候选动作及预测、实际提交命令/映射、Safety 干预与独立 readback；
+- Broker Receipt 与迟到 evidence，而不是把计划动作当实际执行；
+- 设备/校准、模型[兼容集合](../terminology.md#term-compatibility-set)
+  （版本与配置的绑定集合）、实例 generation、数据来源和 consent；
+- 人工标注、模型标注、仿真与真实测量各自来源及版本。
+
+未采集、未授权保存或无法关联的字段保持缺失并说明原因，不能补成成功
+经历。失败、取消和未知效果必须保留其真实标签，不能为训练清洗成成功。
+高频关键证据的采集与交付仍走原独立路径，不等待 Episode 拼装。
+
+训练导出是单独受控工作，固定输入快照、用途、数据格式及导出器版本，
+声明重采样、时间对齐、单位变换、丢弃/缺失策略及损失。大媒体可存受控
+引用，不能因导出 schema 需要就突破保存/外发授权。
+LeRobot、Parquet 等是可替换导出投影，不是设备运行时协议或 MCU 依赖。
+
+训练/验证/测试按 episode、设备/物体和工况等适用维度划分，不按相邻帧
+随机拆分造成泄漏。保留失败与干预样本及标签来源；评估不能把模型自标
+成功作为独立真值。快照记录删除/授权版本，排队导出在真正读出前重查。
+
 ## 7. Semantic Memory
 
 保存经验证的稳定事实：
@@ -278,6 +303,20 @@ purpose 查询 Episodic、Semantic 和 Artifact。查询不得一次拉取全部
 检索内容可以进入 `CognitiveFrame.memory_refs`，但必须受 context budget
 限制。检索结果不授予 capability、permit 或 Action 执行权。
 
+### 15.1 可替换索引与模型状态
+
+Embedding 是绑定编码器、预处理、维度、距离度量和源内容版本的派生数据，
+不是公共语义真值。更换编码器时重建或隔离索引；查询不可混用不兼容空间。
+重建期间用已批准的可用查询路径或显式不可用，不返回伪造空成功。
+
+存储 adapter 只实现介质、事务和索引，不拥有事实有效性、consent、删除
+或检索权限。替换向量库不能绕过当前访问/删除过滤。查询有输入、候选、
+输出和时间上限；Memory 不因新模型上下文更大就默认扩大保留范围。
+
+推理 hidden state 与工作缓存只由所属实例使用。若确需持久化，须绑定
+模型兼容集合、数据来源、保存授权、失效与恢复条件；不能代替原观测、
+StateEstimate 或 Episode，也不能无条件跨版本恢复。
+
 ## 16. 删除与 Tombstone
 
 - tombstone 必须声明 domain、predicate、through sequence 和 owner；
@@ -289,6 +328,21 @@ purpose 查询 Episodic、Semantic 和 Artifact。查询不得一次拉取全部
 - backup restore 必须重对账 tombstone、policy、consent、revocation 和
   retention，不得绕过当前权限恢复旧数据；
 - 无法证明所有副本删除时，必须返回明确错误并保留受限 delete state。
+
+### 16.1 训练派生与撤销
+
+删除传播包括导出快照、缓存、索引、待训练任务及已知派生模型引用。
+删除原始记录或向量不证明已训练权重遗忘。必须报告处理范围与未解决
+派生关系；必要时请求限制、撤销或重训相关模型，由 Update/Delivery、
+Broker 和相应审批流程执行，不由 Storage 自行修改 stable 资格。
+
+派生关系/删除传播任务本身有容量、持久化与重试合同；容量不足不能宣布
+删除已完全完成。备份恢复和离线导出重新连接后先对账 tombstone 与授权，
+不能把旧快照重新变为可读训练数据。
+
+负测覆盖无保存/训练许可、缺实际提交、命令与观测错配、导出中撤销、
+不兼容 embedding、重建中删除、备份复活与“删除数据即模型已遗忘”的
+错误成功报告。回放仅验证已有轨迹，不证明新策略的反事实效果。
 
 ## 17. 一致性、并发与恢复
 
@@ -381,11 +435,20 @@ purpose 查询 Episodic、Semantic 和 Artifact。查询不得一次拉取全部
 - hippocampal–prefrontal episodic/semantic interaction：
   [Memory review](https://www.sciencedirect.com/science/article/pii/S0301008222001204)
 
+记忆与训练格式研究参考：
+
+- [MemGPT](https://arxiv.org/abs/2310.08560)：有界上下文与外部记忆分层，
+  不意味着模型可自主扩大保存或访问权限。
+- [LeRobotDataset v3](https://huggingface.co/docs/lerobot/lerobot-dataset-v3.md)：
+  低维时序、媒体和 episode 元数据的训练组织；采用哪一投影须固定版本，
+  不宣称对其他训练框架自动无损兼容。
+
 ## 24. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
+| 经历导出、索引替换与训练派生 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

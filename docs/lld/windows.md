@@ -172,6 +172,26 @@ App lifecycle；Windows `AppHost` 只提供 `prepare/start/query/cancel/stop`
 Zenoh、model transport 或 proxy ACK 只证明传输事实，不代表本地 Action 已
 授权、提交或完成。
 
+### 8.1 可替换计算后端的能力证据
+
+模型角色与观测/输出 schema 沿用 AI Core/Sensorimotor；Windows 仅适配进程、驱动、
+时钟、存储及受控外发。模型框架、设备 handle 与张量布局不进入领域 ABI。
+
+启动/激活时核验目标架构、OS、隔离机制、运行时/加速器驱动和资源事实。
+权重、处理器、动作映射按[兼容集合](../terminology.md#term-compatibility-set)
+（版本与配置的绑定集合）核验；缺必需能力时拒绝，不能由 CPU/
+GPU 自动 fallback 改变已批准的时限、数据外发或资源范围。
+
+[Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
+提供进程组与资源管理，不代替 AppContainer/ACL 或网络隔离。可信启动器
+须在运行非可信代码前完成 Job/Token/Sandbox 绑定；不能假定所有间接创建
+路径或子进程都自动进入 Job。加速器资源与远端模型工作另行证明可回收。
+
+影子推理有独立预算；本地 Job 终止或远端取消响应不能被解释成物理输出
+撤销。验收包括 Job 绑定失败、间接创建逃逸、加速器不支持、推理满载、
+旧 generation 结果、暂停/唤醒后输入过期及资源清理未知。
+这些是后续 Windows 批次的验收要求，不把当前宿主文档检查算成平台通过。
+
 ## 9. Sensorimotor 闭环
 
 Windows Full 可以承担视觉、音频和多步
@@ -280,5 +300,6 @@ CPU、memory、process/PID、output 和 latency 阈值必须在目标 ARM64/x86
 | --- | --- |
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
+| 计算后端与平台能力证据 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

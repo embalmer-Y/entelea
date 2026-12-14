@@ -211,6 +211,29 @@ ABI 或平台假设。Entelea 的跨平台领域术语仍由相应 LLD 独立定
 | <a id="term-goal"></a>**Goal** | 带目标标识、优先级和约束的期望状态或工作结果。 | Goal 是决策输入，不是权限、Action 或完成声明。 |
 | <a id="term-goal-epoch"></a>**goal epoch** | 同一 Goal 的版本化代次，用于识别旧 plan、intent 或 receipt 是否仍属于当前目标。 | 不能跨不同 goal 直接比较，也不替代 state/safety revision。 |
 
+### 4.8 模块升级术语
+
+以下定义用于 [HLD 的模块化与升级边界](hld.md#modular-upgrade)，不改变
+已有术语的权威归属；具体数据合同仍待实施批次冻结。
+
+| 术语 | 规范定义 | 所有权与限制 |
+| --- | --- | --- |
+| <a id="term-model-capability"></a>**`ModelCapability`** | 模型实现支持的计算角色、输入输出合同、状态和资源要求的描述。 | AI Core 拥有描述；Sensorimotor 拥有其中引用的观测/预测合同。不是 Broker 的 capability 授权。 |
+| <a id="term-model-role"></a>**model role** | 状态估计、前向预测、动作提案或高层规划等可单独验证的计算职责。 | 中文写“模型角色”；角色不要求独立进程，同一实现可承担多个角色。 |
+| <a id="term-model-transform"></a>**model transform** | 版本化的模型输入处理或输出映射，包括归一化、张量布局和动作表示转换。 | 中文写“模型数据变换”；由模型适配实现承担，不改写原始观测或授予权限。 |
+| <a id="term-model-state"></a>**model state** | 某模型实例持有的隐状态、历史缓存或推理缓存。 | 中文写“模型内部状态”；归适配实例，不是权威 StateEstimate，跨版本复用须有明确兼容合同。 |
+| <a id="term-shadow-evaluation"></a>**shadow evaluation** | 只消费获准输入并记录候选结果、不参与真实执行投递的比较模式。 | 中文写“影子评估”；仍需数据、资源和外发授权，不自动授予 trial/stable 资格。 |
+| <a id="term-compatibility-set"></a>**compatibility set** | 一次激活所需的产物版本、接口、模型数据变换和目标配置的绑定集合。 | 中文写“兼容集合”；Update/Delivery 管资格，领域与平台验证各自兼容条件，不另建授权体系。 |
+
+`ModelCapability` 是待实施批次冻结的版本化数据合同名称，不是新授权类型。
+其他五项是设计术语，不新增公共 API、枚举或持久状态；允许上表所列中文
+短名，不使用“模型能力令牌”“统一世界状态”等混淆权限与派生数据的别名。
+版本/未知值遵守 [Common](lld/common.md#7-schema序列化与版本投影)。
+角色、变换、状态与影子隔离的定义及负测见
+[AI Core](lld/ai-core.md#131-计算角色与后端)、
+[Sensorimotor](lld/sensorimotor.md#52-消费者输入合同)；
+兼容集合及混搭/回滚负测归 [Update/Delivery](lld/update-delivery.md#model-upgrade)。
+
 ## 5. 禁用或受控写法
 
 | 避免写法 | 使用写法 | 原因 |

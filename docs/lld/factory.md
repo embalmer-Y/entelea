@@ -203,6 +203,30 @@ attestation 和 approval state。digest 必须包含算法、长度和 canonical
 Graph mismatch、未知 builder、重名产物或输入不完整时必须阻止 candidate
 晋升。provenance 只证明来源，不证明产物安全或已经获得部署授权。
 
+### 8.1 生成器与验证链升级
+
+DeepSeek harness 仍为已选编程后端；可替换点是其受限会话/工具/候选接口，
+不是授权改选
+供应商或扩大 Workspace。引擎版本、数据外发、费用与取消局限分别冻结。
+
+后续模型、控制器和训练导出器候选同样进入 Artifact Graph。数据快照、
+处理器、训练/转换配置、代码/权重摘要、目标设备映射、评估器与评估集
+版本必须关联；生成器不能改验收器、留出集或通过阈值。
+可复现性要声明算法随机性和平台容差，不能把不同机器的数值差异隐藏。
+
+生成、构建、验证、签名、发布与物理工单继续分权。模型评分、仿真成功、
+生成器自报和 provenance 不能相互替代；验证报告保留失败/未运行项，
+不得只输出成功摘要。训练、模型下载、外发和实物试用须分别授权，
+不因 Job 已获批准就默认包含所有阶段。
+
+验收包括替换后端返回无效候选、评估器/数据污染、产物摘要错配、旧验证
+报告复用、远端取消不明及失败 evidence 丢失。预算/超时/恢复沿用 Step
+合同；不能通过重开 session 自动重放未知非幂等工作。
+
+参考 [in-toto](https://www.usenix.org/conference/usenixsecurity19/presentation/torres-arias)
+与 [SLSA 1.2 provenance](https://slsa.dev/spec/v1.2/provenance)：借鉴产物、
+步骤和来源绑定，不声称已有相应等级合规或部署批准。
+
 ## 9. 时序、预算与预测
 
 Slow Loop Job 必须异步执行并可暂停。每一步必须有 CPU、memory、time、
@@ -300,5 +324,6 @@ output、tool、network、token 和 Artifact 上限。预测的预期复杂度�
 | --- | --- |
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
+| 生成器与模型候选验证链 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

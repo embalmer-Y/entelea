@@ -43,13 +43,16 @@ L1–L4 认知时钟。列出能力不表示已经实现；正式 Lua、Zenoh-Pi
 
 ## 3. 控制环与实时调度
 
+以下图示澄清独立停止路径，不改变原安全权威：
+
 ```text
-ISR / control thread    Fast Loop -> sample, estimate, rules, Action
-Agent workqueue         Slow Loop -> context, bounded local/remote plan
-Safety ISR/watchdog     Safety Path -> e-stop, link/fault, WDT, system_fail
-             \              |           /
-              +------> Action Broker ----+
-                                  -> Safety commit
+ISR sample -> bounded handoff -> Fast Loop -> rules / Action candidate
+Agent workqueue -> Slow Loop -------------> plan / Action candidate
+                                                   |
+                                             Action Broker
+                                                   |
+                                             Safety commit -> driver
+Safety ISR/watchdog -> independent stop/interlock ------------> safe output
 ```
 
 - [Safety Path](../terminology.md#term-safety-path)（停止、互锁和输出保护
@@ -175,6 +178,31 @@ Lua 是否进入产品支持必须由 AIC-3 实测结果裁决。实例清理状
 只设置 [deadline](../terminology.md#term-deadline) 不构成停止保证。一个
 App 耗尽配额时，不得破坏其他独立 arena 或恢复栈。
 
+### 8.1 有界扩展与隔离证据
+
+使用编译期受控装配和最小 schema 投影；不为未来模型强制加入 ROS、MCP、GPU、
+数据库或训练框架。模型角色可以由规则实现或显式不支持，不能返回
+假估计/预测来填补缺失能力。
+
+新模态必须声明静态容量、采样/时钟/校准语义及消费者窗口；原始媒体与
+tensor 不进入共享工作状态。处理器或设备绑定变化时失效旧窗口、缓存
+与动作段；重新建立合格输入后才能发布可用结果。
+
+参照 [Zephyr userspace 约束](https://docs.zephyrproject.org/latest/kernel/usermode/overview.html)，
+用户态/MPU 隔离本身不防 CPU 饥饿，kernel、supervisor 和 host bridge
+仍处于可信边界。须分别验证 VM 指令预算、宿主 C 调用、调度与安全中断
+延迟；“解释器可取消”不能代替各层停止证据。板级无所需隔离或实时能力
+时，不得将该 profile 宣称为已支持。
+
+后台模型、更新或媒体洪峰达到上限时，先拒绝/停止相关非关键工作，
+保留关键控制、readback、停止、终态与恢复容量。量化模型能装入内存
+不证明其时限满足；升级前须实测峰值/尾延迟和负测，不照搬论文 Hz。
+
+新增负测覆盖窗口/arena 满、无可信时间映射、模型初始化失败、旧校准
+缓存、宿主调用无法及时取消及背景负载下独立停止。AIC-3 仍是 ESP32-S31
+同板 WAMR/Lua 对拍，不增加模型、通信或动作流依赖；`native_sim` 结果
+不替代板级调度、隔离、功耗和物理反馈验证。
+
 ## 9. 失败、未知与取消
 
 | 故障 | Core-Lite 行为 |
@@ -265,5 +293,6 @@ VM 指令执行、宿主调用和真实输出。产品运行时按同板数据�
 | --- | --- |
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
+| 有界计算扩展与独立停止投影 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

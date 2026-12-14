@@ -250,6 +250,64 @@ approval level 或 budget。Episodic/Procedural Memory 只可保存经过 consen
 更新摘要和已去敏的
 [evidence](../terminology.md#term-evidence) reference。
 
+<a id="model-upgrade"></a>
+### 9.1 模型兼容集合与生效
+
+模型不是另一套发布系统；代码、权重、规则与处理配置复用现有 Artifact、Package、
+trial/stable 和受管实例。领域合同定义兼容含义，Update/Delivery 绑定其
+验证 evidence，App Manager/平台检查实际运行事实，Broker 逐次判权。
+
+模型的[兼容集合](../terminology.md#term-compatibility-set)至少引用：
+
+- 权重/规则、输入预处理、归一化和输出映射的版本与摘要；
+- 支持角色与输入/输出 schema、运行时/依赖及目标 profile；
+- 设备动作表示、通道映射和校准适用范围；
+- 验证数据/评估器版本、指标与失败报告、资源和取消能力证据；
+- 所需权限、外发类别、来源/许可证及可回滚数据格式。
+
+该集合绑定同一 candidate digest；任一成员变化须重新判断兼容与验证
+范围，不能只替换 weights 保留旧资格。动作通道维度相同不证明单位、
+关节顺序或绝对/相对含义相同。校准既可绑定精确版本，也可绑定已独立
+验证的适用集合；不允许模型自报“仍兼容”。
+
+推荐资格路径：
+
+```text
+candidate -> offline compatibility/evaluation
+          -> approved bounded shadow evaluation
+          -> explicit trial confirmation -> active trial
+          -> independent promotion or rollback
+```
+
+这是现有资格流程的验证活动，不增加 Receipt 或 package state。
+影子评估不授予设备/工具执行权，也不免除数据访问、远端调用和费用审批；
+它只能在已授权的评估环境运行。shadow evidence 不代替独立 trial 确认。
+离线良好但缺真机或目标资源证据时，不得宣称已满足相应 trial 条件。
+
+激活前检查整个集合、当前授权、平台事实与存储迁移。以冷切换为基线；
+模型 hidden state、推理缓存、embedding 索引不能默认跨集合兼容。
+回滚恢复经批准的完整集合及匹配数据，不是仅换回一份权重；未知或不可逆
+迁移须显式拒绝自动回滚并保持受限恢复，不能启动混搭实例。
+
+### 9.2 版本新鲜度与恢复
+
+批准恢复旧功能版本，不等于允许重放旧签名元数据、撤销状态或确认记录。
+选择旧产物仍须当前有效资格与独立 rollback 授权，不能降低信任根、
+更新元数据版本或已知撤销 epoch 来“成功恢复”。
+
+启用远程更新前，平台须提供其防重放状态、可信时间/新鲜度与掉电恢复
+合同；不能验证时拒绝新资格。不得伪造可信时间，也不由更新模块清除本地
+Safety 状态。已运行功能是否继续由其既有资格有效期和安全合同决定，
+不能把更新故障偷偷当成永久授权。
+
+负测包括权重与处理器混搭、角色/动作表示不匹配、旧缓存恢复、影子越权、
+评估器被候选修改、过期元数据、可信时间缺失、降级重放和回滚迁移失败。
+
+参考 [TUF](https://theupdateframework.github.io/specification/latest/) 的
+新鲜度与防混搭原则，以及 [SLSA 1.2](https://slsa.dev/spec/v1.2/provenance)
+的来源证据；二者不代替本地资格和 App 生命周期。本批不引入库、不宣称
+协议合规。模型、代码与权重许可证分别记录，不以仓库开源许可覆盖全部。
+
 ## 10. 安全与能力边界
 
 - 所有入口仍必须由 Broker 绑定 `principal`、target slot、scope、budget、
@@ -316,5 +374,6 @@ approval level 或 budget。Episodic/Procedural Memory 只可保存经过 consen
 | --- | --- |
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
+| 模型兼容集合、验证与回滚 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |
