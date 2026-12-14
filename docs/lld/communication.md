@@ -69,6 +69,25 @@ Zenoh -> EnvelopeVerifier -> PeerPolicy -> Action Broker
 signature、target、schema 和 replay 检查不得省略；反之，应用签名也不替代
 router ACL、隔离和资源限制。
 
+### 3.1 Experiment 网络出口
+
+[Experiment Profile](../terminology.md#term-experiment-profile) 可以把实验
+网段配置为开放出站连接，以便 Zephyr/Core-Lite 使用远端模型、编程或工具
+服务。这里的“开放”只降低 endpoint 预先枚举要求，不取消其它受控边界：
+
+- 请求仍由 Broker 绑定本地主体、goal origin、data class、目的和 budget；
+- 开放路由只来自实验网段/域；生产路由、Secret、credential、trust root
+  和非实验 locator 不可见；
+- 每次连接记录目标类别、实际或归一化 endpoint、数据摘要、字节/token/
+  费用、session、cancel 和结果；
+- 远端返回的代码、plan、tool call 和状态投影仍进入 candidate/schema/
+  validation 路径，不创建本地 principal；
+- profile 过期、撤销、lab route 变更或数据类别不符时立即停止新连接。
+
+实验设备可以与公共/半开放模型服务通信，但这不表示所有网络数据可读。
+文件、记忆、媒体和凭据必须分别授权；任一外发数据被标为生产或未知
+data class 时拒绝。
+
 ## 4. 组件
 
 | 组件 | 责任 |
@@ -354,5 +373,6 @@ schema 协商只选择已批准的兼容投影；未知必需语义拒绝，转�
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
 | 多模态投影与传输替换 | 已获所有者批准；未实现 |
+| Experiment 开放网段与模型出站证据 | 已获所有者批准；生产路由不继承，未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

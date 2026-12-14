@@ -72,15 +72,15 @@ ABI 或平台假设。Entelea 的跨平台领域术语仍由相应 LLD 独立定
 | <a id="term-hld"></a>**HLD / High-Level Design** | 系统级架构、平台边界、实施顺序和总进度的权威设计文档。 | HLD 不重复模块字段、线协议或函数布局；这些由所属 LLD 定义。 |
 | <a id="term-lld"></a>**LLD / Low-Level Design** | 单个模块或平台端口的责任、类型、状态、接口、失败语义和开发进度的详细设计。 | LLD 不得重定义 HLD 已分配的语义所有权或实施顺序。 |
 | <a id="term-aic"></a>**AIC / Architecture Increment** | Entelea 按独立合同、测试和所有者评审组织的架构实施批次。 | AIC 表示计划批次，不表示 API 版本或产品发布版本。 |
-| <a id="term-owner"></a>**Owner** | 有权批准高风险策略、实施批次、硬件操作或产品边界的人或组织。 | 首字母大写表示 Entelea 的授权所有者；不等同于文件 owner、进程 UID 或资源创建者。 |
-| <a id="term-ai-core"></a>**AI Core** | 生成目标、上下文、计划和工具选择建议的认知与编排模块。它不能直接获得设备权限，也不能把模型文本转成执行事实。 | 由 [AI Core LLD](lld/ai-core.md) 拥有；不得简称为“模型”或“LLM”。 |
+| <a id="term-owner"></a>**Owner** | 批准产品/实验边界、信任部署、高风险治理和实施批次的人或组织。Owner 不是设备默认命令者，运行时请求与 peer 请求在目标仲裁中遵守同一入口。 | 首字母大写表示 Entelea 的授权所有者；不等同于文件 owner、进程 UID、资源创建者或模型 `principal`。 |
+| <a id="term-ai-core"></a>**AI Core** | 维护自发目标、上下文、记忆、计划和工具选择的认知与编排模块。它可以提出或采纳目标，但不能把目标转成权限或把模型文本转成执行事实。 | 由 [AI Core LLD](lld/ai-core.md) 拥有；不得简称为“模型”或“LLM”。 |
 | <a id="term-action-broker"></a>**Action Broker** | 所有受控软件动作的唯一准入、授权、资源预留、调度和 Receipt 归属边界。它消费可信主体与平台证据，不执行自由文本。 | 由 [Action Broker LLD](lld/action-broker.md) 拥有。首次出现后同一文档可简称 **Broker**；不得写成通用消息 broker。 |
 | <a id="term-safety-plane"></a>**Safety Plane** | 独立于模型和普通任务队列的信任、密钥、输出保护、互锁、停止和审计锚边界。 | 由[安全与身份 LLD](lld/safety-identity.md)和设备控制约束共同定义；不得简称为“安全模块”以暗示可绕过。 |
 | <a id="term-platform-adapter"></a>**platform adapter** | 把 Linux、Windows 或 Zephyr 的进程、线程、文件、网络、驱动和时钟证据映射到模块公共端口的实现。 | 只实现已声明端口，不拥有业务状态机或授权策略。平台专有简称不得替代完整平台名。 |
 | <a id="term-system-service"></a>**system service** | App Manager、Communication、Storage/Memory、Update 和 Observability 等提供共享能力的运行模块。 | 只能通过 Control Plane 请求受控能力；不能因提供基础设施而取得额外权限。 |
 | <a id="term-domain-capability"></a>**domain capability** | Factory、Physical I/O 等面向具体工作域的受控能力。 | 能力声明不等同于授权；具体动作仍经过 Action Broker。 |
 | <a id="term-full-profile"></a>**Full profile** | 面向 Linux/Windows 完整计算平台的运行能力集合。 | `Full` 是 profile 名；不是 Linux 主机、权限或隔离等级的同义词。 |
-| <a id="term-core-lite"></a>**Core-Lite** | 面向受限 Zephyr 设备的 AI/Core 和控制能力子集。 | 不表示所有模块都能运行，不暗示开放 shell 或进程。 |
+| <a id="term-core-lite"></a>**Core-Lite** | 面向受限 Zephyr 设备的自主控制能力子集，可包含本地快环、有限工作记忆、隔离 App 和异步远端模型协调。 | 不表示所有模型都在 MCU 本地运行，也不暗示开放 shell 或进程。 |
 
 ### 4.2 身份、授权与策略
 
@@ -93,7 +93,9 @@ ABI 或平台假设。Entelea 的跨平台领域术语仍由相应 LLD 独立定
 | <a id="term-capability"></a>**capability** | Action Broker 对特定主体、操作、资源、约束和时段生成或验证的不可越权授权事实。 | 不表示功能“支持/存在”；不得用网络字段或 operation 名直接构造。 |
 | <a id="term-scope"></a>**scope** | capability 或 policy 允许访问的主体、资源、目标、实例、时间和约束集合。 | 不是任意字符串标签；必须来自可信交集或本机绑定。 |
 | <a id="term-policy"></a>**policy** | 描述哪些主体在何种条件下可以获得何种能力的稳定规则。 | 不等同于本次请求、permit 或 AI 建议。 |
+| <a id="term-experiment-profile"></a>**Experiment Profile** | 为受控实验明确启用的、有限时段和范围内的权限/数据/资源/物理包络，绑定专用环境、设备、停止面和治理引用。 | Profile 不能由 AI Core 自行扩大，也不能自动变成生产权限；每次 Action 仍经 Broker、Safety 和 Receipt。 |
 | <a id="term-permit"></a>**permit** | 对一次具体受控动作、目标、参数和时段生成的有限执行资格。 | 不表示动作已经提交或成功；复制到其他请求不得改变其约束。 |
+| <a id="term-permit-envelope"></a>**permit envelope** | 在 Experiment Profile 内对一组设备、区域、工艺、数量/能量/时间上限和停止条件预先批准的动态 Action 容器。 | envelope 不是无限 permit；每个子 Action 仍由 Broker 计算具体 scope/expiry 并记录 Receipt，过期或越界立即拒绝。 |
 | <a id="term-approval-reference"></a>**approval reference** | 对已完成、已签名或受信任确认过程的不可伪造引用，绑定批准范围和参数摘要。 | 文本“用户同意”不是 approval reference；不得把日志记录当作批准。 |
 | <a id="term-budget"></a>**budget** | 动作可预留并结算的 CPU、内存、进程、网络、模型、输出或物理额度上限。 | 预算不得在超限后按“尽力执行”；来源和释放边界由所属模块定义。 |
 | <a id="term-action-level"></a>**action level** | 按风险和管理边界划分的动作类别，例如 `OBSERVE` 至 `REPLICATION`。 | 名称只标明类别；AIC-1 仍须冻结 level 数值与每类准入映射。 |
@@ -201,14 +203,17 @@ ABI 或平台假设。Entelea 的跨平台领域术语仍由相应 LLD 独立定
 | <a id="term-prediction-error"></a>**prediction error** | 在兼容时间、目标、单位和 tolerance 下比较 observed 与 predicted 得到的偏差。 | prediction error 是估计输入，不是 `entelea_result_t`；不能凭误差直接改写 Action result。 |
 | <a id="term-feedback"></a>**feedback** | Action 后来自数字或物理目标的样本、状态事件或测量数据。只有关联、来源、时基和窗口均符合时，才可能成为 readback/evidence。 | feedback 本身不保证已提交、来自目标或足以确认 effect。 |
 | <a id="term-action-intent"></a>**`ActionIntent`** | AI Core 在 Action Broker 准入前生成的、携带预测观测和过期条件的动作候选。 | ActionIntent 不表示授权、提交、运行或完成。 |
-| <a id="term-action-candidate"></a>**`ActionCandidate`** | Fast Loop、Slow Loop、Owner、peer 或 Safety Path 提供给仲裁器比较的候选对象。 | 入选候选仍需转换为 ActionRequest 并由 Action Broker 裁决。 |
+| <a id="term-action-candidate"></a>**`ActionCandidate`** | Fast Loop、Slow Loop 或 Safety Path 从当前目标和输入生成、供仲裁器比较的候选对象。 | `goal_origin` 只记录目标来源，不提供优先级或权限；入选候选仍需转换为 ActionRequest 并由 Action Broker 裁决。 |
 | <a id="term-action-lease"></a>**`ActionLease`** | 在本次候选选中后用于绑定 goal/state/safety revision 和有效期的短期本地租约。 | lease 不授予 capability，不跨进程转移权限，也不证明已经执行。 |
 | <a id="term-plan-proposal"></a>**`PlanProposal`** | Slow Loop 生成的多步骤候选计划及替代、预测、取消和过期条件。 | proposal 本身不执行；每一步仍须转换并通过 Action Broker。 |
 | <a id="term-model-adapter"></a>**`ModelAdapter`** | AI Core 与模型运行时之间的受控调用接口，负责 session、预算、取消、状态和结构化输出。 | ModelAdapter 不是 planner 权威、Action executor 或 policy engine。 |
 | <a id="term-exteroception"></a>**Exteroception** | 来自设备外部环境、通信或用户界面的输入类别。 | 仅是输入分类，不表示数据来源已受信。 |
 | <a id="term-proprioception"></a>**Proprioception** | 设备自身运动、执行器、App、进程和任务状态的输入类别。 | 不包含外部环境感知；不代表命令已经生效。 |
 | <a id="term-interoception"></a>**Interoception** | 设备内部健康、温度、功耗、存储、网络、模型和错误状态的输入类别。 | 不得被直接解释为外部世界状态，也不得改变授权。 |
-| <a id="term-goal"></a>**Goal** | 带目标标识、优先级和约束的期望状态或工作结果。 | Goal 是决策输入，不是权限、Action 或完成声明。 |
+| <a id="term-goal"></a>**Goal** | 带来源、目标标识、优先级、有效期和约束的期望状态或工作结果；可由设备内部状态或外部请求形成。 | Goal 是决策输入，不是权限、Action 或完成声明；外部来源不默认高于自发目标。 |
+| <a id="term-goal-origin"></a>**goal origin** | 目标来自 `SELF`、`OWNER_REQUEST`、`PEER_REQUEST`、`SCHEDULED_POLICY` 或独立 `SAFETY` 事件的可追溯分类。 | 只说明来源，不表示 `principal`、权限或优先级；Owner/peer 请求可被采纳、拒绝、延期或协商。 |
+| <a id="term-self-directed-goal"></a>**self-directed goal** | AI Core 根据设备稳态、资源、记忆、学习、探索或既有承诺形成的目标。 | 自主形成不扩大 capability；目标必须经过相同仲裁、预算、Broker、Safety 和证据合同。 |
+| <a id="term-external-request"></a>**external request** | Owner、用户、peer 或其他系统提出的希望、任务或协作输入。 | 在得到设备采纳并形成当前 Goal 前不等同于命令；采纳/拒绝/协商结果必须可追溯。 |
 | <a id="term-goal-epoch"></a>**goal epoch** | 同一 Goal 的版本化代次，用于识别旧 plan、intent 或 receipt 是否仍属于当前目标。 | 不能跨不同 goal 直接比较，也不替代 state/safety revision。 |
 
 ### 4.8 模块升级术语

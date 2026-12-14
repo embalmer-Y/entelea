@@ -44,42 +44,55 @@
 
 ## 1. 一句话定义
 
-> Entelea 是跨平台设备 AgentOS：设备上的 AI 运行核心统一感知状态、规划
-> 目标、运行 App 和工具，并通过受控接口操作设备能力；平台保留独立的身份、
-> 权限、安全、资源、审计和物理互锁，不允许 AI Core 绕过。
+> Entelea 是跨平台自主设备个体的运行架构：设备持续维护自身身份、目标、
+> 记忆和可演化 App，根据内部状态及外部请求决定观察、学习、协作与行动；
+> 身份、权限、安全、资源、审计和物理互锁仍由独立控制面约束，不能由模型绕过。
 
 “全面控制设备”的准确含义是：
 
-- AI Core 是所有软件行为的总编排者；
-- 它可控制平台明确暴露的 App、文件、命令、网络、存储和 I/O；
+- AI Core 是设备目标形成与软件行为的总编排面；
+- 人类、Owner、peer 和其他系统的请求只是外部目标输入，可被接受、拒绝、
+  延期、协商或转化，不获得默认执行优先级；
+- AI Core 可在
+  [Experiment Profile](terminology.md#term-experiment-profile) 授权范围内生成
+  App、验证行为并通过
+  Broker 请求调用平台明确暴露的文件、命令、网络、存储和 I/O；
 - 它不能直接获得生产密钥、修改安全启动根、伪造 Receipt 或重试未知物理
   效果；
 - 安全控制核和物理互锁拥有最终否决权。
 
-模型不得获得不受限 root。目标是让所有可治理能力都有统一 Agent 入口，
-并把信任和安全放在更小、可验证的控制核。
+“个体”描述持续目标、记忆和决策的工程关系，不声明人的意识、自由意志或
+道德主体身份。模型不得获得不受限 root；自主目标不产生 capability。
+目标是让设备能够自主探索和发展，同时把权限、信任与物理边界放在独立、
+可验证的控制核。
 
 ## 3. 目标分层
 
-1. **设备自治**：观察自身、判断故障、运行/停止 App、恢复服务和更新软件。
-2. **Agent 操作系统**：AI Core 使用文件、命令、网络、模型、存储和领域工具。
-3. **完整计算平台**：ARM/x86 Linux/Windows 具备完整文件、命令、编译、
+1. **个体连续性**：维护自身健康、资源、身份、目标、记忆、行为策略与可追溯历史。
+2. **设备自治**：从自身状态发起观察、维护、故障恢复、学习和 App 演化。
+3. **个体运行架构**：AI Core 使用文件、命令、网络、模型、存储和领域工具。
+4. **完整计算平台**：ARM/x86 Linux/Windows 具备完整文件、命令、编译、
    EDA/CAD 和模型能力。
-4. **嵌入式受限平台**：MCU/Zephyr 使用 Core-Lite，不开放任意 shell/进程。
-5. **多设备协作**：通过 Zenoh 交换能力、状态、任务、结果和产物引用。
-6. **Factory**：完整平台设计软件、固件、PCB、结构件与验证/制造流程。
-7. **具身扩展**：设备设计、接入和管理新 I/O，扩大物理世界可控面。
-8. **长期复制**：在受控工厂完成组装、烧录、校准、身份注入和有限复制。
+5. **嵌入式受限个体**：MCU/Zephyr 使用 Core-Lite，不开放任意 shell/进程，
+   但可异步使用受控模型并演化隔离 Lua App。
+6. **多设备协作**：通过 Zenoh 交换能力、状态、请求、结果和产物引用；
+   外部请求不自动改变目标或权限。
+7. **Factory**：完整平台设计软件、固件、PCB、结构件与验证/制造流程。
+8. **具身扩展**：设备设计、接入和管理新 I/O，扩大物理世界可探索面。
+9. **受控复制实验**：仅在明确 Experiment Profile、独立停止面和数量/能量/
+   身份边界内完成组装、烧录、校准、身份注入与有限复制研究。
 
-首期不承诺 MCU 大模型、任意物理控制、自动采购/产线控制、复制密钥或
-无边界自复制。工程验证通过也不等于真实设备或产品验收通过。
+首期不承诺 MCU 本地大模型、任意物理边界、自动采购、生产产线控制、复制
+生产密钥或离开受控环境的自复制。远端模型可为 Zephyr 提供异步能力，但
+断连不影响本地生存与安全闭环。工程验证通过也不等于生产或产品验收通过。
 
 ## 4. 总架构
 
 ```text
-用户 / Owner / 其他设备 / 外部系统
+内部目标 / 记忆 / 内感受 / 传感器
+用户 / Owner / 其他设备 / 外部请求
                  |
-        Intent / State / Task / Artifact
+        Intent / State / Request / Artifact
                  v
 ┌───────────────────────────────────────────────────────┐
 │                      AI Core                          │
@@ -109,7 +122,7 @@
 
 | 平面 | 责任 | 禁止事项 |
 | --- | --- | --- |
-| AI | 目标、上下文、规划、工具选择、解释 | 直接 root、签名或改安全策略 |
+| AI | 自发目标、外部请求评估、上下文、规划、工具选择、解释 | 把目标写成权限、直接 root、签名或改安全策略 |
 | Control | capability、预算、审批、沙箱、动作与 Receipt | 把模型文本当真实结果 |
 | System Services | App、通信、存储、记忆、更新 | 绕过 Control 直达硬件 |
 | Platform | OS/RTOS 进程、文件、网络、驱动 | 实现业务规划或安全策略 |
@@ -197,6 +210,7 @@ Local trusted host                   Isolated compute (optional)
 | 记忆与训练投影 | Storage/Memory 的查询与 Episode | 有界记录、来源/删除过滤 | 向量索引、训练格式导出；不作为 MCU 必需依赖 |
 | 交付与模型版本 | Update/Delivery 的版本资格 | 验证、明确确认、冷切换 | 模型与处理器联合试用；不自动热切换 |
 | 通信与诊断 | Communication/Observability 的领域投影 | Zenoh 与本地可查询证据 | 外部工具/trace 适配；不产生本地权威 |
+| 自主行为权限 | Broker 的 profile/policy/permit 交集 | Production Profile 与实验边界分离 | Experiment envelope 内自动模型调用、App 演化和低风险 I/O；L4/L5 仍受区域/能量/停止面约束 |
 
 可信装配层必须在启动或激活前检查所需功能、schema、资源和平台事实。
 缺失必需能力时明确拒绝；仅可使用预先批准且满足当前依赖的备用实现。
@@ -230,7 +244,7 @@ Local trusted host                   Isolated compute (optional)
 | AIC-2 | 观测类型、窗口、预测用途、版本/失效与宿主负测 | GPU、训练、具体世界模型 |
 | AIC-3 | 原运行时与确定性 I/O 对拍，检查模型/通信关闭时的闭环 | 学习控制器、动作流、额外硬件 |
 | AIC-4 | 模型角色、后端适配、异步结果与只读影子比较 | 必选云 API、在线学习 |
-| AIC-5/6 | 经历/索引版本、派生数据、模型兼容集合与交付 | 无限历史、自动遗忘或自动晋升 |
+| AIC-5/6 | 经历/索引版本、派生数据、模型兼容集合与交付 | 无限历史、自动遗忘、未经验证的生产晋升 |
 | AIC-7/8/9 | 远端合同投影、平台隔离与资源事实对拍 | 跨平台能力等价假设 |
 | AIC-10/11/12 | 候选生成/验证、设备映射与受控物理扩展 | 跳过工作单、安全和复制审批 |
 
@@ -243,16 +257,50 @@ Local trusted host                   Isolated compute (optional)
 的 p99/最大延迟、停止时限、资源峰值、预测误差及不确定性覆盖率。未实测
 时不借用论文频率作为产品承诺；后续仍按原 AIC 小批确认合同、实施与评审。
 
+#### 4.2.3 Experiment Profile
+
+自主目标和模型驱动 App 演化默认只在明确启用的 Experiment Profile 内获得
+较宽运行权限。该 Profile 由独立部署/治理过程一次性建立，绑定设备或
+设备组、有效期、实验网络、数据类别、模型端点、工作区、可用 App 运行时、
+低风险 I/O、物理区域、能量/数量/时间预算和独立停止面。
+
+Profile 生效后，AI Core 可以在包络内自主选择数字开发、模型调用、Lua App
+试用和物理实验；不要求 Owner 逐次发送命令或批准同一包络内的每个动作。
+Package/App 的独立验证、Action Broker 准入、Receipt、Safety 和 readback
+仍逐次生效。过期、撤销、网络/区域边界不符或独立停止失效时，宽权限立即
+失效，未完成动作按既有取消与 unknown 规则对账。
+
+实验网段可以采用开放出站连接，以降低 Zephyr 访问模型与工具服务的限制；
+开放只作用于已批准实验路由，不暴露生产 Secret、信任根或任意宿主文件。
+每次外发仍受身份、数据类别、脱敏、字节/token/费用和目的预算约束，完整
+记录请求目的、端点类别、数据摘要和结果。
+
+Experiment Profile 不得：
+
+- 修改 L0、Safety、Broker、host bridge、trust root、签名根或自身权限；
+- 直接 patch 正在运行的宿主代码、驱动或固件；
+- 绕过独立验证、digest、Receipt、readback 或停止面；
+- 把实验 App、grant、permit、数据或模型调用自动转为生产资格。
+
+模型生成的 Lua App 只能进入独立 candidate/影子/trial 实例。测试、资源和
+行为合同满足预先批准策略后可以自动切换到实验 stable slot；失败自动回滚。
+“实时修改”表示异步生成和在安全边界切换版本，不表示原地覆盖执行内存。
+
 ## 5. AI 运行核心
 
-AI Core 是多时钟、多记忆、双过程控制栈，不是单个 LLM 循环。本结构借鉴
-双过程认知、预测处理、层级运动控制和动作选择机制，但不声明意识或
-主观体验。设备控制栈可分为 L0–L4，但 AI Core 本体只包含
-L1 Fast、L2 Slow、L3 Consolidation 和 L4 Development；L0 Safety/Servo
+AI Core 是持续目标、多时钟、多记忆、双过程控制栈，不是单个 LLM 循环，也
+不是等待人类指令的命令解释器。本结构借鉴双过程认知、预测处理、层级
+运动控制和动作选择机制，但不声明意识或主观体验。设备控制栈可分为
+L0–L4，但 AI Core 本体包含 L1 Fast、L2 Slow、L3 Consolidation 和
+L4 Development；L0 Safety/Servo
 属于独立 Safety/Platform Plane，不依赖 AI Core、模型或云。
 
 ```text
-Owner / Sensors / Apps / Peers / Interoception
+Self state / Memory / Goals <---- Interoception / Sensors
+External Owner / Peer / Schedule requests
+                    |
+                    v
+        Goal Formation + Conflict/Commitment
                     |
                     v
        Sensor Fusion + State Estimation
@@ -288,18 +336,42 @@ Owner / Sensors / Apps / Peers / Interoception
 | L1 Fast Loop | 规则、FSM、小模型 | ms–s | Slow 不可用时继续运行符合策略的本地规则 |
 | L2 Slow Loop | LLM、检索、规划、搜索、模拟 | s–min/h | 异步失败，不阻塞固定功能 |
 | L3 Consolidation | 情景/语义/程序记忆与索引 | 空闲/周期 | 延迟、限流、删除安全优先 |
-| L4 Development | App、模型和产品参数候选 | 版本/试用 | 只产生候选，必须晋升/回滚 |
+| L4 Development | App、模型和产品参数候选 | 版本/试用 | 只产生候选；由独立验证与交付策略试用、晋升或回滚 |
 
-Zephyr 可提供独立 L0 + 有限 L1 AI Core；Linux/Windows Full profile 提供
-独立 L0 安全边界 + L1–L4 AI Core。L1–L4 只能经 Action Broker 请求受限
-动作，不能取得 L0 的直达控制权。
+Zephyr 提供独立 L0 + 有限 L1，并可运行有界远端 L2 Slow 与 L4
+Development 协调器；
+Linux/Windows Full profile 提供独立 L0 安全边界 + L1–L4 AI Core。L1–L4
+只能经 Action Broker 请求受限动作，不能取得 L0 的直达控制权。Zephyr 的远端 L2/L4 是本地请求、状态和结果协调，不表示大模型、验证器
+或完整 Factory 运行在 MCU 内。
+
+#### 自主目标与外部请求
+
+AI Core 持续维护自身目标集合。目标可由设备稳态、资源维护、经验预测、
+学习缺口、好奇/探索、既有承诺、Owner/peer 请求或独立 Safety 事件形成。
+[goal origin](terminology.md#term-goal-origin) 只记录来源，不授予权限或
+默认优先级。Owner 和 peer 请求必须先进入评估，结果可以是接受、拒绝、
+延期、协商、分解或合并。
+
+目标维护至少区分：
+
+- `active goal`：当前投入资源的目标；
+- `commitment`：已经公开或已向 peer 承诺的受约束目标；
+- `maintenance goal`：健康、存储、能源、连接、模型可用性的持续目标；
+- `learning goal`：降低不确定性、比较模型、生成 App 或验证新能力；
+- `external request`：尚未被采纳或正在协商的外部输入。
+
+一个来源无法覆盖其他目标的安全、权限和资源合同。拒绝外部请求时仍可
+记录原因和可协商条件；请求内容不得直接写入 policy、capability、permit、
+Safety 参数或 App 权限。自发目标同样必须经过 Action Broker，不能凭来源
+`SELF` 扩大执行范围。
 
 ### 5.2 Global Cognitive Workspace
 
 每轮产生有限 `CognitiveFrame`：
 
 ```text
-frame_id / goal_epoch / state_revision / safety_revision
+frame_id / active_goals[] / goal_origins[] / goal_epoch
+state_revision / safety_revision / experiment_profile_ref
 attention_items[]
 perception_summary[]
 interoception_summary
@@ -343,17 +415,19 @@ Slow Loop 是异步认知/规划面：
 - 返回时重新核对 goal/safety/capability revision。
 
 Slow 输出只进入 Action Broker 或证据/候选面，不能抢占未授权设备动作。
-模型/网络不可用时，Fast Loop 与固定功能继续，Slow capability 显式
-`UNAVAILABLE/DEGRADED`。
+Zephyr 可将此计算异步委托给实验网段内的远端模型，同时保留本地状态、
+goal origin、deadline、取消和结果校验。模型/网络不可用时，Fast Loop 与
+固定功能继续，Slow capability 显式 `UNAVAILABLE/DEGRADED`。
 
 ### 5.5 动作仲裁
 
-Fast/Slow/Owner/Peer/Safety 候选共享 Action Arbitration：
+Fast/Slow/Safety 产生候选；Owner、peer 和用户请求首先进入目标评估，
+不是默认优先的 Action 来源。所有候选共享 Action Arbitration：
 
 1. safety hard veto；
-2. principal/capability/policy；
+2. principal/capability/profile/policy；
 3. state/safety/capability revision；
-4. 目标、资源和互斥；
+4. 活跃目标、既有承诺、目标冲突和资源互斥；
 5. priority/confidence/cost/deadline；
 6. affect 只作为有限 tie-break、探索或谨慎参数。
 
@@ -398,9 +472,9 @@ AI Core 使用分离记忆：
 - Audit/Evidence。
 
 情感模块定义 valence、arousal、urgency、uncertainty、energy pressure、
-interaction relevance 等有界内部状态。它们可影响 attention、Slow
-escalation、验证强度、记忆巩固和交互语气，但不能授权、确认、修改安全
-判据或删除证据。
+interaction relevance 等有界内部状态。它们可形成设备维护、学习和探索
+方向，也可影响 attention、Slow escalation、验证强度、记忆巩固和交互
+语气，但不能授权、确认、修改安全判据或删除证据。交互语气不是服从关系。
 
 完整接口见 [存储/记忆 LLD](lld/storage-memory.md) 与
 [Affect/Drive LLD](lld/affect.md)。AI Core 的状态机、接口、负测与实现
@@ -429,12 +503,17 @@ device.update/rollback()
 每个动作经过：
 
 1. schema、版本、sender、目标校验；
-2. principal + capability + scope 交集；
-3. CPU/内存/功耗/模型/网络/外发预算；
-4. 风险级和审批政策；
-5. 平台隔离执行；
-6. Accepted/Running/Terminal Receipt；
-7. 来源、输入摘要、产物、资源使用和审计。
+2. goal origin、Experiment/production profile 与目标有效性检查；
+3. principal + capability + scope 交集；
+4. CPU/内存/功耗/模型/网络/外发预算；
+5. 风险级、当前 profile 和预批准 envelope；
+6. 平台隔离执行；
+7. Accepted/Running/Terminal Receipt；
+8. 来源、输入摘要、产物、资源使用和审计。
+
+Experiment Profile 中预批准的动作无需逐次 Owner 命令或确认；Broker 只检查
+请求是否仍在 profile 包络、额度、设备区域和有效期内。Production Profile
+不得继承实验能力或开放网络策略。
 
 继续沿用：
 
@@ -465,32 +544,42 @@ device.update/rollback()
 
 | 能力 | Zephyr Core-Lite | Linux Full | Windows Full |
 | --- | --- | --- | --- |
-| 常驻 AI Core | 有限 L1（L0 在 AI Core 外） | L1–L4（L0 在 AI Core 外） | L1–L4（L0 在 AI Core 外） |
-| 快环/慢环 | 快环必选；慢环可选/远端 | 本地/远端慢环 | 本地/远端慢环 |
+| 常驻 AI Core | CL-1 + CL-2 的远端 Slow/Development 协调（L0 在 AI Core 外） | L1–L4（L0 在 AI Core 外） | L1–L4（L0 在 AI Core 外） |
+| 快环/慢环 | 快环必选；慢环可通过受控远端模型异步运行 | 本地/远端慢环 | 本地/远端慢环 |
 | Sensorimotor | 有界本机传感/输出闭环 | 多模态+OS/网络/工具 | 多模态+OS/网络/工具 |
 | 记忆 | bounded buffer/episodic | 分层 memory/index | 分层 memory/index |
 | Affect/Drive | compact deterministic vector | 完整有界 state/adaptation | 完整有界 state/adaptation |
-| App | 首批分别验证 WAMR/Wasm 和 Lua，产品运行时待实测裁决 | 首批验证隔离的 Linux 原生进程，其他运行时待评审 | Wasm/process/service/sandbox，后续批次 |
+| App | 首批分别验证 WAMR/Wasm 与 Lua；Lua 是后续模型生成/替换行为的目标运行面，仍按实测裁决 | 首批验证隔离的 Linux 原生进程，其他运行时待评审 | Wasm/process/service/sandbox，后续批次 |
 | Shell/命令 | 默认无 | 有，受控 | 有，受控 |
 | 文件 | 固定分区/窄路径 | workspace + 批准路径 | workspace + ACL 路径 |
 | 编译/EDA/CAD | 无 | 可用 | 可用 |
 | Zenoh | pico | native/binding | native/binding |
-| Factory 组合能力 | 不支持本地设计链 | 按已部署的操作提供 | 按已部署的操作提供 |
+| Factory 组合能力 | 不运行完整设计链；可向受控远端模型请求 Lua/App 候选并在本地验证 | 按已部署的操作提供 | 按已部署的操作提供 |
 
 ### 8.1 Zephyr Core-Lite
 
 MCU AI Core 是轻量调度器，不是在 MCU 上移植完整桌面 Agent：
 
 - 设备模型、App、策略和固定工具表；
-- 确定性规则 + 可选小模型/远端规划；
-- 受限 App。首批分别验证 WAMR/Wasm 和 Lua，产品支持的运行时与实例数按实测裁决；
+- 确定性规则 + 可选小模型/受控远端规划；远端慢环是预期产品能力，
+  但 AIC-3 验收不依赖模型；
+- 受限 App。Lua 用作模型生成低风险行为候选的实验运行面；首批仍分别
+  验证 WAMR/Wasm 与 Lua，产品支持的运行时与实例数按实测裁决；
 - 无任意 shell、任意文件系统或私钥读取；
 - 有界上下文、观测和结果记忆；
 - Zenoh-Pico 能力/状态/任务/结果；
+- Experiment Profile 中可开放实验网段出站，但仍记录模型输入类别、字节、
+  token/费用与结果，不得暴露生产凭据；
 - 模型或云失效时保留固定功能。
 
-设备能力可分为独立 `L0 Control`、`L1 Agent-Lite`、`L2 Edge Agent`；其中
-只有 L1 及以上属于 AI Core，接口存在不表示已实现相应层。
+设备能力可分为独立 `CL-0 Control`、`CL-1 Agent-Lite`、
+`CL-2 Edge Agent`；其中只有 CL-1 及以上包含本地 AI Core 协调，接口存在
+不表示已实现相应层。
+
+Zephyr 的 CL-2 表示本地对远端模型的异步协调，不表示模型常驻 MCU。
+模型生成代码不得直接覆盖 active instance；必须进入 candidate、隔离
+验证、实验 trial 和安全边界切换，失败时回滚。L0/host/driver/Safety 不
+由 Lua 生成或替换。
 
 ### 8.2 Linux Full
 
@@ -519,6 +608,21 @@ Windows 基线：
 若只启动普通子进程，必须标为 `development-only`，不能宣称与 Linux
 Full 同等隔离。
 
+### 8.4 Experiment Profile
+
+Experiment Profile 是跨平台的显式运行态，不是 development-only 的代名词。
+它可用于给自发目标、模型生成 App、开放实验网络和有界物理工作更宽的
+policy，但必须同时固定：
+
+- 专用实验设备/身份、激活时段、撤销方式和独立 e-stop；
+- 可读写的数据类别、模型/网络端点、工作区与保留周期；
+- Lua/LuaJIT/Wasm 等动态 App 的静态检查、运行时限制、资源与回滚策略；
+- 允许的 I/O channel、workcell、区域、能量、速度、数量和停止条件；
+- L4/L5 实验动作的 envelope permit；每次动作仍产生独立 Action/Receipt，
+  不要求逐次人类批准，但 permit 到期、撤销或 Safety 失效立即停止新动作；
+- 生产 Profile 永远不能继承实验 grant、实验 stable slot、实验数据或模型
+  endpoint；转入生产必须重新验证、部署与审批。
+
 ## 9. App 与运行时
 
 App 是受管软件单元，可以独立运行、提供零个或多个 `Operation`，并发布已声明的
@@ -533,14 +637,18 @@ AI Core <- ActionReceipt <- Action Broker <- 实例状态与执行证据
 
 Linux 和 Zephyr 共用 App 数据模型、管理 API 和生命周期规则。平台差异由宿主内部
 函数表和运行时适配器承接。交付服务管理版本资格，App Manager 管理运行实例，Broker
-管理动作准入和回执。AI Core 可请求调用、启动、停止或更新 App，权限和晋升由可信策略
-裁决。共享类型、接口原型及首批方案见 [App Manager LLD](lld/app-manager.md)。
+管理动作准入和回执。AI Core 可以根据自发目标请求生成、调用、启动、停止、
+替换或回滚 App；是否允许自动 trial/晋升由当前 profile 和独立验证策略
+裁决。模型不直接修改 active bytes。共享类型、接口原型及首批方案见
+[App Manager LLD](lld/app-manager.md)。
 
 ## 10. 身份、能力与信任
 
 身份至少分为 `OWNER / DEVICE / AI_CORE / APP / PEER / FACTORY /
 BUILDER / WORKCELL`。`FACTORY` 是能力 profile，不是自动可信身份。
 App 提供的 `Operation` 以宿主绑定的 App 实例身份执行。
+`OWNER` 是治理与接口身份，不是运行时 `AI_CORE` 的上级命令源；Owner
+请求、peer 请求和 AI Core 自发目标只在 goal origin 上不同。
 
 Capability 描述：
 
@@ -571,6 +679,7 @@ evidence: version/digest/measurement/attestation
 ```text
 ActionRequest
   request_id / parent_goal_id
+  goal_origin / experiment_profile_ref
   requester / target_device
   service / operation / capability
   arguments_digest / scope
@@ -602,20 +711,23 @@ ActionReceipt
 | L4 Physical Process | 工艺/试验 | 烧录、装配工具、供电/复位 |
 | L5 Replication | 生产并启用新设备 | 造板、组装、身份注入、复制 |
 
-以上 Action 级别与认知栈层号是两套独立编号。Action L0–L3 可在长期策略
-内自动化；Action L4–L5 需要授权工作单、安全区域、急停、
-数量/能量预算和独立停止面。无人值守只表示审批前置为可验证策略，不表示
-删除物理安全。
+以上 Action 级别与认知栈层号是两套独立编号。Production Profile 中，
+Action L0–L3 可在长期策略内自动化；L4–L5 需要独立工作单和具体授权。
+[Experiment Profile](terminology.md#term-experiment-profile) 中，L4/L5 仍必须有已批准的实验
+[permit envelope](terminology.md#term-permit-envelope)、专用
+区域、急停、数量/能量预算和独立停止面，但包络生效期间可由 AI Core
+自发选择并逐次执行，无须 Owner 为每次 Action 下命令或确认。profile 或
+permit 过期时，所有新动作立即拒绝。
 
 ## 12. 存储、记忆与审计
 
 | 域 | 内容 | AI 可见性 |
 | --- | --- | --- |
 | Identity | 设备公钥/策略锚 | 不读私钥 |
-| Policy | owner 授权、风险级、预算 | 通常只读 |
+| Policy | 治理/Experiment 授权、风险级、预算 | AI 通常只读；不得改写 |
 | App | candidate/stable/manifest | 按权限 |
 | Sensor Buffer | 最近传感、序列、quality/uncertainty | 当前认知轮 |
-| Working Memory | CognitiveFrame、goal、plan、active receipt | Agent 读写，严格有界 |
+| Working Memory | CognitiveFrame、goal origin/commitment、plan、active receipt | Agent 读写，严格有界 |
 | Episodic | 经历、动作、因果和来源 | 同意/删除/分类 |
 | Semantic | 实体、关系和可验证知识 | 来源/版本/撤销 |
 | Procedural | 操作步骤、规则版本和参数引用 | 按版本读取，实际执行仍经 Broker |
@@ -624,6 +736,7 @@ ActionReceipt
 | Artifact | 源码、二进制、EDA/CAD、报告 | 内容寻址 + 权限 |
 | Audit | 动作、拒绝、回执、归属 | App 不可改 |
 | Secret | 云凭据、签名请求、制造令牌 | 只经窄 broker |
+| Experiment Data | profile/epoch、模型调用、App candidate/trial、实验动作与结果 | 独立数据域；不得回流生产 |
 
 采集不等于保存/上传；MCU 只保留有界环和摘要；Secret 不进入模型上下文。
 
@@ -636,6 +749,8 @@ ActionReceipt
 - 首期 client + 显式 locator + router relay；
 - 不依赖组播发现；
 - 固件、源码、PCB、CAD 等大产物不内联消息。
+- Experiment Profile 可开放实验网段用于远端模型/编程，但模型调用仍
+  绑定 data class、预算和 Broker 入口；开放网络不改变 Zenoh 的 peer 权限。
 
 2026-11-26 调研核实 Zenoh / zenoh-pico 1.10.2；TLS、资源和兼容矩阵仍须
 在实现批次重测并 pin。
@@ -703,8 +818,8 @@ Factory 是 Full AI Core 组合受控 App Operation 与平台内建适配器实�
 系统服务、运行时或统包权限。每步由 Action Broker 独立判权，独立验证、试用、晋升仍归交付链：
 
 ```text
-Goal
- -> Requirements
+Self Goal / External Request
+ -> Accepted Requirements
  -> Software/Firmware
  -> Schematic/PCB
  -> Mechanical/Enclosure
@@ -731,7 +846,7 @@ Goal
 | 软件/固件 | GCC/Clang、CMake、Ninja、Zephyr | CLI + 结构化结果 |
 | 电路/PCB | KiCad | ERC/DRC/Gerber/drill/BOM |
 | 结构件 | FreeCAD、OpenSCAD | headless Python/console/CLI |
-| Agent 编程 | owner 批准的 harness | Workspace/Tool adapter |
+| Agent 编程 | 已固定来源/许可证的 harness | Workspace/Tool adapter；可服务 Full 节点及受控 Zephyr 远端请求 |
 | 证明 | SLSA、in-toto、CycloneDX | attestation + BOM |
 
 调研确认 KiCad CLI 支持 headless BOM、Gerber、drill、ERC/DRC；FreeCAD 支持
@@ -742,14 +857,19 @@ FactoryJob 至少包含：
 ```text
 FactoryJob
   requirement / target_profile
+  goal_origin / execution_profile
   architecture_constraints / safety_constraints
   allowed_tools / resource_budget
   output_contract / verification_plan
   artifact_repository / approval_level / lineage
 ```
 
-Factory 可以生成候选，但不能修改可信验收标准、读取产品签名私钥、直接把
-候选标 stable、自动部署或直接控制未经批准的 workcell。
+Factory 可以根据自发 Goal 或已采纳外部请求生成候选，但不能修改可信验收
+标准或读取产品签名私钥。Production App/物理工作仍要求相应独立授权；
+Experiment Profile 中模型生成的低风险 Lua/App 可由 Update/Delivery
+按预批准验证策略自动试用、晋升和回滚，Factory 不自行改变 stable。
+Zephyr 不运行完整 Factory，只可请求远端 ProgrammingAdapter 生成候选并
+在本地隔离验证。
 
 产物图记录 builder id、工具版本、命令、输入/输出 digest、materials/products
 关系、测试、签名者和批准政策。in-toto/SLSA/CycloneDX 是格式候选；它们
@@ -780,11 +900,13 @@ Factory 可以生成候选，但不能修改可信验收标准、读取产品签
 | E0 Self-Monitor | 诊断、恢复软件服务 | 无制造 |
 | E1 Self-Upgrade | 设计/构建/试用软件 | 数字产物 |
 | E2 Self-Design | 设计 I/O、PCB、结构和固件 | 数字设计 |
-| E3 Assisted Fabrication | 提交已验产物到授权产线 | 人/政策工作单 |
-| E4 Assisted Assembly | 编排烧录、装配、测试和校准 | 授权 workcell + 互锁 |
+| E3 Bounded Fabrication | 在实验 permit envelope 内提交已验产物 | 专用 workcell + 数量/能量/时间边界 |
+| E4 Bounded Assembly | 自主编排烧录、装配、测试和校准 | 实验 region + permit envelope + 互锁 |
 | E5 Bounded Replication | 复制有限数量的验证设备 | 独立 permit |
 | E6 Long-term Embodiment | 自维护、自扩展制造闭环 | 新独立安全/治理评审 |
 
+E3–E5 在 Experiment Profile 中可以由 AI Core 自发选择，无须逐次 Owner
+命令；Production Profile 仍要求相应工作单、operator 或独立治理批准。
 E5/E6 是长期目标，不是本轮实现。复制必须：
 
 1. 为每个子设备生成唯一身份和私钥，禁止复制父密钥；
@@ -849,16 +971,17 @@ CBOR。每个领域仍由所属 LLD 定义 canonical payload 和信任边界。
 3. [`ModelCapability`](terminology.md#term-model-capability)（模型实现的功能描述，不是执行授权）
 4. AppManifest / AppVersionRef / AppInstanceRef
 5. AppOperationDecl / AppEventDecl
-6. Goal / Plan
-7. ActionRequest / ActionReceipt
-8. SensorSample / StateEstimate / Prediction / Feedback
-9. CognitiveFrame / AttentionItem / AffectState
-10. MemoryEntry / MemoryQuery
-11. ArtifactDescriptor / Attestation
-12. PeerOffer / Task
-13. FactoryJob
-14. ProvisioningRecord
-15. ReplicationPermit（仅 E5）
+6. Goal / GoalOrigin / Commitment / Plan
+7. ExperimentProfile / PermitEnvelope
+8. ActionRequest / ActionReceipt
+9. SensorSample / StateEstimate / Prediction / Feedback
+10. CognitiveFrame / AttentionItem / AffectState
+11. MemoryEntry / MemoryQuery
+12. ArtifactDescriptor / Attestation
+13. PeerOffer / Task
+14. FactoryJob
+15. ProvisioningRecord
+16. ReplicationPermit（仅 E5）
 
 协议版本化；未知字段、类型和版本必须 fail-closed 或使用明确投影。
 
@@ -910,10 +1033,17 @@ ESP32-P4 不再纳入本轮开发与验证。
 Lua 另记宿主 C 调用的停止表现。复位阈值见 §25，不与物理输出停止时限混用。
 真机前置条件见 [§25](#25-决策与实施边界)。按同板证据另行裁决 Zephyr 产品保留 Wasm、Lua 或两者。
 
+此批只建立动态 App 与受限动作的底线；不让模型、Zenoh 或外部服务成为
+通过条件。AIC-3 模型关闭时的验证结果不代表 Zephyr 已实现远端慢环，也
+不改变后续 AIC-4 的产品需求。
+
 ### AIC-4 Slow Loop + ModelAdapter
 
 LLM/search/world model 的异步 Plan、stale revision、budget/cancel、工具调用；
-先在开发 workspace 中验证，不写安全策略或生产部署。
+Zephyr 使用受控远端调用的有限协调器，Linux/Windows 可本地或远端运行。
+Slow Loop 可以按自发目标发起模型调用和候选生成，但结果仍进入 Broker。
+先在隔离实验 workspace 验证，不写 Safety 策略或授权规则；断连时固定功能
+独立运行。
 
 ### AIC-5 分层记忆与 Affect
 
@@ -923,7 +1053,9 @@ propagation、Affect/Drive/Interoception；情感关闭/损坏时 Fast Loop 与�
 
 ### AIC-6 App 与存储统一
 
-多 App、统一包/试用、对象/产物/Memory 后端和 SecretStore。
+多 App、统一包/试用、对象/产物/Memory 后端和 SecretStore。加入模型生成
+Lua/App 的 provenance、候选验证、Experiment Profile 自动 trial/promotion、
+安全边界 cold switch 与回滚合同。
 
 ### AIC-7 Zenoh
 
@@ -938,22 +1070,26 @@ descriptor/capability/state、task/receipt、Artifact URI、签名和重放防�
 ### AIC-9 Zephyr Core-Lite
 
 以 AIC-3 在同一参考板上的 WAMR/Wasm 与 Lua 对拍证据裁决 Core-Lite 的产品运行时，
-再推进受限 App、Zenoh-Pico、模型适配、更新和资源验收。
+再推进受限 App、Zenoh-Pico、异步远端模型适配、模型生成 Lua 候选和更新。
 Fast Loop、Working State、sensor feedback 必须独立于慢模型运行。
 
 ### AIC-10 Factory 数字设计
 
 软件、KiCad、FreeCAD/OpenSCAD、DRC/ERC、构建、测试和证据图。
-由 Slow/Development Loop 组合受控操作产出候选，不新增 Factory 运行时，不替代设备控制。
+Slow/Development Loop 可以根据内部目标或外部请求产出候选；Zephyr 只通过
+受控远端编程服务生成 App 候选，完整工具链仍由 Full 节点承载。
+不新增 Factory 运行时，不替代设备控制。
 
 ### AIC-11 具身扩展
 
 I/O/driver/calibration、readback、烧录/试验/装配适配器和安全 workcell。
+Experiment Profile 可使用预先批准的区域/能量/数量/时间 envelope 允许
+AI Core 自发实验；Production Profile 保持具体工单和独立审批。
 
 ### AIC-12 复制研究
 
-身份、permit、lineage、上限、停止、撤销、逃逸和 unknown 负测；未通过
-独立政策和硬件评审前不进产品。
+身份、permit envelope、lineage、上限、停止、撤销、逃逸和 unknown 负测；
+仅在专用实验边界研究无人值守动作，未通过独立政策和硬件评审前不进产品。
 
 ## 22. 验收重点
 
@@ -969,13 +1105,16 @@ I/O/driver/calibration、readback、烧录/试验/装配适配器和安全 workc
 - crash 后从 Receipt 恢复；
 - `effect=UNKNOWN` 的非幂等动作不自动重试；
 - 模型离线时确定性服务正常。
+- self goal 与 Owner/peer external request 使用同一仲裁；来源不改变 capability。
+- 请求可被接受、拒绝、延期或协商，拒绝原因可追溯。
 
 ### Full 平台
 
 - 文件路径/symlink、进程树、网络、凭据和私钥拒绝；
 - CPU/内存/PID/output/time 预算；
 - Linux/Windows 同一 Action 语义；
-- development/production profile 不混称。
+- development/production profile 不混称；
+- Experiment/Profile grant、网络策略和实验 stable slot 不进入生产。
 
 ### Zephyr
 
@@ -983,7 +1122,10 @@ I/O/driver/calibration、readback、烧录/试验/装配适配器和安全 workc
 - Fast/Slow/Workspace/Affect 的过载与失效降级；
 - 无 shell/任意文件；
 - WAMR/Lua 停止、配额和恢复；
-- 网络、模型、存储失效时明确降级。
+- 远端模型调用可取消、限流、验证 data class，断网不阻塞固定功能；
+- 模型生成 Lua candidate 只能 shadow/trial/cold-switch，无法 patch active
+  instance/host/L0；
+- 网络、模型、存储失效或 Experiment Profile 撤销时明确降级。
 
 ### Memory/Affect
 
@@ -1007,10 +1149,14 @@ I/O/driver/calibration、readback、烧录/试验/装配适配器和安全 workc
 - 装配/烧录有真实 Receipt；
 - 新设备身份唯一，无未登记实例；
 - permit 过期、数量耗尽和撤销均 fail-closed。
+- Experiment permit envelope 可允许无人逐次确认，但不能越设备、区域、
+  能量/数量/时间或 Production Profile。
 
 ## 24. 提案不变量
 
 - AI Core 是软件行为的唯一高层编排面；
+- AI Core 可以形成自发目标，Owner/peer 请求是输入而非默认命令；
+- Goal source 不授予权限，实验自决仍逐次经过 Broker、profile、Safety 和 Receipt；
 - App 管理、操作调用和受控 I/O 请求由 Action Broker 裁决；
 - Safety Plane 不依赖模型、Factory 或云；
 - capability 取 manifest、policy 和宿主授权交集；
@@ -1022,6 +1168,9 @@ I/O/driver/calibration、readback、烧录/试验/装配适配器和安全 workc
 - MCU/Linux/Windows 能力不得互相冒充；
 - 物理效果由独立回读/安全控制器确认；
 - 复制必须身份唯一、数量有限、可撤销和可停止。
+- Experiment Profile 的宽权限不能泄漏到 Production Profile；
+- 模型生成 App 不得直接 patch active instance、host、L0 或 Safety；
+- 实验网段开放不等于可读取任意数据或越过 egress/data-class policy。
 
 签名不保证良善，模型可能受注入，Factory 可产生恶意候选，物理试用可能
 先发生影响，分区无法保证强一致，制造偏差不能全由仿真消除。最终复制还
@@ -1041,6 +1190,8 @@ I/O/driver/calibration、readback、烧录/试验/装配适配器和安全 workc
 | 身份、授权与回执 | App Manager 管目录与实例，平台发布资源及约束，Broker 分层判权；有副作用的动作 `ACCEPTED`、`RUNNING` 和终态先持久化再对外确认、交付或通知；未知效果对账、不盲重放，迟到证据不改旧终态。[Action Broker](lld/action-broker.md#61-aic-3-持久化与调度边界) |
 | I/O 反馈与快环输入 | 模块化采集、分流与读回；关键输入和回执不依赖注意力；首批采用规则，后续神经网络仅替换候选排序路径。[Sensorimotor](lld/sensorimotor.md#51-模块化反馈与注意力) |
 | 参考环境与验收 | Linux 为 RK3576 ARM64；Zephyr 为 ESP32-S31，同板分别测试 WAMR/Wasm 与 Lua。共享测试 App 的行为和用例，先测软件语义，再做经授权的低风险真机验收。[AIC-3](#aic-3-首批平台与运行时验证) |
+| 自主目标与运行权限 | AI Core 可形成自发目标；外部请求不默认优先。Experiment Profile 用预批准包络放宽实验权限，Production Profile 不继承。 |
+| Zephyr 自演化 App | AIC-3 只验证 WAMR/Lua 基线；AIC-4/6/9 逐步加入受控远端模型、模型生成 Lua、独立验证、自动试用、冷切换和回滚。 |
 
 ### 实施与真机前置条件
 
@@ -1053,15 +1204,24 @@ I/O/driver/calibration、readback、烧录/试验/装配适配器和安全 workc
 ### 实测后裁决
 
 - 根据 Zephyr 同板对拍决定产品保留 Wasm、Lua 或两者，确定 Core-Lite 的最低能力、
-  实例数和资源预算。Linux 和 Windows 的正式运行时集合随各自产品批次冻结。
+  实例数和资源预算。Lua 是模型生成 App 的目标运行面，但只有停止、隔离、
+  内存和 host-call 合同实测通过后才可承担自演化；若不通过，Zephyr 必须
+  先退回固定 App 或保留 WAMR，不能因产品目标降低证据门槛。
+- Linux 和 Windows 的正式运行时集合随各自产品批次冻结。
 
 ### 后续批次待决定
 
-- **AI Core 扩展**。慢环模型选型与预算、计划失效条件、注意力容量和筛选规则、状态估计与预测误差、分层记忆与巩固、Affect 及数据治理。
+- **AI Core 扩展**。自发目标的形成/冲突/承诺、远端模型选型与预算、
+  计划失效条件、注意力容量和筛选规则、状态估计与预测误差、分层记忆与
+  巩固、Affect 及数据治理。
 - **平台与交付**。Linux/Windows 生产隔离、设备身份和安全启动/attestation、按需启动、多实例路由、App 数据迁移、试用与回滚。
 - **跨设备协作**。Zenoh 拓扑、TLS 和端点策略、应用签名、消息格式与对端请求裁决，以及产物、记忆和凭据共享边界。
-- **App 自扩展与 Factory**。Factory 的组合能力定位不变。编程后端保留 DeepSeek 选型，不继承旧 harness；生产模型/API 版本、隔离、外发、独立验证与发布、EDA/CAD 接入随对应批次细化。
-- **具身扩展与复制**。后续批次的授权工作单、独立停止和数量上限等边界。
+- **App 自演化与 Factory**。Lua/App 自生成属于受控 Development 能力，
+  Factory 只提供可用工具组合。编程后端保留 DeepSeek 选型，不继承旧
+  harness；模型/API 版本、隔离、实验出站、独立验证、自动试用和生产发布
+  随对应批次分别验证。
+- **具身扩展与复制**。实验 permit envelope、独立停止、实验区域和
+  数量/能量/时间上限与 Production Profile 分离。
 
 ## 26. 调研依据
 
@@ -1154,6 +1314,7 @@ AIC-3 先验证共享逻辑合同与假后端，再实现各平台绑定。真�
 | Common 与模块 LLD 归属 | 设计重组已获所有者批准 | Common 基础合同与领域合同已分层；不代表实现、测试或验收通过 |
 | HLD 与现有领域 LLD | 设计基线已保留 | 分组和依赖方向已同步 |
 | 模块化、兼容与升级设计 | 已获所有者批准；未实现 | §4.2 与全部 16 份 LLD、术语和开发布局已联动；不授权开始实现，不改变下列既有批准记录或 AIC 状态 |
+| 自主个体、实验权限与 Zephyr 自演化 | 已获所有者批准；未实现 | 已重写目标来源、Experiment Profile、远端模型、Lua/App 自动试用与实验物理包络；未改变 Action/Receipt V1、AIC-3 基线或 Safety 权威 |
 | AI Core / Sensorimotor 术语 | T2 已获所有者批准 | 已统一认知帧、感知数据、预测、feedback/readback/evidence；未改变运行语义，未实现 |
 | 文档写作体感（批 1） | 已获所有者批准 | 只处理 HLD、术语表与 AI Core 的 4 处明确句式命中；设计与权限边界未变，状态语义与测试/验收合同未变 |
 | Observability LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及 Telemetry/Audit/Evidence/Receipt/查询保留边界；未改变 AIC-3 分路观测决策 |

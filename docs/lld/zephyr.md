@@ -14,13 +14,16 @@
 
 ## 1. 责任、Profile 与权威
 
-Zephyr Core-Lite 在 MCU 上运行固定设备模型、有限工具、受限 Wasm/Lua、
-Zenoh-Pico、状态/更新和安全闭环。它不得提供任意 shell、任意文件、生产
-私钥或直接的 [Factory](factory.md)（受控数字设计能力）执行接口。
+Zephyr Core-Lite 在 MCU 上维护持续设备目标、有限工具、受限 Wasm/Lua、
+Zenoh-Pico、状态/更新和安全闭环。固定控制并非整个产品目标：Lua/受限
+运行时还为模型生成低风险行为候选提供隔离演化面。它不得提供任意 shell、
+任意文件、生产私钥或直接的 [Factory](factory.md)（受控数字设计能力）
+执行接口。
 
-Core-Lite 可以运行 [Fast Loop](../terminology.md#term-fast-loop)（快环）、
-轻量确定性规划，以及可选的远端或小模型
-[Slow Loop](../terminology.md#term-slow-loop)（慢环）。所有
+Core-Lite 运行 [Fast Loop](../terminology.md#term-fast-loop)（快环）、
+轻量确定性规划，并可通过有界本地协调器调用实验网段内远端模型形成
+[Slow Loop](../terminology.md#term-slow-loop)（慢环）。远端重计算是产品
+能力，AIC-3 基线验收仍可在模型关闭时完成。所有
 [Action](../terminology.md#term-action)（受控动作）仍必须经过
 [Action Broker](../terminology.md#term-action-broker)（受控动作准入器），
 真实输出仍由 [Safety Plane](../terminology.md#term-safety-plane)（独立安全
@@ -32,11 +35,11 @@ Core-Lite 可以运行 [Fast Loop](../terminology.md#term-fast-loop)（快环）
 
 | 层 | 目标 | 约束 |
 | --- | --- | --- |
-| `L0` | 固定控制、[App](../terminology.md#term-app)（受管软件单元）、状态、安全 | 先采用确定性实现；不要求模型 |
-| `L1` | 本地/远端计划、有限工具、通信 | 有界 [`ActionRequest`](../terminology.md#term-action-request)（版本化动作请求）、Receipt 和 working memory |
-| `L2` | 小模型、更多 App/预测 | 仅在资源和停止机制实测后开放 |
+| `CL-0` | 固定控制、[App](../terminology.md#term-app)（受管软件单元）、状态、安全 | 确定性实现；不要求模型 |
+| `CL-1` | 本地快环、有限工具、自发维护/学习 Goal | 有界 [`ActionRequest`](../terminology.md#term-action-request)（版本化动作请求）、Receipt 和 working memory |
+| `CL-2` | 远端慢环、有限 Development/App 演化协调、更多预测 | 只做有界远端请求和结果校验；资源、停止和实验 profile 实测后开放 |
 
-这里的 `L0/L1/L2` 是 Core-Lite 产品能力分级，不是
+这里的 `CL-0/CL-1/CL-2` 是 Core-Lite 产品能力分级，不是
 [action level](../terminology.md#term-action-level)（动作风险级别），也不是 AI Core 的
 L1–L4 认知时钟。列出能力不表示已经实现；正式 Lua、Zenoh-Pico 和多 App
 支持仍须通过对应验收。
@@ -73,7 +76,10 @@ Safety ISR/watchdog -> independent stop/interlock ------------> safe output
 | 组件 | 责任 | 实时/资源边界 |
 | --- | --- | --- |
 | `Scheduler/Bus` | Fast Loop、Slow Loop、working state、overrun | 固定 thread、ring 和 sequence |
+| `Goal/Commitment` | 自发 Goal、外部请求协商和当前承诺 | 有界表、origin/revision/expiry |
 | `Broker/Runtime` | Action、WAMR/Lua、step 和 [budget](../terminology.md#term-budget)（资源额度） | 静态 table、独立 arena |
+| `RemoteModelAdapter` | 受控远端模型调用、取消、用量和结构化结果 | 数据类别、实验网络、输出/在途上限 |
+| `EvolutionRunner` | Lua/App candidate、隔离测试、trial 和回滚请求 | 独立 slot/arena，不接触 active state |
 | `Sensor/Estimator` | sample [quality](../terminology.md#term-quality)（数据质量）和 [Prediction](../terminology.md#term-prediction)（预测记录） | ISR copy、bounded model |
 | `SafetyAdapter` | channel、driver 和 [readback](../terminology.md#term-readback)（独立回读） | 唯一产品输出路径 |
 | `Zenoh Adapter` | presence、task 和 Receipt | locator、queue 有界 |
@@ -94,6 +100,7 @@ CoreLitePrediction
   model_epoch/target/horizon, expected range, confidence/expiry
 
 CoreLiteWorkingState
+  active_goals[]/goal_origin/commitments, profile_ref/epoch
   goal/phase/capability, estimate/error
   attention/affect[bounded], resource/safety revision
 
@@ -110,6 +117,8 @@ CoreLiteAction
 授权；实际授权仍由 Broker 根据可信上下文计算。`CoreLiteAction` 只是
 [`ActionRequestV1`](action-broker.md#4-公共与扩展数据类型) 的有界投影，
 不是已授权 Action。
+模型或外部请求不得把 `goal_origin` 写成 `principal`；Goal 只参与本地
+选择，权限仍由可信 host、profile 和 Broker 交集决定。
 
 Zephyr 跨线程交接不得把 C `struct` 的内存布局当作合同；跨网络、
 宿主/来宾边界和持久记录必须使用显式
@@ -137,8 +146,9 @@ Sensorimotor schema 把领域质量标为 `UNKNOWN` 或 `DEGRADED`；这些值�
 `ActionReceiptV1.state`，也不得通过插值变成物理效果
 [`CONFIRMED`](../terminology.md#term-receipt-effect)。
 
-Fast Loop 使用本地确定性控制。Slow Loop 可以改变
-[Goal](../terminology.md#term-goal)（目标约束）或模型，但任何输出仍必须
+Fast Loop 使用本地确定性控制。Slow Loop 可以根据内部状态形成或调整
+[Goal](../terminology.md#term-goal)，并向远端模型请求计划或 App 候选，
+但任何输出仍必须
 经过 Broker 和 Safety Plane。Prediction 一致不证明动作已经完成；只有符合
 合同的独立
 [evidence](../terminology.md#term-evidence)（证据）才能用于更新 Receipt 的
@@ -151,6 +161,11 @@ WAMR 与 Lua 在各自的工作上下文推进来宾代码。来宾事件或定�
 App 的独立行为；可信 [host](../terminology.md#term-host)（执行与管理环境）
 通过 [平台兼容层](app-manager.md#6-平台兼容层) 管理就绪、调用、停止和
 回收。
+
+Lua 是模型生成低风险 App 的目标运行面。模型只返回源码/包候选，不直接
+取得 Lua state 或 host handle。candidate 在独立 instance 中完成语法、静态
+API、行为、资源与停止检查，再由 Update/Delivery 决定自动 trial/promotion。
+active instance 不被原地写入；切换只发生在已批准调用边界并可回滚。
 
 `LOADED` 是后端内部事实。初始化和 host binding 完成后才能发布 `READY`。
 运行时超时或 trap 必须进入相应的失败或对账流程；独立 L0 仍按安全合同
@@ -184,6 +199,23 @@ App 耗尽配额时，不得破坏其他独立 arena 或恢复栈。
 数据库或训练框架。模型角色可以由规则实现或显式不支持，不能返回
 假估计/预测来填补缺失能力。
 
+Zephyr 可以连接开放实验网段，但连接权仍来自
+[Experiment Profile](../terminology.md#term-experiment-profile)。Profile
+限定数据类别、目的、token/字节/费用、任务数和超时；不暴露生产 Secret、
+任意文件或 host credential。远端返回的模型文本、代码、工具调用和配置
+均是 candidate，不自行构造 `principal`、profile 或 grant。
+
+自演化循环至少为：
+
+```text
+self Goal -> remote model/programming request
+          -> Lua/App candidate + provenance
+          -> syntax/API/behavior/resource checks
+          -> shadow/trial in isolated slot
+          -> experiment policy auto-promotion or rollback
+          -> active generation -> readback/evidence
+```
+
 新模态必须声明静态容量、采样/时钟/校准语义及消费者窗口；原始媒体与
 tensor 不进入共享工作状态。处理器或设备绑定变化时失效旧窗口、缓存
 与动作段；重新建立合格输入后才能发布可用结果。
@@ -215,6 +247,7 @@ tensor 不进入共享工作状态。处理器或设备绑定变化时失效旧�
 | cancel after I/O commit | `state=CANCELLED`、`result=ENTELEA_E_CANCELLED`、`effect=UNKNOWN`；等待 readback/stop evidence |
 | clock/WDT blind | 拒绝未证明时序动作；达到阈值时进入 `system_fail` |
 | heap/stack/queue exhaustion | bounded failure；不得停止 Safety Path |
+| experiment profile expired/revoked | 关闭模型开放网络、自动 promotion 和新实验物理动作；已提交动作按原 Receipt/evidence 对账 |
 
 取消不证明请求未提交，也不撤销已经发生的效果。
 [非幂等](../terminology.md#term-idempotency) Action 的
@@ -249,6 +282,14 @@ Flash、Zenoh、日志、
   capability 和 [permit](../terminology.md#term-permit)（单次执行资格）。
 - Affect/Drive 和 attention metadata 不参与 output limit、trial grant、
   approval 或 e-stop。
+- Experiment Profile 可以预批准 Lua/App 自动试用、实验网络和低风险 I/O；
+  L4/L5 实验则必须绑定独立 work/[permit envelope](../terminology.md#term-permit-envelope)、
+  区域、能量/数量和停止
+  面。Profile 生效期间每个动作仍由 Broker 产生独立 Receipt，不要求
+  Owner 逐次命令或批准。Profile 一旦过期或撤销，开放网络、自动 promotion
+  和新物理动作立即失效。
+- 生成的 Lua/App 可以调用的 host import、I/O 和网络类别由 candidate
+  manifest 固定；远端模型、App self-report 或活跃 instance 不得临时扩大。
 
 ## 13. 负向测试与验收指标
 
@@ -261,6 +302,12 @@ Flash、Zenoh、日志、
 - model、Zenoh 或 storage 不可用时状态明确，Safety Path 和固定功能正常；
 - peer 不能直接执行；slot、digest 和授权在每次调用时复核；复位可恢复
   trial、meta 和 audit；
+- 模型把外部请求写成 `principal`、越过 Experiment Profile、直接 patch
+  active Lua state，或把实验 grant 带入 Production Profile 时全部拒绝；
+- 自动生成候选的静态检查、behavior test、资源、自动 trial、cold switch
+  和 rollback failure 均有确定性结果；
+- 开放实验网络不得读取 Secret/host file，profile 撤销后不得再发送模型
+  请求或开始新物理动作；
 - Core-Lite 的 Action、`effect` 和 cancel 语义与
   [Full profile](../terminology.md#term-full-profile)（完整计算平台 profile）
   对拍。
@@ -282,10 +329,13 @@ VM 指令执行、宿主调用和真实输出。产品运行时按同板数据�
    板级开发前核对 ESP32-S31 的具体板型、Zephyr 支持状态和工具链。
    真机阶段须落实低风险 I/O 夹具、负载、测量方法、验收阈值和明确授权。
    不得沿用 ESP32-P4 的板级配置、实测数据或阈值。
-2. 产品运行时取舍、实例数、heap/PSRAM 和停止合同仍未决定。
-3. 首个产品 profile 的最小能力，以及 zenoh-pico、TLS、session 和本地模型
-   资源门槛仍未决定。
+2. 产品运行时取舍、实例数、heap/PSRAM 和停止合同仍未决定；Lua 是
+   App 自演化目标，但未通过 AIC-3 停止/隔离证据前不能进入产品。
+3. CL-2 远端模型的端点、context、开放实验网络、取消、token/费用和
+   session 资源门槛；是否支持本地小模型仍由板级证据决定。
 4. 记忆持久化范围，以及真板功耗、唤醒、并发和长期验收阈值仍未决定。
+5. 模型生成 Lua 自动 trial/promotion 的静态检查、行为测试、段间冷切换、
+   rollback anchor 和实验 stable 资格。
 
 ## 15. 开发进度
 
@@ -294,5 +344,6 @@ VM 指令执行、宿主调用和真实输出。产品运行时按同板数据�
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
 | 有界计算扩展与独立停止投影 | 已获所有者批准；未实现 |
+| 自发 Goal、远端模型与 Lua 自演化 | 已获所有者批准；AIC-3 基线不变，未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

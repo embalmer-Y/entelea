@@ -30,15 +30,19 @@ Update/Delivery 不拥有生产签名私钥，不验证用户身份，不将
 [AI Core](../terminology.md#term-ai-core) 的
 [confidence](../terminology.md#term-confidence)、
 [Affect/Drive](../terminology.md#term-affect) 或工程测试当作
-[Owner](../terminology.md#term-owner) confirmation。数字
+[authorization reference](../terminology.md#term-approval-reference)。
+数字
 [Artifact](../terminology.md#term-artifact) 候选只有完成：
 
 ```text
 Artifact -> independent verification -> trial
-         -> approval reference -> promotion/rollback decision
+         -> authorization/profile reference
+         -> promotion/rollback decision
 ```
 
-才可以进入 stable 选择；链上任一步缺失都必须
+才可以进入 stable 选择。Production Profile 的人工授权与 Experiment
+Profile 的预批准自动策略是不同 authorization source；两者都必须绑定具体
+candidate digest 与范围。链上任一步缺失都必须
 [fail-closed](../terminology.md#term-fail-closed)。
 
 ## 2. Fast Loop、Slow Loop 与 Attention
@@ -63,7 +67,9 @@ Global Cognitive Workspace -> compatibility / rollback risk / expiry hint
 版本、健康、compatibility 和 confirmation expiry 摘要，不承载签名、Secret、
 capability 或 [permit](../terminology.md#term-permit)。
 [attention metadata](../terminology.md#term-attention-metadata) 只能改变候选
-展示顺序；不得绕过 `PENDING_CONFIRM`、延长确认时效或自动 promote。
+展示顺序；不得延长确认时效。自动 promote 只允许
+[Experiment Profile](../terminology.md#term-experiment-profile) 的
+预先批准 policy 直接满足 authorization 条件，不得把它当作 attention 权限。
 
 ## 3. 数据模型
 
@@ -71,16 +77,20 @@ capability 或 [permit](../terminology.md#term-permit)。
 PackageDescriptor
   schema_version, app_id, version
   payload_kind, platform, architecture, slot
+  execution_profile, profile_epoch
   package_length, declared_digest, computed_digest
   manifest_digest, signature_refs, builder, provenance
 
 TrialRecord
   state, candidate_version, slot, epoch
   package_digest, permission_list, execution_budget
-  submitted_at, confirmed_at, deadline, owner_confirmation_ref
+  execution_profile, profile_epoch
+  submitted_at, confirmed_at, deadline
+  authorization_ref, authorization_source
 
 StableRecord
   present, slot, package_digest
+  execution_profile, profile_epoch
   permission_list, execution_budget
   promoted_by, evidence_refs, revocation_epoch
 
@@ -120,7 +130,7 @@ Zephyr 可以采用 CDDL 定义的紧凑投影，但 domain state 和 Receipt
 | `Intake` | 长度、类型、container、budget 和 slot 预检 | 按扩展名猜 payload |
 | `Stager` | 有序 chunk 写与 [readback](../terminology.md#term-readback) | 在验证前改变 active slot |
 | `Verifier` | 整包 digest、COSE/签名和 payload 绑定 | 读取生产私钥 |
-| `TrialStore` | 单 candidate、epoch、confirmation binding 和 gate | 自动确认 |
+| `TrialStore` | 单 candidate、epoch、authorization binding 和 gate | 接受模型自报，或越过 profile/digest/epoch 自动确认 |
 | `StableSet` | stable grant、revocation 和 digest binding | 运行 App |
 | `SlotManager` | candidate/stable/rollback 物理布局 | 同槽并发写 |
 | `Recovery` | 双副本比较、domain recovery status 和受限恢复 | 选择最宽松副本 |
@@ -149,14 +159,16 @@ EMPTY -> STAGING -> VERIFYING -> VERIFIED
 ```
 
 图中的状态是 Update/Delivery package state。特别地，`CONFIRMED` 表示
-trial candidate 的 Owner confirmation 已被独立流程确认，不是 Receipt
-`effect=CONFIRMED`；二者必须通过类型和关联字段区分。
+trial candidate 的独立 authorization reference 已验证；Production Profile
+中来源可以是 Owner/治理确认，Experiment Profile 中可以是预先批准的
+`auto_trial` / `auto_promote` policy。它不是 Receipt `effect=CONFIRMED`；
+二者必须通过类型和关联字段区分。
 
 - `VERIFYING` 成功只证明 container、signature 和 digest；不证明兼容、健康、
   用户接受或 App 可运行。
 - `PENDING_CONFIRM` 不授予 execution；slot 变化必须使旧
   [approval reference](../terminology.md#term-approval-reference) 失效。
-- `ACTIVE_TRIAL` 必须精确绑定 Owner confirmation、permission、budget、
+- `ACTIVE_TRIAL` 必须精确绑定 authorization source/ref、permission、budget、
   candidate digest、version、slot 和 epoch；另一个 candidate 不得复用。
 - `PROMOTED` 或 trial end 的持久提交必须以事务语义生效；失败必须保守
   恢复到 `ACTIVE_TRIAL`，或把独立 domain recovery status 标为
@@ -175,9 +187,9 @@ admit -> reserve slot
       -> verify signature and embedded payload
       -> bind manifest/permissions/budget/version/slot
       -> PENDING_CONFIRM
-      -> owner confirmation for explicit object
+      -> independent confirmation or active Experiment policy
       -> trial or reject
-      -> independent promotion/rollback action
+      -> independently selected promotion/rollback action
 ```
 
 `slot activate` 只记录待运行事实。App Manager 在装载前和每次 Operation
@@ -203,8 +215,8 @@ admit -> reserve slot
 - verify、promote、revoke 不因优先级绕过 budget；
   [Safety Plane](../terminology.md#term-safety-plane) 可以立即
   关闭访问能力和输出。
-- Owner confirmation 必须带 expiry epoch；Slow Loop 和 attention metadata
-  不得刷新或延长确认。
+- Owner/治理 authorization 或 Experiment policy reference 必须带 profile
+  epoch 与 expiry；Slow Loop 和 attention metadata 不得刷新或延长。
 - 进程/Zephyr 重启点必须位于可记录边界。无法证明已写入时不得自动重试
   非幂等 Action。
 
@@ -245,7 +257,7 @@ plan -> expected compatibility window -> trial observations
 ```
 
 模型不得把 Prediction 改写为 `VERIFIED`、`PROMOTED` 或稳定资格，不能读取
-Owner confirmation Secret，也不能依据 Affect Tag 改变 capability、permit、
+Owner/Experiment authorization Secret，也不能依据 Affect Tag 改变 capability、permit、
 approval level 或 budget。Episodic/Procedural Memory 只可保存经过 consent 的
 更新摘要和已去敏的
 [evidence](../terminology.md#term-evidence) reference。
@@ -275,14 +287,26 @@ trial/stable 和受管实例。领域合同定义兼容含义，Update/Delivery 
 ```text
 candidate -> offline compatibility/evaluation
           -> approved bounded shadow evaluation
-          -> explicit trial confirmation -> active trial
+          -> verified trial authorization -> active trial
           -> independent promotion or rollback
 ```
 
 这是现有资格流程的验证活动，不增加 Receipt 或 package state。
 影子评估不授予设备/工具执行权，也不免除数据访问、远端调用和费用审批；
-它只能在已授权的评估环境运行。shadow evidence 不代替独立 trial 确认。
+它只能在已授权的评估环境运行。shadow evidence 不代替独立 trial
+authorization reference。
 离线良好但缺真机或目标资源证据时，不得宣称已满足相应 trial 条件。
+
+模型或设备自身生成的 Lua/App 候选可使用同一路径。在 Experiment Profile
+中，独立 policy 可以预先授权自动 `trial` 和 `promote`，前提是候选来源/
+输入、静态验证、行为测试、资源上限、host import、I/O/data scope、
+rollback anchor 和候选 digest 全部匹配。自动推进只消费该 policy grant；
+不能由模型自签、自报验证或自行延长 policy。
+
+自动 promotion 只产生实验 stable slot。失败、异常资源、profile 过期、
+behavior drift、readback 缺口或 rollback failure 时立即撤销候选的实验资格，
+恢复已验证 slot，并保留 Action/Receipt/evidence。生产 promotion 必须使用
+独立生产授权，不能复用实验 signature、policy、grant、data 或 stable slot。
 
 激活前检查整个集合、当前授权、平台事实与存储迁移。以冷切换为基线；
 模型 hidden state、推理缓存、embedding 索引不能默认跨集合兼容。
@@ -301,7 +325,8 @@ Safety 状态。已运行功能是否继续由其既有资格有效期和安全�
 不能把更新故障偷偷当成永久授权。
 
 负测包括权重与处理器混搭、角色/动作表示不匹配、旧缓存恢复、影子越权、
-评估器被候选修改、过期元数据、可信时间缺失、降级重放和回滚迁移失败。
+评估器被候选修改、过期元数据、可信时间缺失、降级重放、实验 policy
+泄漏到 Production Profile、AI 自报验证通过和回滚迁移失败。
 
 参考 [TUF](https://theupdateframework.github.io/specification/latest/) 的
 新鲜度与防混搭原则，以及 [SLSA 1.2](https://slsa.dev/spec/v1.2/provenance)
@@ -364,7 +389,8 @@ Safety 状态。已运行功能是否继续由其既有资格有效期和安全�
 1. Full profile candidate/stable 多槽布局与文件系统原子语义。
 2. 跨重启 trial state、数据迁移和用户可见 rollback UX。
 3. 后续固件的格式版本化、降级边界与不可逆维护迁移。
-4. 可信 Owner confirmation transport、expiry 和多用户冲突。
+4. 可信 Owner/治理 authorization transport、Experiment policy reference、
+   expiry 和多主体冲突。
 5. stable capability/budget 与 package signature 的长期绑定方案。
 6. 真实擦写、掉电、满盘和远程下载的平台阈值。
 
@@ -375,5 +401,6 @@ Safety 状态。已运行功能是否继续由其既有资格有效期和安全�
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
 | 模型兼容集合、验证与回滚 | 已获所有者批准；未实现 |
+| Experiment 自动试用、晋升与生产隔离 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

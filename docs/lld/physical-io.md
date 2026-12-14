@@ -233,9 +233,18 @@ frame、校准切换、模型切换时旧段到达、映射失败和读回来源
 ## 7. Work Permit 与安全工作单
 
 `WorkPermit` 是以下动作中
-[permit](../terminology.md#term-permit) 数据的结构化载体。permit 绑定一次
-具体目标、[Artifact](../terminology.md#term-artifact)、参数、时段、
-stop policy 和数量/能量上限，不表示动作已经提交或成功。
+[permit](../terminology.md#term-permit) 或实验
+[permit envelope](../terminology.md#term-permit-envelope) 数据的结构化载体。
+普通 permit 绑定一次具体目标、[Artifact](../terminology.md#term-artifact)、
+参数、时段、stop policy 和数量/能量上限；permit 及 envelope 都不表示动作
+已经提交或成功。
+
+在 [Experiment Profile](../terminology.md#term-experiment-profile) 中，
+同一独立批准可建立一个有界 permit envelope，允许 AI Core 在区域、设备、
+工艺、数量、时间、能量和 Artifact 集合内连续选择 L4/L5 子动作。每个
+子动作仍由 Broker 派生具体 scope、产生独立 Receipt、检查 readback 和
+消耗 envelope 额度。Owner/治理批准的是 envelope，不是逐次命令。
+Production Profile 不使用该自动派生路径。
 
 ```text
 WorkPermit
@@ -245,6 +254,7 @@ WorkPermit
   max_quantity, energy/material/tool/time
   required_interlocks/estop/operator_presence
   allowed_variants, expected_receipts
+  execution_profile, profile_epoch, envelope_scope
   stop_policy, audit/evidence policy
 ```
 
@@ -257,7 +267,9 @@ revocation epoch。arm、execute 和 stop 必须分步提交。permit 过期、�
 operator 或 [Owner](../terminology.md#term-owner) approval 不得由模型、
 [peer](../terminology.md#term-peer)、Artifact 文本或自报 identity 生成。
 [approval reference](../terminology.md#term-approval-reference) 必须指向
-独立、已验证的确认过程。
+独立、已验证的确认过程。实验中，reference 可以绑定一个未过期的 permit
+envelope；模型可以在 envelope 内自发派生 Action，但不得新增区域、设备、
+工艺、数量、能量、停止条件或外发范围。
 
 ## 8. 时序、优先级与实时约束
 
@@ -326,8 +338,8 @@ permit 和 instance lineage 所属的 Audit/evidence 具有独立保留和删除
 | --- | --- | --- |
 | E0 Self-monitor | 诊断/观察 | 任何制造 |
 | E1/E2 digital | 固件、PCB、结构、仿真 | 实体产出 |
-| E3/E4 physical | 已验证 WorkOrder/permit-bound test | 自主产线/改安全 |
-| E5 bounded replication | 唯一身份、有限数量候选 | key clone/无限复制 |
+| E3/E4 physical | 已验证 WorkOrder/permit-bound test | production 物理产线/改安全 |
+| E5 bounded replication | 唯一身份、有限数量候选 | production key clone/无限复制 |
 
 上述阶段描述边界，不表示阶段已经获批或实现。Factory 生成的 Artifact
 digest 只是 WorkOrder 输入，不是 physical authority。workcell endpoint
@@ -335,7 +347,9 @@ digest 只是 WorkOrder 输入，不是 physical authority。workcell endpoint
 已准入且经 Safety preflight 的受限 Adapter 调用。
 
 E3–E5 的真实烧录、装配、测试、复制和身份注入仍须独立许可、workcell
-互锁、真实停止面和本轮之外的所有者授权。
+互锁、真实停止面和专用实验边界。Production Profile 中每个独立物理作业
+须重新验证 permit；Experiment Profile 只允许在已批准 envelope 内无人
+逐次确认，并随每个子动作扣减数量/能量/时间预算。
 
 ## 12. 安全与能力边界
 
@@ -348,6 +362,8 @@ E3–E5 的真实烧录、装配、测试、复制和身份注入仍须独立许
 - `WorkPermit` 由 Owner、operator 和安全
   [`policy`](../terminology.md#term-policy)（稳定规则）发行；模型、
   Affect/Drive、attention metadata、peer 或 Artifact 文本不得修改它。
+- Experiment permit envelope 可以在有效期和额度内派生多个子 Action；
+  一个 envelope 不得跨设备、区域、profile 或生产边界复用。
 - sensor/motor module 不继承 bus/host 的全权；registration 只描述有界
   instance、channel 和 safe envelope。
 - camera、audio、storage 的采集、保存、外发和 model use 必须使用独立
@@ -368,6 +384,8 @@ E3–E5 的真实烧录、装配、测试、复制和身份注入仍须独立许
   仍运行；
 - duplicate child key/instance id、parent private key copy、未登记设备；
 - calibration/driver update 的 unsafe trial、rollback failure、capability leak；
+- Experiment envelope 被模型扩张、过期后继续派生、复用到其他设备或
+  Production Profile；开放网络请求未经 data-class/egress 过滤；
 - 将 `UNKNOWN` 写入 Receipt `state`，或把 driver 函数返回值直接写为
   `effect=CONFIRMED`；
 - `PhysicalReceipt` 修改 `ActionReceiptV1` 终态，或只凭 Prediction 判定
@@ -406,5 +424,6 @@ E3–E5 的真实烧录、装配、测试、复制和身份注入仍须独立许
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
 | 设备映射与升级验证 | 已获所有者批准；未实现 |
+| Experiment permit envelope 与无人逐次确认动作 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

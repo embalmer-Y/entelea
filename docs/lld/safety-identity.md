@@ -263,6 +263,24 @@ Safety command 和 Broker 路径。
 分离的保障思路；其保证依赖模型与可达性条件。本项目仅借鉴边界，不据此
 声称已有形式证明、认证或产品安全验收。
 
+### 8.2 Experiment Safety Envelope
+
+[Experiment Profile](../terminology.md#term-experiment-profile) 可以让 AI
+Core 在预批准的区域、设备、I/O、工作单、速度/力/能量/数量和时段内
+自主选择 L3–L5 Action，但不能把宽权限写入 Safety 本身。Broker/Platform
+只向 Safety 提交每次具体命令；Safety 不信任 profile、模型或 WorkPermit 的
+自报值，仍在输出边界复核当前设备 envelope、互锁、e-stop 和停止条件。
+
+实验 envelope 由独立部署/治理过程建立，profile_epoch 与目标物理配置绑定。
+它可允许一个 permit 支持多个子动作，使个体无需逐次收到 Owner 命令；
+它不能修改 trust root、策略签名、输出硬限值或停止方式。profile/permit
+过期、区域身份变化、e-stop 失效或校准缺失时立即拒绝新提交；已提交
+效果仍按既有停止和 evidence/Receipt 对账。
+
+开放实验网络、模型崩溃或自动 App 演化均不进入 Safety Path 的时钟和
+调度。Safety 不因模型不可用而放宽，也不因 L4/L5 实验获准而依赖人类或
+网络逐次确认。
+
 ## 9. 时序与优先级
 
 - e-stop/force Path 必须运行在 ISR 或独立安全上下文；不得进行普通分配、
@@ -338,6 +356,8 @@ Workspace 和普通日志只能记录非敏感 key ID、digest、request ID 和�
 - `UNKNOWN` 被写入 Receipt `state`，或 driver 返回成功被直接写为
   `effect=CONFIRMED`；
 - SignBroker 导出私钥、跨域签名 package/permit，或把 prompt 文本作为 identity。
+- Experiment profile 过期、撤销、越区、缺校准或失去独立 e-stop 后仍提交；
+  模型生成 App、开放网络或 Goal `SELF` 修改 Safety envelope。
 
 ## 14. 验收指标
 
@@ -371,5 +391,6 @@ Workspace 和普通日志只能记录非敏感 key ID、digest、request ID 和�
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
 | 学习控制与独立保障边界 | 已获所有者批准；未实现 |
+| Experiment Safety Envelope 与自主物理试验 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

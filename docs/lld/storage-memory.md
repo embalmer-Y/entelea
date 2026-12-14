@@ -107,6 +107,7 @@ Working Memory 保存当前
 [`CognitiveFrame`](../terminology.md#term-cognitive-frame)：
 
 - active goals/plans/steps；
+- goal origin、目标承诺、外部请求协商状态；
 - attention item；
 - state estimate/prediction error；
 - active ActionIntent、ActionRequest 和 Receipt reference；
@@ -132,6 +133,8 @@ Episode
   episode_id
   event_time / sequence
   source
+  goal_origin / commitment_refs
+  experiment_profile_ref / profile_epoch
   participants
   goal / plan refs
   observations
@@ -156,6 +159,8 @@ Episode 是关联视图，不复制其他模块的权威；在授权、保留与
 - Broker Receipt 与迟到 evidence，而不是把计划动作当实际执行；
 - 设备/校准、模型[兼容集合](../terminology.md#term-compatibility-set)
   （版本与配置的绑定集合）、实例 generation、数据来源和 consent；
+- 自发 Goal、Owner/peer 请求与 Safety/维护触发的来源各自保留，不以
+  “执行者主动行动”改写其他参与者的请求；
 - 人工标注、模型标注、仿真与真实测量各自来源及版本。
 
 未采集、未授权保存或无法关联的字段保持缺失并说明原因，不能补成成功
@@ -166,6 +171,10 @@ Episode 是关联视图，不复制其他模块的权威；在授权、保留与
 声明重采样、时间对齐、单位变换、丢弃/缺失策略及损失。大媒体可存受控
 引用，不能因导出 schema 需要就突破保存/外发授权。
 LeRobot、Parquet 等是可替换导出投影，不是设备运行时协议或 MCU 依赖。
+[Experiment Profile](../terminology.md#term-experiment-profile) 中允许
+更宽实验数据范围时，也须绑定 data class、
+consent/来源、profile epoch、端点、用途和删除关系；实验数据不能自动
+进入 Production Profile。
 
 训练/验证/测试按 episode、设备/物体和工况等适用维度划分，不按相邻帧
 随机拆分造成泄漏。保留失败与干预样本及标签来源；评估不能把模型自标
@@ -450,5 +459,6 @@ Broker 和相应审批流程执行，不由 Storage 自行修改 stable 资格�
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
 | 经历导出、索引替换与训练派生 | 已获所有者批准；未实现 |
+| 个体 Goal/承诺、实验经历与生产数据隔离 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

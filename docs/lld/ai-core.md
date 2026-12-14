@@ -7,7 +7,8 @@
 ## 1. 目的、边界与不可承诺
 
 [AI Core](../terminology.md#term-ai-core) 是设备内部持续运行的认知编排
-模块。它把传感输入、内部状态、[Goal](../terminology.md#term-goal)、记忆、
+模块，也是持续目标与行为选择的主体。它把传感输入、内部状态、
+[Goal](../terminology.md#term-goal)、记忆、
 [Affect/Drive](../terminology.md#term-affect) 和设备能力汇总到有界的当前
 [`CognitiveFrame`](../terminology.md#term-cognitive-frame)，再生成结构化
 [`ActionCandidate`](../terminology.md#term-action-candidate) 和
@@ -22,13 +23,14 @@
 AI Core 负责：
 
 - 感知汇聚、预测、状态估计和注意选择；
+- 形成、维护、冲突比较和撤销自发目标，评估 Owner/peer/系统请求；
 - [Fast Loop](../terminology.md#term-fast-loop) 的低延迟决策、
   [Slow Loop](../terminology.md#term-slow-loop) 的异步规划、Action 仲裁
   和计划执行；
 - 工作记忆、长期记忆检索、情景与程序知识；
 - Affect/Drive 和
   [Interoception](../terminology.md#term-interoception) 状态的有界调制与回归；
-- 学习候选、固化、回滚和来源记录；
+- 模型调用、学习候选、生成 App、固化、回滚和来源记录；
 - 把 ActionCandidate 提交给
   [Action Broker](../terminology.md#term-action-broker)，不直接执行 OS
   或物理动作。
@@ -42,7 +44,13 @@ AI Core 不负责：
   [`policy`](../terminology.md#term-policy)、
   [`permit`](../terminology.md#term-permit) 或验收标准；
 - 自己宣布动作完成；
-- 自动批准 Factory、部署、烧录、制造或复制。
+- 修改 Factory、部署、烧录、制造或复制 policy/permit；
+- 绕过独立验证、profile 或 Broker 自动授权动作。
+
+AI Core 可以在已激活的
+[Experiment Profile](../terminology.md#term-experiment-profile) 内按预批准
+policy 自发请求这些动作；它不是请求的批准者，批准关系仍来自独立 profile、
+验证结果、Broker、Safety 和 Receipt。
 
 ## 2. AI Core 时钟与外部 L0
 
@@ -58,7 +66,8 @@ AI Core 不是单个 Large Language Model（LLM）循环，而是多时间尺度
 | L3 Consolidation | 记忆巩固、语义/程序抽取 | 周期/空闲 | 异步任务、索引、训练候选 | 按既有权限运行 |
 | L4 Development | 模型与 App 版本候选 | 天/版本 | trial、回滚、Factory | 必须走更新和验收门 |
 
-Zephyr 可以提供独立 L0 + 有限 L1 AI Core，Slow Loop 可以关闭或远端运行；
+Zephyr 可以提供独立 L0 + 有限 L1，并以本地状态机协调远端 L2 Slow
+Loop 和受限 L4 Development/App-candidate 流程；
 Linux/Windows [Full profile](../terminology.md#term-full-profile) 提供独立
 L0 + L1–L4 AI Core。任何配置都不能让 L1/L2 绕过 L0 Safety Path；AI Core
 不能把 Safety 视为自己的内部函数。
@@ -66,7 +75,11 @@ L0 + L1–L4 AI Core。任何配置都不能让 L1/L2 绕过 L0 Safety Path；AI
 ## 3. 总数据流
 
 ```text
-Sensorimotor / Apps / Peers / Interoception / User
+Self State / Memory / Goals <---- Interoception / Sensors
+Owner / Peer / Schedule requests
+                    |
+                    v
+       Goal Formation / External Request Evaluation
                     |
                     v
        SensorSample -> StateEstimate
@@ -112,7 +125,10 @@ Sensorimotor / Apps / Peers / Interoception / User
 ```text
 CognitiveFrame
   frame_id
+  active_goals[]
+  goal_origins[]
   goal_epoch
+  experiment_profile_ref
   state_revision
   now / clock_quality
   attention_items[]
@@ -169,7 +185,7 @@ salience = bounded(
 此打分仅用于可竞争的候选。Safety 事件、关键控制输入、物理 readback 确认
 和 Broker 终态不依赖该排序。Workspace 可以引用这些事实；未被选入
 Workspace 不影响原路径交付和查询。Affect 只允许有限权重，不能覆盖硬
-优先级、capability、budget 或 owner policy。
+优先级、capability、budget 或 profile policy。
 
 I/O Attention policy 的替换点见
 [Sensorimotor LLD](sensorimotor.md#51-模块化反馈与注意力)。
@@ -183,6 +199,32 @@ I/O Attention policy 的替换点见
 - 被选中项以 revision 广播给 Fast Loop、Slow Loop、Memory 和 Observability；
 - 广播不授予动作；
 - stale data 不能仅因先前 salience 高而无限驻留。
+
+### 4.3 Goal 形成、冲突与外部请求
+
+[self-directed goal](../terminology.md#term-self-directed-goal) 可以来自：
+
+- 自身健康、能源、温度、存储和模型/网络依赖；
+- 预测误差、学习缺口、失败恢复和能力改进；
+- 未完成承诺、周期任务与已批准持续目标；
+- 有界探索、交互关系和对新 App/工具的实验；
+- Owner、用户、peer 或系统提交的
+  [external request](../terminology.md#term-external-request)。
+
+Goal 至少带 ID、origin、优先级来源、有效期、目标状态、约束、parent、
+冲突集合和关闭原因。[goal origin](../terminology.md#term-goal-origin)
+中的 `origin=SELF` 不自动高于或低于 `OWNER_REQUEST`；
+真正排序只使用 Safety、当前承诺、profile/policy、风险、资源和目标一致性。
+外部请求在进入 active goal 前必须记录 `ACCEPTED`、`NEGOTIATED`、
+`DEFERRED`、`REJECTED` 或 `REPLACED_BY`，不得伪装成 Owner 命令或
+`principal`。
+
+Goal 冲突时，AI Core 先保留 Safety/稳态最低要求，再比较已有承诺、资源、
+可逆性、预期学习价值与 deadline；不能删除冲突 history 来显示无冲突。
+已采纳 Goal 的撤销必须传播 cancellation、lease expiry 和合适的停止状态，
+但不撤销已发生效果。自发学习/探索目标不能绕过 data consent、外发、
+App trial、物理 [permit envelope](../terminology.md#term-permit-envelope)
+或独立 e-stop。
 
 ## 5. Fast Loop
 
@@ -346,7 +388,8 @@ Action Selection 在多个候选之间执行有界比较和抑制。研究类比
 
 ```text
 ActionCandidate
-  source: FAST | SLOW | OWNER | PEER | SAFETY
+  source: FAST | SLOW | SAFETY
+  goal_origin
   target
   action_request
   expected_outcome
@@ -363,8 +406,8 @@ ActionCandidate
 
 1. Safety 硬 veto / hard stop；
 2. capability/policy/identity；
-3. 当前 state revision 与 target freshness；
-4. 同一资源/目标的冲突和互斥；
+3. 当前 state revision、profile/permit epoch 与 target freshness；
+4. 活跃目标、已发布承诺、资源冲突和互斥；
 5. deadline/priority；
 6. expected outcome、confidence、cost、uncertainty reduction；
 7. 有界 affect 只做优先级偏置和探索/谨慎参数。
@@ -378,8 +421,9 @@ ActionCandidate
 AI Core 维护三类估计：
 
 1. **Device State**：App、任务、资源、健康、时钟、存储、网络和 I/O；
-2. **World State**：环境、对象、其他设备、Owner Goal 和制造状态；
-3. **Self State**：内部资源、负载、错误、温度、功耗、模型延迟和 Affect。
+2. **World State**：环境、对象、其他设备、外部请求和制造状态；
+3. **Self State**：内部目标、承诺、资源、负载、错误、温度、功耗、
+   模型延迟和 Affect。
 
 每个状态字段至少带：
 
@@ -431,7 +475,7 @@ AI Core 维护三类估计：
 
 - 安全余量、温度、功耗、存储、网络、模型延迟；
 - 反复错误、恢复次数、`effect=UNKNOWN`/timeout；
-- Owner 交互结果；
+- Owner/peer 请求的协商结果和既有承诺；
 - 目标达成情况与动作结果偏差；
 - 经过同意的 memory/episodic signal。
 
@@ -446,11 +490,12 @@ Affect/Drive 只能：
 Affect/Drive 不得：
 
 - 赋予权限；
-- 修改 safety/capability/policy；
+- 修改 safety/capability/policy/profile；
 - 将 `effect=UNKNOWN` 改为 CONFIRMED；
 - 改写验收判据；
-- 绕过 Owner 或 Action Broker；
-- 单独决定生产部署或物理制造。
+- 绕过 Action Broker；
+- 将外部请求视为默认命令；
+- 单独决定部署、物理制造或复制。
 
 详见 [Affect/Drive LLD](affect.md)。
 
@@ -490,11 +535,16 @@ Consolidation 失败、删除竞态、模型失配必须显式，不得从 deriv
 
 ## 11. 学习与适应
 
-允许三类学习：
+允许四类学习：
 
 1. **运行期短期适应**：缓存、阈值估计、上下文回放，不改变安全或 ABI。
-2. **App 与参数候选**：生成候选版本，按对应的交付和验证策略试用、晋升或回滚。
-3. **发展期模型更新**：离线/Factory 训练，经产物/来源/权限/用户批准。
+2. **App 与参数候选**：设备可根据自发 Goal 生成候选版本。Experiment
+   Profile 可按预批准验证策略自动试用、晋升或回滚；Production Profile
+   仍要求对应独立批准。
+3. **发展期模型更新**：离线/Factory 训练，分别验证产物、来源、数据、
+   权限、资源和目标平台。
+4. **协作与交互学习**：从请求被接受、拒绝、协商及任务结果中学习，但
+   不把“更服从特定请求者”写入权限或 Safety policy。
 
 禁止：
 
@@ -503,6 +553,11 @@ Consolidation 失败、删除竞态、模型失配必须显式，不得从 deriv
 - 以“运行时间长”替代真实验收；
 - 删除失败经历来改善统计；
 - 把用户交互数据无同意纳入训练。
+
+实验环境自动晋升只适用于模型生成的实验 Lua/App 或明确纳入 profile 的
+参数。它不得自动修改 L0、host、driver、Broker、Safety、trust root、profile
+本身或生产 stable slot。每次自动晋升都要有独立验证器、rollback anchor、
+资源预算和 Receipt/evidence。
 
 ## 12. 时序、并发与过载
 
@@ -549,7 +604,9 @@ receipt(session)
 - finish reason。
 
 AI Core 将模型提出的候选转换为结构化 `ActionRequest`，由 Action Broker
-逐项裁决。
+逐项裁决。Zephyr 的调用可以由远端模型完成计算，但本地仍固定 goal
+origin、Experiment Profile、输入 data class、deadline、cancel token 和输出
+schema；开放实验网络只放宽端点连接，不允许模型读取未获准数据或 Secret。
 
 ### 13.1 计算角色与后端
 
@@ -633,10 +690,12 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
 | Control | on | off | 离线、紧急和 Zephyr 最小配置 |
 | Assisted | on | local/remote on | 常规 Full profile |
 | Development | on | on + exploration | Factory/仿真，不直连生产物理 |
+| Experiment | on | local/remote on + App evolution | 仅明确 Experiment Profile；可在独立 permit envelope 内使用物理能力 |
 
 模式切换必须：
 
 - 不改变 safety/policy；
+- 不能通过模式切换扩大 Experiment Profile、数据类别或网络/物理包络；
 - 对在飞请求明确 cancel/lease 处理；
 - 清理旧 plan 的 goal epoch；
 - 保留模式变更审计。
@@ -645,10 +704,12 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
 
 ### Zephyr Core-Lite
 
-- 固定 Fast Loop、有限状态和小模型；
+- 固定 Fast Loop、有限状态和可选小模型；
 - Workspace/Memory 常量有界；
-- Slow Loop 可选远端或关闭；
+- CL-2 可协调受控远端 L2 Slow/L4 Development；本地只做有界上下文、请求、
+  cancel、结果校验和 Goal/Receipt 关联；
 - sensor/actuator feedback 首选本机低延迟；
+- Experiment Profile 可让模型生成 Lua App 候选并请求自动 trial；
 - 不运行任意 Agent shell。
 
 ### Linux/Windows Full
@@ -681,10 +742,14 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
 - V5：`effect=UNKNOWN` 不被模型、World Model 或 Affect/Drive 改为
   `CONFIRMED`。
 - V6：感知/记忆数据带来源、时间、置信度和删除关系。
-- V7：学习只生成候选版本，生产 App 和参数更新由各自的交付与验证流程处理。
-- V8：Secret 不进入 workspace、model context、memory 或 log。
-- V9：Fast Loop 必须在 Slow Loop 不可用时可解释地降级。
-- V10：Affect/Drive 关闭或损坏不破坏基础 assistant/control。
+- V7：Owner/peer/source 只提供 goal origin，不改变 Broker 权限或默认优先级。
+- V8：AI Core 可以自发生成目标和 App 候选，但 Experiment Profile 不能
+  泄漏到 Production Profile，且模型生成代码不能修改 host/L0/Safety。
+- V9：学习只生成候选版本；自动试用/晋升只消费有效 Experiment policy，
+  生产 App 和参数仍由对应交付与验证流程处理。
+- V10：Secret 不进入 workspace、model context、memory 或 log。
+- V11：Fast Loop 必须在 Slow Loop 不可用时可解释地降级。
+- V12：Affect/Drive 关闭或损坏不破坏基础 control。
 
 ## 19. 验收
 
@@ -695,6 +760,8 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
 - stale plan/receipt/prediction 被拒绝。
 - 多目标和冲突候选可解释地仲裁。
 - memory 或 Affect/Drive off 不破坏控制。
+- self goal、Owner/peer request 具有同一评估入口；来源不默认改变优先级。
+- Experiment Profile 过期、撤销或越界时新 Goal 不获得自动执行资格。
 
 ### 安全
 
@@ -702,7 +769,7 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
 - Affect/Drive 高值不能提升 Action level；
 - World Model prediction 不确认物理效果；
 - Slow Loop output 不覆盖新 safety/capability revision；
-- learning candidate 不进入生产。
+- learning candidate 只能经有效 Profile/Update policy 进入试用，不越过生产资格。
 
 ### 性能
 
@@ -752,12 +819,13 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
 
 1. Fast Loop 的权威实现：FSM、behavior tree、编译 policy 或小模型组合。
 2. Workspace 每轮大小、salience 权重和过载数值。
-3. Slow Loop 是本地、云端还是混合。
+3. 具体模型、端点、混合策略和 Zephyr 远端协调资源；Zephyr 可调用远端
+   Slow Loop 已确定，具体供应与弹性仍未实现。
 4. World Model 的最低形态：确定性状态转移、概率模型或学习模型。
 5. Affect/Drive 向量维度与产品语义。
 6. 何种 Memory 可进入何种模型上下文。
-7. App 候选的试用判据和参数版本的回滚边界。
-8. Zephyr 只做 Control/Fast，还是允许受限 Slow。
+7. Experiment App 候选自动 trial/promotion 的指标、时长和参数回滚边界。
+8. Zephyr 远端 Slow 的开放实验网络、取消、成本和停止时限。
 
 ## 22. 开发进度
 
@@ -766,5 +834,6 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
 | 文档写作体感 | 已获所有者批准；只处理 1 处明确翻案腔，运行语义未改变 |
 | LLD 术语与语义边界 | T2 已获所有者批准；未实现 |
 | 模型角色、后端与状态替换 | 已获所有者批准；未实现 |
+| 自发 Goal、外部请求协商与实验自主边界 | 已获所有者批准；未实现 |
 | 实现 | 未开始 |
 | 实现验证与验收 | 未开始 |

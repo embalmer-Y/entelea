@@ -34,10 +34,13 @@ Factory 是 [Full profile](../terminology.md#term-full-profile)（完整计算
 
 Factory 可以提出和生成候选，但不得持有生产
 [trust root](../terminology.md#term-trust-root)（可信根）或签名私钥，不得
-决定 stable，不得自主部署，也不得绕过
+修改 stable 规则，不得绕过
 [Action Broker](../terminology.md#term-action-broker)（受控动作准入器）或
 设备 [Safety Plane](../terminology.md#term-safety-plane)（独立安全平面）
 直连 workcell。
+在 [Experiment Profile](../terminology.md#term-experiment-profile) 中，
+Update/Delivery 可以按预批准验证策略自动试用/晋升模型生成的实验 Lua/App；
+决定仍由独立交付策略和验证结果做出，Factory 只生成候选。
 数字验证成功不表示制造、物理安全、产品验收或复制已经获批。
 
 ## 2. 控制环与工作流
@@ -46,9 +49,9 @@ Factory 主要由 [Slow Loop](../terminology.md#term-slow-loop)（慢环）异�
 编排：
 
 ```text
-goal/requirement -> design/planning -> isolated tools
+internal goal or external request -> design/planning -> isolated tools
                 -> simulation/build/test -> evidence graph
-                -> digital candidate -> approval request
+                -> digital candidate -> authorization/evidence gate
                 -> optional workcell action
 ```
 
@@ -61,13 +64,18 @@ goal/requirement -> design/planning -> isolated tools
 [Affect/Drive](../terminology.md#term-affect)（有界内部调制信号）只提供
 内部调制，不得改变签名、permit、授权或数量上限。
 
+任务可以来自 AI Core 的自发目标，也可以来自尚未采纳的外部请求。
+`SELF`、`OWNER_REQUEST` 和 `PEER_REQUEST` 只作为 goal origin，不决定
+审批优先级。Owner 不是候选内容或测试通过结果的生成者，Owner/治理只
+批准实验或生产边界。
+
 ## 3. 组件
 
 | 组件 | 责任 |
 | --- | --- |
 | `JobPlanner` | requirement/constraint 到结构化阶段计划 |
 | `Workspace` | 不共享审批器或私钥的隔离工作区 |
-| `ProgrammingAdapter` | DeepSeek harness 的有限上下文、读取和候选生成 |
+| `ProgrammingAdapter` | DeepSeek harness 的有限上下文、读取和候选生成；可被 Zephyr 通过受控远端调用 |
 | `BuildAdapter` | 编译器、CMake、Ninja、Zephyr 和测试 |
 | `EDAAdapter` | KiCad ERC/DRC、Gerber、drill 和 BOM |
 | `CADAdapter` | FreeCAD/OpenSCAD export、simulation 和 diff |
@@ -84,12 +92,12 @@ goal/requirement -> design/planning -> isolated tools
 
 ```text
 FactoryJob
-  job_id, parent_goal_id, requester
+  job_id, parent_goal_id, goal_origin, requester
   target_profile, requirement_digest
   architecture_constraints, safety_constraints
   allowed_tools, tool_versions
   workspace_id, data_class, egress_policy
-  budgets: cpu/time/memory/token/output/energy/qty
+  execution_profile, budgets: cpu/time/memory/token/output/energy/qty
   output_contract, verification_plan
   approval_level, permit_ref, lineage_parent
   state, cancellation_epoch
@@ -163,6 +171,13 @@ API、隔离方式和外发边界仍须在实现批次固定。首个候选生�
 shell 或直接编辑宿主文件的权限。运行时目标、包格式和验证要求由相应模块
 设计规定。
 
+Zephyr 不运行完整编程工具链；它可以通过 ModelAdapter/Communication 向
+隔离 ProgrammingAdapter 提交有限源码、运行时/host API、行为合同和当前
+App 版本，换取 Lua/App candidate。候选返回 Zephyr 后先进入独立
+candidate/Artifact，不得直接修改 active Lua state。实验 App 的测试、
+Resource/host call 限制和自动 rollback 由本设备的 Update/App/Safety 合同
+执行，不由远端模型宣称。
+
 Workspace 不得共享验证器目录、stable Artifact、trust root、生产 signer、
 workcell config、仓库外 credential 或其他 Secret。harness 升级、model/API
 pin、session、cancel 和 recovery 必须版本化。执行成功不证明隔离成功，也
@@ -218,6 +233,12 @@ DeepSeek harness 仍为已选编程后端；可替换点是其受限会话/工�
 生成器自报和 provenance 不能相互替代；验证报告保留失败/未运行项，
 不得只输出成功摘要。训练、模型下载、外发和实物试用须分别授权，
 不因 Job 已获批准就默认包含所有阶段。
+
+Experiment Profile 中，AI Core 可以因自发目标启动低风险 App evolution job，
+并在独立验证通过、profile 仍有效时请求自动 trial/promotion。开放实验
+网络只扩大可连接的经过受控路由的端点；输入数据类别、输出摘要、
+token/费用和候选传输仍记录。L4/L5 工作只能消费已激活的实验 work/permit
+envelope，不得自行创建区域、能量或复制上限。
 
 验收包括替换后端返回无效候选、评估器/数据污染、产物摘要错配、旧验证
 报告复用、远端取消不明及失败 evidence 丢失。预算/超时/恢复沿用 Step
@@ -325,5 +346,6 @@ output、tool、network、token 和 Artifact 上限。预测的预期复杂度�
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
 | 生成器与模型候选验证链 | 已获所有者批准；未实现 |
+| 自发 Goal 驱动的 Lua/App 候选生成与实验边界 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

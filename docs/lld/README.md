@@ -19,7 +19,7 @@ API 名保留稳定英文写法。术语表只统一词义和书写，不改变�
 
 | LLD | 模块 | 当前首批目标 |
 | --- | --- | --- |
-| [AI Core](ai-core.md) | 目标、上下文、规划和编排 | 固定合同与可替换 ModelAdapter |
+| [AI Core](ai-core.md) | 自发目标、外部请求评估、上下文、规划和编排 | 固定合同与可替换 ModelAdapter |
 | [Action Broker](action-broker.md) | 身份、能力、预算、状态和 Receipt | 跨平台 Action 状态合同 |
 | [Sensorimotor](sensorimotor.md) | 感知、世界模型、反馈与感觉—运动闭环 | 统一 sample/state/prediction/effect |
 | [Affect/Drive](affect.md) | 内感受、情感调制、驱力与长期适应 | 有界调制、不授予权限 |
@@ -48,7 +48,7 @@ API 名保留稳定英文写法。术语表只统一词义和书写，不改变�
 | --- | --- | --- |
 | [Linux 平台](linux.md) | 文件、命令、进程、网络和隔离 | Full profile 最小闭环 |
 | [Windows 平台](windows.md) | Windows service/process/file 隔离 | 生产隔离方案 |
-| [Zephyr 平台](zephyr.md) | Core-Lite、Wasm/Lua、有限工具 | WAMR/Wasm 与 Lua 同板对拍 |
+| [Zephyr 平台](zephyr.md) | Core-Lite、Wasm/Lua、有限工具、自发 App 演化 | WAMR/Wasm 与 Lua 同板对拍 |
 
 依赖方向为：领域、控制和服务依赖 Common；平台适配实现相应模块端口，但不
 重新定义领域状态机；AI Core、App 和 peer 经过 Action Broker 请求受控能力；

@@ -40,7 +40,10 @@ Broker 拥有 [`principal`](../terminology.md#term-principal)、
 [`budget`](../terminology.md#term-budget)、审批、
 [Action](../terminology.md#term-action) 调度和 Receipt。
 [AI Core](../terminology.md#term-ai-core) 只能请求管理 App 或调用 App
-提供的 Operation，不能直接创建实例、授予权限或宣布晋升。
+提供的 Operation，不能直接创建实例、授予权限或修改版本状态。在
+[Experiment Profile](../terminology.md#term-experiment-profile) 中，它可以
+按预批准 policy 请求生成候选、自动试用、冷切换和回滚；资格仍由
+Update/Delivery，实例仍由 App Manager，权限仍由 Broker 判定。
 
 首批验证范围见 [HLD 的 AIC-3](../hld.md#aic-3-首批平台与运行时验证)。
 
@@ -97,7 +100,8 @@ Linux 和 Zephyr 共用一套 C 源级类型与校验规则。内存中的 C `st
 
 | 对象 | 最小字段 | 权威来源 |
 | --- | --- | --- |
-| `AppVersionRef` | `app_id`、`version`、`package_digest` | 交付服务验证的包记录；版本号与 digest 共同固定实际载荷 |
+| `AppVersionRef` | `app_id`、`version`、`package_digest` | 交付服务验证的包记录；版本与 digest 固定实际载荷。可运行 profile 由单独资格快照与 candidate epoch 绑定，不扩张 V1 引用 |
+| 模型生成候选来源 | `generator_ref`、模型/会话版本、目标 profile、输入/测试 digest、父版本 | 作为 Package/Artifact provenance；不改变版本资格或实例身份 |
 | `AppManifest` | `schema_version`、目标平台/架构、`runtime_kind`、`entry_ref`、启动策略、依赖/健康、资源上限、host 需求、Operation/Event 表 | App Manager 解释的已验证声明；`entry_ref` 由 Adapter 映射到包内入口 |
 | `AppOperationDecl` | 稳定 `operation_id`、`interface_version`、`description`、输入/输出 schema、长度/时限/消耗上限、副作用类别、调用者 capability 集合 | 嵌入 `AppManifest`；声明不授予权限，Broker 仍复查 policy 和执行约束 |
 | `AppEventDecl` | `event_id`、schema、最大长度/速率、data class | 嵌入 `AppManifest`；来源 identity 和优先级由可信 host 给出 |
@@ -588,7 +592,8 @@ sequenceDiagram
 请求和 cancel 仍必须经过 Broker；runtime 仍须按 policy 隔离进程，并约束
 workspace、output、network 和 resource budget。有
 [Artifact](../terminology.md#term-artifact) 时必须记录 source、digest 和
-evidence reference。新 App candidate 仍须通过正常验证和 trial 流程。
+evidence reference。新 App candidate 仍须通过正常验证和 trial 流程。模型或 AI Core 生成的
+候选与其他候选采用同一 Package/Operation schema；来源标签不能减少验证。
 
 ## 10. 权限与数据
 
@@ -651,8 +656,12 @@ budget。Slow worker 不得饿死
 - stable record 只对已绑定 digest 和权限生效。
 - `confirm/promote` 必须来自可信调用方和独立 policy，不由 App Manager
   自行生成。
-- 模型或 Agent 自述不等于 [Owner](../terminology.md#term-owner)/User
-  confirmation。
+- 在 Production Profile 中，模型或 Agent 自述不等于
+  [Owner](../terminology.md#term-owner)/User confirmation。
+- 在 Experiment Profile 中，独立 policy 可以预先授权自动
+  `trial`/`promote`；`promotion` 仍由 Update/Delivery 结合验证器、健康、
+  budget、rollback anchor 和候选 digest 产生，不由模型自签或 App Manager
+  自报结果。
 - trial 期间产生的 data 不得未经明确晋升进入 stable。
 
 Update/Delivery 拥有 candidate/trial/stable/rollback 资格；App Manager 只
@@ -702,7 +711,10 @@ Update/Delivery 拥有 candidate/trial/stable/rollback 资格；App Manager 只
 AI Core 可以：
 
 - 查询已获权过滤的实例和 Operation；
+- 请求开发工具或受控远端模型生成 Lua/App candidate；
 - 提交 start、stop 或版本切换 Action 候选；
+- 在 Experiment Profile 包络内请求自动 shadow/trial、实验 stable
+  promotion 和 rollback；
 - 发现并请求调用 App 声明的 Operation；
 - 读取 Broker 允许投影的 Receipt 和 health。
 
@@ -715,6 +727,12 @@ AI Core 不得：
 - 将 Memory、[Affect/Drive](../terminology.md#term-affect)、
   [confidence](../terminology.md#term-confidence) 或模型文本当作权限；
 - 直接调用 AppRuntimeOps、VM/进程或 host driver。
+
+模型生成的候选不得直接覆盖当前 active instance、Lua state 或 guest
+memory。生成、加载和验证使用独立 candidate 实例/slot；在 API 边界完成
+在途调用后冷切换 generation，失败时回到已验证 rollback slot。AIC-3
+仍只承诺单 active instance；额外 shadow/trial 容量只在后续产品 profile
+通过资源和停止验证后开放。
 
 ### 15.1 模型工作负载与运行时替换
 
@@ -741,6 +759,17 @@ AI Core 解释模型结果，也不把远端服务宣称为本地已停止的进
 算法结果可以不同，隔离与回执语义必须相同。WIT 仅作为类型合同设计参考，
 不假定 WAMR 支持特定 Component Model，也不扩大首批调用并发。
 
+在 Experiment Profile 中，可选资源用于：
+
+- 保留 active instance 和一个独立 candidate/trial instance；
+- 从模型候选构建、静态验证和行为测试 package；
+- 将 candidate 绑定到限定 host interface 与 data/network/I/O scope；
+- 让 Update/Delivery 在策略满足时自动 promote 或 rollback。
+
+影子运行和真实 trial 不得共享 active instance 的动态状态。候选读取的
+历史、Secret 或数据权限必须在本次 trial scope 中重新判定；active 版本
+的状态越权不能继承。
+
 ## 17. 验收与负测
 
 - **host 合同**：使用可注入 clock 和假 backend 对拍 start、READY、
@@ -757,6 +786,10 @@ AI Core 解释模型结果，也不把远端服务宣称为本地已停止的进
 - **manifest/capability 负测**：manifest 声明、Operation ID 或 App
   self-report 不得授予 capability；guest 或 peer 不得构造
   `AppDispatchPermit`。
+- **自演化负测**：模型直接 patch active instance、继承 active Secret/
+  I/O scope、复用旧 generation、跳过 candidate 验证、在 profile 过期后
+  promotion、把实验 stable 搬到 Production Profile 时全部拒绝；rollback
+  anchor 失效时不得继续使用 candidate。
 - **平台对拍**：Linux 隔离进程与 Zephyr WAMR/Wasm、Lua 必须运行等价
   `status` 和 `set_output(enabled: bool)` 合同。覆盖正常、越权、readback
   缺失、telemetry 满载、cancel timeout 和 restart reconcile。Zephyr 先跑
@@ -799,5 +832,6 @@ lifecycle、兼容和副作用边界。
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留；Common 依赖归属已在 T1 获所有者批准 |
 | 模型工作负载与冷切换 | 已获所有者批准；AIC-3 范围不变，未实现 |
+| 自发生成 App 与 Experiment 自动试用/回滚 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 实现验证与验收 | 未开始 |

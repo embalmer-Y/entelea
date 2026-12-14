@@ -115,7 +115,7 @@ clamp input
 - `novelty`：新状态或
   [prediction error](../terminology.md#term-prediction-error)（预测误差）；
 - `energy_pressure`：恢复/节流需求；
-- `interaction_relevance`：响应 Owner 或 peer 的上下文强度。
+- `interaction_relevance`：Owner 或 peer 交互上下文的强度，不表示服从。
 
 ## 6. 对 AI Core 的影响
 
@@ -214,6 +214,10 @@ long-term tag。
 
 Drive 是与已配置 homeostasis range 的有界偏差，不是权限。设备为维护这些
 目标生成的 Action 仍必须通过 capability、Safety Plane 和 Action Broker。
+这些状态也可形成自发维护、恢复、探索或学习 Goal；是否创建 active goal
+由 AI Core 仲裁，Affect 不直接提交 Action。
+[Experiment Profile](../terminology.md#term-experiment-profile) 可以预批准
+低风险探索/测试包络，但 goal 的出现不延长 budget 或改变 safety range。
 
 ## 11. 长期适应
 
@@ -341,5 +345,6 @@ Linux/Windows 使用
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
 | 有界调制实现替换 | 已获所有者批准；未实现 |
+| 自发维护/探索 Goal 信号 | 已获所有者批准；不授予权限，未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

@@ -22,13 +22,18 @@ Broker 拥有以下权威：
   [`capability`](../terminology.md#term-capability)（有限授权）的交集；
 - 分配有界 [budget](../terminology.md#term-budget)（资源额度）、确定审批级别
   并创建 [`ActionReceipt`](../terminology.md#term-receipt)（受控动作回执）；
+- 判断当前 [Experiment Profile](../terminology.md#term-experiment-profile)/
+  Production Profile、profile epoch、[permit envelope](../terminology.md#term-permit-envelope)
+  与请求是否匹配；profile 过期、撤销或目标环境不符时立即拒绝；
 - 建立平台执行任务、取消令牌和结果归属；
 - 让 [Safety Plane](../terminology.md#term-safety-plane) 对
   `DEVICE_IO`、`PHYSICAL_PROCESS`、`REPLICATION` 做最终否决。
 
-Broker 不拥有且不可推导以下权威：生产私钥、用户确认、安全策略根、
+Broker 不拥有且不可推导以下权威：生产私钥、安全策略根、
 [Artifact](../terminology.md#term-artifact) 验签结果、物理效果完成判定。
-它也不能把“已接受”解释为“已执行”。
+它也不能把“已接受”解释为“已执行”。Broker 可以消费独立签发的
+approval/policy/permit reference，但不生成 Owner 同意，也不接受模型文本
+作为确认。
 
 ## 2. 控制路径与不可绕过边界
 
@@ -53,6 +58,9 @@ Fast Loop / reactive control       Slow Loop / deliberative control
 - [Global Cognitive Workspace](../terminology.md#term-global-workspace)
   和注意力元数据只能给请求增加来源、时效和重要性提示，不改变
   `principal`、capability、审批或安全级别。
+- [goal origin](../terminology.md#term-goal-origin) 只说明目标为何出现。
+  `OWNER_REQUEST`、`SELF` 或 `PEER_REQUEST` 不默认改变优先级；都按同一
+  profile、policy、budget 和 Safety 路径裁决。
 - [Safety Path](../terminology.md#term-safety-path) 事件拥有最高优先级；
   Broker 在输出锁存、停机或时间不可知时只能拒绝、取消或回读，不延迟
   安全状态。
@@ -67,7 +75,7 @@ Fast Loop / reactive control       Slow Loop / deliberative control
 | `IdentityResolver` | 验证可信宿主注入的 `principal` | 接受 C 结构体或网络自称身份 |
 | `CapabilityGate` | manifest ∩ policy ∩ runtime [scope](../terminology.md#term-scope) | 以 Operation 类型推导权限 |
 | `BudgetArbiter` | CPU、内存、输出、网络、模型和物理额度预留 | 超限后“尽力执行” |
-| `RiskPolicy` | [action level](../terminology.md#term-action-level)、审批、双确认和 [permit](../terminology.md#term-permit) | 生成用户确认 |
+| `RiskPolicy` | [action level](../terminology.md#term-action-level)、profile、审批和 [permit](../terminology.md#term-permit) | 生成用户确认或把实验包络扩为生产权限 |
 | `ExecutorRegistry` | 只映射已注册 [Adapter](../terminology.md#term-adapter) | 泛化为万能 shell |
 | `ReceiptLedger` | 单调状态迁移与结果归属 | 用模型文本补写效果 |
 | `Cancellation` | 传播取消并收集停止 [evidence](../terminology.md#term-evidence) | 声称撤销已发效果 |
@@ -150,13 +158,14 @@ V1 的合法 `state` / `result` / `effect` 组合如下：
 
 ```text
 ActionEnvelope
-  schema_version, parent_goal_id, requester_identity, requester_key_id
+  schema_version, parent_goal_id, goal_origin
+  execution_profile, profile_epoch, requester_identity, requester_key_id
   auth_context_digest, target_device
   service, operation
   capability_request: class, operation, resource, constraints, expected_revision
   scope_digest
   arguments_digest, argument_bytes, budget, risk_class
-  deadline, idempotency_key, effect_class, approval_ref
+  deadline, idempotency_key, effect_class, approval_ref, permit_envelope_ref
   expected_observation, cancel_policy
 ```
 
@@ -188,7 +197,8 @@ V1 的 [`source`](../terminology.md#term-source) 是 Receipt 更新的来源归�
 1. 限制输入大小并解码 schema/version；必须拒绝截断、重复控制字段和
    unknown version。
 2. 验证 `request_id`、目标设备、[deadline](../terminology.md#term-deadline)
-   时基、[idempotency key](../terminology.md#term-idempotency) 和 parent goal。
+   时基、[idempotency key](../terminology.md#term-idempotency)、parent goal、
+   goal origin、execution profile 和 profile epoch。
 3. 只从可信 IPC 或可信 [host](../terminology.md#term-host) 上下文取得
    `principal`；网络 sender 不得替代本地主体。
 4. 将 capability request 与本机 manifest、policy、运行时
@@ -196,8 +206,11 @@ V1 的 [`source`](../terminology.md#term-source) 是 Receipt 更新的来源归�
    [revision](../terminology.md#term-revision) 逐项求交，再生成只在本机
    可信 IPC 内使用的 capability 授权。
 5. 预留 CPU、内存、进程、网络、模型、输出和 Factory budget；不得超卖。
-6. 核对风险级、确认和 [`permit`](../terminology.md#term-permit)；确认必须
-   绑定参数 digest、目标、budget 和作用时段。
+6. 核对风险级、approval policy 与
+   [`permit`](../terminology.md#term-permit)。若 Experiment Profile 已预批准
+   可自动执行的范围，允许 Broker 从有效 envelope 派生本次受限准入；
+   envelope 必须绑定设备/目标/区域/参数上限、budget、数量/能量和有效期。
+   人工或独立确认仍绑定参数 digest、目标、budget 和作用时段，不得被模型替代。
 7. 解析 Adapter；不存在时返回 `ENTELEA_E_UNSUPPORTED`，不能退到 shell
    或泛化 I/O。
 8. 对有物理效果的动作建立预测/观察窗口并预填安全约束。
@@ -377,6 +390,10 @@ Broker Receipt；完整关联可以用 Evidence 引用实现，不必扩张 V1 �
 
 - 模型 prompt injection 构造 `principal`、修改 `scope` 或伪造
   approval reference；
+- `OWNER_REQUEST`、`SELF` 或 peer goal origin 被当成优先级或 capability；
+- profile_ref/epoch 过期、撤销或目标设备不匹配后仍自动批准；
+- 实验 permit envelope 被扩展到 Production Profile、其他设备、区域或
+  未声明能量/数量上限；
 - 同一 `request_id` 或 idempotency key 使用不同参数、目标、budget 或 epoch；
 - Fast Loop 试图直接调用 Safety Plane 的执行/停止入口、Factory workcell
   或文件/命令 Adapter；
@@ -397,6 +414,8 @@ Broker Receipt；完整关联可以用 Evidence 引用实现，不必扩张 V1 �
 - 候选参数被替换、限幅后继续使用失效预测、模型成功但提交失败、
   submission/readback 关联错误、影子结果请求执行、升级后旧动作段到达；
 - 预算预留成功后 Adapter 创建失败、Adapter 挂起、部分进程树未终止。
+- 模型调用的开放实验网络绕过 data-class/redaction/byte/token/费用 policy，
+  或用远端回复直接构造 Broker capability。
 
 ## 12. 验收指标
 
@@ -412,12 +431,14 @@ Broker Receipt；完整关联可以用 Evidence 引用实现，不必扩张 V1 �
 - 超时、内存、PID、输出和模型额度均在动作开始前预留并在终态释放。
 - 时钟回退、崩溃、取消、伪造 peer 等负向用例均返回可审计终态。
 - 停止、排队和吞吐阈值按目标平台定标并由所有者确认后，再写入性能断言。
+- Experiment Profile 的自动准入必须只在有效 profile/permit envelope 内，
+  profile 过期、撤销或环境不匹配时自动准入次数为 0。
 
 ## 13. 未决项
 
 1. Full profile 的 IPC/API 绑定及跨语言生成工具。
 2. 单进程与多实例 Broker 的一致性、锁粒度和持久 journal 格式。
-3. 审批引用、双确认及 owner policy 的数据模型。
+3. 审批引用、双确认、Owner/治理 policy 与 Experiment envelope 的数据模型。
 4. Fast Loop 排队、Slow Loop 并发、物理截止与资源余量的目标平台参数。
 5. Zephyr 是否只使用编译期完整 schema 子集或引入运行期 CBOR 结构。
 6. AIC-3 由 Broker 对账并查询适配器/网关证据；跨服务、跨设备对账的复用机制留待后续批次。
@@ -428,5 +449,6 @@ Broker Receipt；完整关联可以用 Evidence 引用实现，不必扩张 V1 �
 | --- | --- |
 | LLD 术语与领域合同 | T1 已获所有者批准；Common/Broker 边界已确认，未实现 |
 | 模型提案与实际提交关联 | 已获所有者批准；V1 不变，未实现 |
+| Goal 来源、Experiment profile 与 permit envelope 准入 | 已获所有者批准；V1 不变，未实现 |
 | 实现 | 未开始 |
 | 实现验证与验收 | 未开始 |
