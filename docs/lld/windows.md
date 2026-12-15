@@ -199,9 +199,10 @@ Windows Full 可以承担视觉、音频和多步
 必须带 timestamp、uncertainty、source、device 和 channel：
 
 ```text
-observation -> Windows/edge estimator -> prediction
-            -> Broker -> approved IO adapter -> readback
-            -> confirmation/error -> next state
+observation -> Windows/edge estimator -> candidate -> predict if applicable
+selection -> Broker -> approved IO adapter / Safety -> actual command
+independent readback -> Broker Receipt
+matching active prediction + feedback -> prediction error
 ```
 
 [`observation`](../terminology.md#term-observation)、
@@ -209,6 +210,8 @@ observation -> Windows/edge estimator -> prediction
 [feedback](../terminology.md#term-feedback)、
 [readback](../terminology.md#term-readback) 和 effect 的语义仍由
 [Sensorimotor](../terminology.md#term-sensorimotor) 和 Action Broker 拥有。
+没有适用预测时按[预测用途](sensorimotor.md#81-预测角色与用途)保留原因，
+独立回读照常交付。
 Windows Adapter 只提供 Windows 采集、时钟、handle、Job/process 和 driver
 evidence。
 
@@ -301,5 +304,6 @@ CPU、memory、process/PID、output 和 latency 阈值必须在目标 ARM64/x86
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
 | 计算后端与平台能力证据 | 已获所有者批准；未实现 |
+| 模型替换：Windows 闭环投影 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

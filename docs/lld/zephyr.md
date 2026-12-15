@@ -37,7 +37,7 @@ Core-Lite 运行 [Fast Loop](../terminology.md#term-fast-loop)（快环）、
 | --- | --- | --- |
 | `CL-0` | 固定控制、[App](../terminology.md#term-app)（受管软件单元）、状态、安全 | 确定性实现；不要求模型 |
 | `CL-1` | 本地快环、有限工具、自发维护/学习 Goal | 有界 [`ActionRequest`](../terminology.md#term-action-request)（版本化动作请求）、Receipt 和 working memory |
-| `CL-2` | 远端慢环、有限 Development/App 演化协调、更多预测 | 只做有界远端请求和结果校验；资源、停止和实验 profile 实测后开放 |
+| `CL-2` | 远端慢环、有限 Development/App 演化协调、更多预测 | 远端请求有界，结果由本地校验和选用；资源、停止和实验 profile 实测后开放 |
 
 这里的 `CL-0/CL-1/CL-2` 是 Core-Lite 产品能力分级，不是
 [action level](../terminology.md#term-action-level)（动作风险级别），也不是 AI Core 的
@@ -51,6 +51,8 @@ L1–L4 认知时钟。列出能力不表示已经实现；正式 Lua、Zenoh-Pi
 ```text
 ISR sample -> bounded handoff -> Fast Loop -> rules / Action candidate
 Agent workqueue -> Slow Loop -------------> plan / Action candidate
+                                                   |
+                                            local selection
                                                    |
                                              Action Broker
                                                    |
@@ -67,16 +69,16 @@ Safety ISR/watchdog -> independent stop/interlock ------------> safe output
 - `CoreLiteWorkingState` 是有界的最新状态投影，不是权限来源；它不得保存
   [`principal`](../terminology.md#term-principal)（可信执行主体）或 Secret。
 - [attention metadata](../terminology.md#term-attention-metadata)（注意力
-  元数据）和
-  [Affect/Drive](../terminology.md#term-affect)（有界内部调制信号）只能
-  影响候选选择或采样，不得扩大权限、输出范围或预算。
+  元数据）只向 Broker 提供排队建议。
+  [Affect/Drive](../terminology.md#term-affect)（有界感受与驱力）可以
+  促成本地候选目标并影响采样。两者都不得扩大权限、输出范围或预算。
 
 ## 4. 组件
 
 | 组件 | 责任 | 实时/资源边界 |
 | --- | --- | --- |
 | `Scheduler/Bus` | Fast Loop、Slow Loop、working state、overrun | 固定 thread、ring 和 sequence |
-| `Goal/Commitment` | 自发 Goal、外部请求协商和当前承诺 | 有界表、origin/revision/expiry |
+| `Goal/Commitment` | 自发 Goal、[外部请求](../terminology.md#term-external-request)登记与协商、对外[承诺](../terminology.md#term-commitment) | 有界表、origin/revision/expiry |
 | `Broker/Runtime` | Action、WAMR/Lua、step 和 [budget](../terminology.md#term-budget)（资源额度） | 静态 table、独立 arena |
 | `RemoteModelAdapter` | 受控远端模型调用、取消、用量和结构化结果 | 数据类别、实验网络、输出/在途上限 |
 | `EvolutionRunner` | Lua/App candidate、隔离测试、trial 和回滚请求 | 独立 slot/arena，不接触 active state |
@@ -97,21 +99,25 @@ CoreLiteObservation
   source/channel/sequence, clock_id/t_ms, value/unit/uncertainty/quality
 
 CoreLitePrediction
-  model_epoch/target/horizon, expected range, confidence/expiry
+  source_ref, intent/command ref, input_window_ref
+  target/horizon, expected range, confidence/expiry
 
 CoreLiteWorkingState
   active_goals[]/goal_origin/commitments, profile_ref/epoch
   goal/phase/capability, estimate/error
-  attention/affect[bounded], resource/safety revision
+  attention/affect[bounded], impulse_refs[], resource/safety revision
 
 CoreLiteAction
   ActionRequestV1 projection, target/capability/arguments digest
-  step/memory/output budget, expected observation
+  step/memory/output budget, operation feedback requirements
+  matching prediction reference or absence reason
 ```
 
 `CoreLiteObservation` 和 `CoreLitePrediction` 必须保留来源、时基、序号、
 [quality](../terminology.md#term-quality)（数据质量）、
 [uncertainty](../terminology.md#term-uncertainty)（未知范围）和有效期。
+有界引用须能核对[预测依据](sensorimotor.md#81-预测角色与用途)，包括实际
+后端版本和实例代际。无适用预测时只记录原因，不分配空预测冒充结果。
 `CoreLiteWorkingState` 不得因包含
 [`capability`](../terminology.md#term-capability)（有限授权）字段而取得
 授权；实际授权仍由 Broker 根据可信上下文计算。`CoreLiteAction` 只是
@@ -119,6 +125,15 @@ CoreLiteAction
 不是已授权 Action。
 模型或外部请求不得把 `goal_origin` 写成 `principal`；Goal 只参与本地
 选择，权限仍由可信 host、profile 和 Broker 交集决定。
+
+`CL-1` 可以用本地规则读取[冲动](../terminology.md#term-impulse)（期望
+变化），提出恢复或学习目标。按[价值评估](../terminology.md#term-value-evaluation)
+比较继续和暂缓的后果。工作状态只保留本轮所需的引用。正式收到的普通
+请求在有界表中保留，本轮未选中不释放记录，表满时明确拒收新请求。
+
+`CL-2` 可异步请求语言解释、预测或编程提案。断网时保留已有承诺和
+本地选择权。远端能力不可用时明确降级，过期回复不能复活旧计划。
+本地具身行为不依赖大语言模型，也不要求在线训练。
 
 Zephyr 跨线程交接不得把 C `struct` 的内存布局当作合同；跨网络、
 宿主/来宾边界和持久记录必须使用显式
@@ -131,11 +146,10 @@ Zephyr 跨线程交接不得把 C `struct` 的内存布局当作合同；跨网�
 ## 6. Sensorimotor 闭环
 
 ```text
-ISR SensorSample -> copy/epoch -> StateEstimate -> Prediction
-                                -> Action Broker -> Safety preflight
-                                -> driver commit -> readback
-                                -> prediction error/effect
-                                -> CoreLiteWorkingState
+ISR SensorSample -> copy/epoch -> StateEstimate -> candidate -> predict if applicable
+Local selection -> Action Broker -> Safety preflight -> driver commit
+Readback + matching active Prediction -> prediction error -> CoreLiteWorkingState
+Independent readback -> Broker -> Receipt
 ```
 
 [Sensorimotor](../terminology.md#term-sensorimotor) 闭环中的每个
@@ -146,10 +160,10 @@ Sensorimotor schema 把领域质量标为 `UNKNOWN` 或 `DEGRADED`；这些值�
 `ActionReceiptV1.state`，也不得通过插值变成物理效果
 [`CONFIRMED`](../terminology.md#term-receipt-effect)。
 
-Fast Loop 使用本地确定性控制。Slow Loop 可以根据内部状态形成或调整
-[Goal](../terminology.md#term-goal)，并向远端模型请求计划或 App 候选，
-但任何输出仍必须
-经过 Broker 和 Safety Plane。Prediction 一致不证明动作已经完成；只有符合
+Fast Loop 使用本地确定性控制。设备在本地形成或调整
+[Goal](../terminology.md#term-goal)，可通过 Slow Loop 向远端模型请求计划
+或 App 候选。选中的物理输出仍须经过 Broker 和 Safety Plane。
+Prediction 一致不证明动作已经完成；只有符合
 合同的独立
 [evidence](../terminology.md#term-evidence)（证据）才能用于更新 Receipt 的
 `effect`。
@@ -300,6 +314,9 @@ Flash、Zenoh、日志、
 - WAMR/Lua infinite loop、trap、allocator failure、instance confusion 和
   identity spoof；
 - model、Zenoh 或 storage 不可用时状态明确，Safety Path 和固定功能正常；
+- 在支持相应能力的配置下，断开远端模型并填满普通请求表。核对本地
+  恢复选择、已收请求、拒收原因和独立停止均不依赖远端回复。重连后
+  返回旧计划，不得覆盖当前目标和承诺；
 - peer 不能直接执行；slot、digest 和授权在每次调用时复核；复位可恢复
   trial、meta 和 audit；
 - 模型把外部请求写成 `principal`、越过 Experiment Profile、直接 patch
@@ -345,5 +362,7 @@ VM 指令执行、宿主调用和真实输出。产品运行时按同板数据�
 | LLD | 设计基线已保留 |
 | 有界计算扩展与独立停止投影 | 已获所有者批准；未实现 |
 | 自发 Goal、远端模型与 Lua 自演化 | 已获所有者批准；AIC-3 基线不变，未实现 |
+| 本地目标选择、普通请求容量与断连处理 | 已获所有者批准；未实现 |
+| 模型替换：Core-Lite 预测与回读投影 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

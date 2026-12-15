@@ -1,8 +1,8 @@
 # 低层设计（LLD）：Affect、Drive、内感受与长期适应
 
 > 本文遵循[术语与文档写作规范](../terminology.md)。
-> [Affect/Drive](../terminology.md#term-affect) 是用于调整候选排序、采样
-> 或有限等待的内部调制信号，不表示事实、权限、完成证明或用户意图。
+> [Affect/Drive](../terminology.md#term-affect) 维护个体的感受和驱力，
+> 向认知过程提供期望变化和奖惩线索，不授予权限，不证明动作完成。
 > 本文不声称设备具有意识、主观感受或人格。
 > [Receipt](../terminology.md#term-receipt) 的
 > [`state`](../terminology.md#term-receipt-state)、
@@ -13,13 +13,19 @@
 
 ## 1. 目的与措辞
 
-本模块向 [AI Core](../terminology.md#term-ai-core)（认知与编排模块）提供
-有界、可解释的内部调制状态。项目中的“情感”只表示 valence、arousal、
-Drive 等工程字段，不表示人的主观体验。
+夹爪上的压力读数描述接触。连续搬运使电机余量下降，设备可能产生
+减轻负担的需要。即使模型准确预测了读数，这项需要也不会因此消失。
+
+本模块把有来源的信号转为有界、可解释的内部状态。项目中的“情感”指
+这些状态对行为和学习的影响。驱力描述个体的需要。
+[冲动](../terminology.md#term-impulse)表达眼下想改变什么，交给
+[AI Core](../terminology.md#term-ai-core)（认知与编排模块）权衡。
 
 它回答：
 
 - 哪些内部/外部事件值得注意；
+- 目前想趋近或避开什么，怎样才算需要得到满足；
+- 一次行为前后，哪些需要得到满足，哪些负担仍在增加；
 - 当前系统应更谨慎、更活跃或恢复资源；
 - 是否提高验证、采样、记忆巩固或探索强度；
 - 如何生成稳定、可解释的交互倾向。
@@ -47,6 +53,7 @@ sensor: novelty, prediction error, threat proxy
 interaction: user/peer delay, rejection, acknowledgement
 memory: source/consent-approved event summary
 model: unavailable, latency, uncertainty, cost
+activity: eligible duration, rest, repetition, progress evidence
 ```
 
 Action 输入必须分别表达 Receipt 的 `state`、`result` 和 `effect`。
@@ -54,6 +61,10 @@ Action 输入必须分别表达 Receipt 的 `state`、`result` 和 `effect`。
 
 原始私人内容不得直接进入 Affect/Drive；只允许已授权的摘要、标签和
 统计投影。
+
+活动摘要必须区分可自主安排的时间、必要等待、恢复性休息和观测缺口。
+过去的感受可以作为更新起点，不能把自身快照经内感受返回后再当作新刺激。
+同一事件的重复投递不得重复累积奖惩。
 
 ## 3. 状态向量
 
@@ -76,6 +87,8 @@ AffectState v1
 
 正式字段、字段编号、单位和平台占用仍由
 [Owner](../terminology.md#term-owner)（授权所有者）在对应实现批次冻结。
+下文的痛觉、压力和无聊是需要区分的派生含义，不向上述示例向量追加
+未声明的维度。按配置用有界摘要和冲动引用表达，具体表示未决。
 
 ## 4. 单写者与确定性
 
@@ -85,7 +98,7 @@ snapshot，不得互相写入或直接修改字段。每次 tick 必须执行以
 ```text
 clamp input
  -> bounded decay/recovery
- -> bounded event impulse
+ -> bounded event update
  -> hysteresis
  -> confidence/stale update
  -> publish snapshot
@@ -95,7 +108,8 @@ clamp input
 
 - `dt=0` 或时间回退时必须显式拒绝本次更新或将 snapshot 标为 `stale`；
 - 每步变化必须有上限；
-- 无刺激时必须向配置 baseline 回归；
+- 没有持续输入且观测有效时，短期反应向配置基线回归。已知的持续负担
+  和可确认的长期单调属于输入。断流不是无聊、休息或恢复的证据；
 - Affect/Drive 关闭时输出中性 snapshot，不得破坏
   [Fast Loop](../terminology.md#term-fast-loop)（快环）或已批准 Action
   的安全与准入路径；
@@ -117,9 +131,29 @@ clamp input
 - `energy_pressure`：恢复/节流需求；
 - `interaction_relevance`：Owner 或 peer 交互上下文的强度，不表示服从。
 
+下表描述不同信号如何影响选择。它们可以同时存在，不用一个正负总分
+抵消彼此。涉及身体的判断必须保留对象和证据来源。
+
+| 感受 | 形成依据 | 可能产生的冲动 |
+| --- | --- | --- |
+| 痛觉 | 某处出现可信的损伤或迫近损伤迹象。正常接触力、意外读数或一次任务失败不足以说明损害 | 避开该处受力、检查受影响部位 |
+| 压力 | 短期负担消耗余量。反复超负荷且恢复不足时，累积压力在更长窗口内升高 | 减少并发、腾出恢复时间 |
+| 挫败 | 同类尝试反复未达目标，现有办法收效很小 | 改换方法、求助或暂缓 |
+| 无聊 | 在有余力的可支配时间里，长期缺少有意义的活动，或活动重复且缺少进展 | 寻找值得投入的其他事情 |
+| 好奇 | 存在具体疑问，观察或实验有望区分不同解释 | 接近一个可验证的问题 |
+| 成就感 | 有依据的目标达成，或在可比条件下掌握了新能力 | 巩固方法、尝试下一项挑战 |
+| 满足感 | 某项需要持续得到满足 | 维持当前状态，减少无谓切换 |
+
+不适的强度与感知可信度分开记录。未发生的损害只参与风险判断，
+不得把预测写成受损事实。独立保护可在感受尚未更新时先行生效。
+
 ## 6. 对 AI Core 的影响
 
-Affect/Drive 只能参与以下有界系数：
+Affect/Drive 提供两类信息。决定前，冲动可以让 AI Core 考虑一个原本
+没有的目标。决定后，感受的变化为[学习反馈](../terminology.md#term-learning-feedback)
+提供奖惩线索。由 AI Core 关联实际行为和后果，本模块不判定因果。
+
+其他有界调制沿用以下范围：
 
 | 使用面 | 允许影响 |
 | --- | --- |
@@ -152,8 +186,10 @@ Recovery 只可调制已经由
 
 ## 7. 动作仲裁中的使用
 
-所有候选仍由
-[Action Broker](action-broker.md) 的仲裁顺序处理。
+AI Core 在[比较方案](ai-core.md#44-价值评估与计划选择)时已经考虑需要和
+对外承担的[承诺](../terminology.md#term-commitment)。
+提交给 [Action Broker](action-broker.md) 后，冲动的强度不能
+替代任何准入条件。
 硬条件先于 Affect/Drive：
 
 1. [Safety Plane](../terminology.md#term-safety-plane)（独立安全平面）的硬否决；
@@ -165,8 +201,8 @@ Recovery 只可调制已经由
 4. resource [budget](../terminology.md#term-budget) 和 deadline；
 5. conflict resolution。
 
-Affect/Drive 只能在第 5 步之后作为有限 tie-break，或作为 cautious/
-exploratory bias。其权重不得让不满足任何前置安全条件的候选进入执行面。
+到了具体动作的排序阶段，前述条件相当时才可用有限的探索或谨慎偏向
+打破平局。不得重复计算恢复收益，不得使违反硬条件的候选进入执行面。
 
 ## 8. 情景记忆与标签
 
@@ -212,10 +248,32 @@ long-term tag。
 - interaction backlog；
 - safety headroom。
 
-Drive 是与已配置 homeostasis range 的有界偏差，不是权限。设备为维护这些
-目标生成的 Action 仍必须通过 capability、Safety Plane 和 Action Broker。
-这些状态也可形成自发维护、恢复、探索或学习 Goal；是否创建 active goal
-由 AI Core 仲裁，Affect 不直接提交 Action。
+维持稳态的驱力来自当前状态与目标区间的偏差。短期压力随负担变化，
+累积压力在恢复不足时增长，只有持续恢复才能逐步减轻。一次正常采样
+不能证明累积压力已经消退。
+
+探索还有独立的正向动力。设备即使不无聊，也可以因为有望掌握技能而
+主动练习。长期无聊则逐渐增加负面感受，推动它从记忆里找未解决的
+问题。它可以忙于重复工作却很无聊，也可以在休息时完全不需要探索。
+
+只在活动状态可信且允许自主安排的窗口内累计无聊。休息、必要等待和
+采样缺口不增加累计量。投入有意义的活动后，无聊可以缓解。
+[学习进展](../terminology.md#term-learning-progress)则要由 AI Core
+核验能力变化。制造随机输入、反复开关任务或屏蔽传感器都不能证明
+有进展。若没有值得尝试的方案，可以等待下次复查。
+
+`AffectService` 随快照发布有界的冲动集合。每项说明指向的对象、期望
+变化和触发依据，附强度、可信度、有效期与缓解条件。例：“降低右夹爪的
+持续负担，直到可用余量恢复”。冲动不携带驱动命令。
+
+- 同一对象、同一方向的持续需要合并更新。用不同的进入和退出条件避免
+  反复触发。相反方向的需要并存，由 AI Core 取舍。
+- 达到缓解条件后撤回冲动。证据过期则标为不可用，不宣称已经缓解。
+  过期引用不能再次触发目标，已承担的工作仍由 AI Core 处理。
+- 容量达到上限时按配置合并或舍弃候选并计数，不能占用保护与回读容量。
+
+AI Core 可以采纳恢复目标，也可以先履行承诺，再安排探索。Affect 不
+直接提交 Action。执行仍受 capability、Safety Plane 和 Action Broker 约束。
 [Experiment Profile](../terminology.md#term-experiment-profile) 可以预批准
 低风险探索/测试包络，但 goal 的出现不延长 budget 或改变 safety range。
 
@@ -300,6 +358,14 @@ Linux/Windows 使用
 
 ## 15. 负向测试
 
+- 正常接触、连续失败和有损伤依据的接触分别回放。前两者不能仅因读数
+  大或预测失准而记为受损，后者必须保留来源和受影响对象；
+- 对比一次负荷峰值、反复负荷和持续恢复。检查短期反应与累积压力的变化，
+  单帧恢复、断流和重启不得当作负担已缓解的奖励；
+- 对比同样长的单调活动、必要等待、休息和输入缺失。只有有依据的单调
+  时段增加无聊。无聊很低时，明确的学习机会仍能引出探索冲动；
+- 同时产生恢复和探索冲动，检查合并、迟滞、超限、过期与撤回。重复投递
+  同一事件和回送旧快照不得放大奖惩；
 - Affect/Drive 值达到边界时不能越过 `ENTELEA_E_PERM` 或 Safety Plane 拒绝；
 - Owner、policy 和 safety revision 保持不变；
 - valence 不能把 `effect=UNKNOWN` 改为 `CONFIRMED`；
@@ -312,9 +378,11 @@ Linux/Windows 使用
 
 ## 16. 验收指标
 
-- Affect/Drive 开启或关闭时，安全拒绝结果完全一致；
-- Affect/Drive 对 action level 的影响必须保持在排序和预算参数内；
+- 固定请求、授权和安全状态，切换 Affect/Drive 后，安全拒绝结果完全一致；
+- 允许排序和预算内的采样变化，动作级别与预算上限不得改变；
 - 每个 AffectState snapshot 都可追溯输入集合；
+- 相同输入、时钟、参数和初始状态可复现冲动的出现与撤回。仅改变感受
+  时，额外生成的执行许可和直接提交的 Action 均为 0；
 - tick 有固定上界和 deterministic replay；
 - rollback 恢复参数与基线测试；
 - `effect=UNKNOWN` 不因 Affect/Drive 值变化而自动重试或改为 `CONFIRMED`；
@@ -322,6 +390,13 @@ Linux/Windows 使用
 
 ## 17. 研究依据
 
+- [奖赏中的感受、欲求和学习](https://pmc.ncbi.nlm.nih.gov/articles/PMC2756052/)
+  支持区分当下的趋向与事后的学习，不把三者压成一个变量。
+- [稳态强化学习](https://pmc.ncbi.nlm.nih.gov/articles/PMC4270100/)用内部
+  偏差的减小解释恢复的奖励价值。本设计另保留能力增长的正向价值。
+- [无聊与目标切换](https://pmc.ncbi.nlm.nih.gov/articles/PMC4217586/)提出
+  无聊可能推动寻找替代目标。[机器人内在动机研究](https://doi.org/10.1109/TEVC.2006.890271)
+  则用学习进展引导探索。两者是设计依据，不是设备已具备主观感受的证据。
 - Interoception 与 valence/arousal 的系统性关系：
   [The neurobiology of interoception and affect](https://pmc.ncbi.nlm.nih.gov/articles/PMC11222051/)
 - internal-state drive 可建模为 homeostatic cost/learning：
@@ -337,6 +412,7 @@ Linux/Windows 使用
 4. memory consent 下哪些交互可以形成 `AffectTag`。
 5. 适应参数的 trial 周期与 rollback。
 6. Zephyr 的实时开销与更新频率。
+7. 身体负担的证据条件、累积与恢复时间尺度、无聊判定窗口、冲动容量和迟滞参数。
 
 ## 19. 开发进度
 
@@ -346,5 +422,6 @@ Linux/Windows 使用
 | LLD | 设计基线已保留 |
 | 有界调制实现替换 | 已获所有者批准；未实现 |
 | 自发维护/探索 Goal 信号 | 已获所有者批准；不授予权限，未实现 |
+| 感受、冲动、探索动机与奖惩线索 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

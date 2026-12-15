@@ -22,16 +22,17 @@
 
 AI Core 负责：
 
-- 感知汇聚、预测、状态估计和注意选择；
-- 形成、维护、冲突比较和撤销自发目标，评估 Owner/peer/系统请求；
+- 汇聚感知输入，使用 Sensorimotor 的估计与预测，选择本轮关注项；
+- 维护自发目标和[承诺](../terminology.md#term-commitment)（已经对外承担的
+  约束），评估 Owner/peer/系统请求，处理冲突与撤销；
 - [Fast Loop](../terminology.md#term-fast-loop) 的低延迟决策、
   [Slow Loop](../terminology.md#term-slow-loop) 的异步规划、Action 仲裁
   和计划执行；
 - 工作记忆、长期记忆检索、情景与程序知识；
-- Affect/Drive 和
-  [Interoception](../terminology.md#term-interoception) 状态的有界调制与回归；
+- 读取[内感受](../terminology.md#term-interoception)和 Affect/Drive 快照，
+  根据[冲动](../terminology.md#term-impulse)所指的期望变化考虑新目标；
 - 模型调用、学习候选、生成 App、固化、回滚和来源记录；
-- 把 ActionCandidate 提交给
+- 把选中的动作候选转为结构化请求，提交给
   [Action Broker](../terminology.md#term-action-broker)，不直接执行 OS
   或物理动作。
 
@@ -75,35 +76,21 @@ L0 + L1–L4 AI Core。任何配置都不能让 L1/L2 绕过 L0 Safety Path；AI
 ## 3. 总数据流
 
 ```text
-Self State / Memory / Goals <---- Interoception / Sensors
-Owner / Peer / Schedule requests
-                    |
-                    v
-       Goal Formation / External Request Evaluation
-                    |
-                    v
-       SensorSample -> StateEstimate
-                    |
-     Prediction / World Model / Prediction Error
-                    |
-           Attention / salience
-                    |
-         Global Cognitive Workspace
-             /                  \
-            v                    v
-      Fast Loop             Slow Loop
-      Rules / FSM        LLM / Search / Simulation
-            \                  /
-             v                v
-         Action Selection & Arbitration
-                    |
-                    v
-             Action Broker -> Services -> feedback
-                    |                    |
-                    +------ Receipt -----+
-                         /       \
-                 Memory Update    Affect/Drive Update
+Validated task requests -> request records -> refs ----+
+Ordinary observations / features / prediction errors -+-> Attention -> Workspace
+Interoception -> Affect/Drive -> impulse refs -----------------------> Workspace
+State estimates + goals + commitments + memory ----------------------> Workspace
+
+Workspace -> goal formation / request evaluation -> Fast Loop / Slow Loop
+Control events -> Fast Loop
+Fast / Slow options -> predict if applicable -> value evaluation -> plan choice
+Action selection -> Action Broker -> actual submission
+Feedback + Receipt -> experience -> next decision
 ```
+
+普通输入竞争的是本轮分析机会。正式接收记录、现有承诺和内部状态独立维护。
+控制事件和独立保护按[确定性分流](sensorimotor.md#51-模块化反馈与注意力)
+处理，关键回读直接关联实际提交。任一轮都可以没有新目标或新动作。
 
 [Fast Loop](../terminology.md#term-fast-loop) 和
 [Slow Loop](../terminology.md#term-slow-loop) 共享同一
@@ -114,7 +101,8 @@ Owner / Peer / Schedule requests
   [goal epoch](../terminology.md#term-goal-epoch)、state revision 和 expiry；
 - 过期/失配结果不得覆盖新状态；
 - Slow Loop 故障时，Fast Loop 继续执行本地规则，固定 App 按自身依赖运行；
-- Fast Loop 持续遇到高 novelty、uncertainty 或 conflict 时才升级到 Slow Loop。
+- Fast Loop 按 [§5.5](#55-fast-loop-升级条件) 请求慢环处理，等待期间不得
+  延长旧动作的有效期。
 
 ## 4. Global Cognitive Workspace 与 Attention
 
@@ -138,6 +126,7 @@ CognitiveFrame
   prediction_errors[]
   working_memory_refs[]
   affect_state
+  impulse_refs[]
   app_operation_refs[]
   active_requests[]
   latest_receipts[]
@@ -145,6 +134,10 @@ CognitiveFrame
   resource_headroom
   safety_revision
 ```
+
+`impulse_refs[]` 引用当前感受快照中仍有效的冲动。普通请求入选后由
+`attention_items[]` 引用，`active_requests[]` 跟踪在途动作请求。
+以上是认知投影，不规定线协议或模型内部表示。
 
 ### 4.1 `AttentionItem`
 
@@ -189,42 +182,104 @@ Workspace 不影响原路径交付和查询。Affect 只允许有限权重，不
 
 I/O Attention policy 的替换点见
 [Sensorimotor LLD](sensorimotor.md#51-模块化反馈与注意力)。
-首批采用确定性规则；后续神经网络只替换候选选择与排序，不替代
-采集、控制、物理确认或授权。
+首批用确定性规则分流 I/O 反馈。在这条链路中，神经网络只能替换普通
+观测的注意力选择与排序，不能接管采集、控制、物理确认或授权。
+其他计算角色的替换范围见[角色与后端](#131-计算角色与后端)。
 
 ### 4.2 竞争与广播
 
-- 多来源同时竞争有限 Workspace；
-- 每一轮选择有界 `N` 项，未选项计入 dropped/overshadowed；
+语音和手势先经过感知预处理。文本、网络消息通过各自的来源和格式校验。
+普通交互与任务请求都以有界引用参与同一轮排序，不能因为来自 Owner 或
+已经是文本就直接进入目标评估。选中后按需理解语言，结构化请求不必
+调用语言模型。解释有歧义或暂不可用时，保留原意未明的状态，延期或请求澄清。
+
+- 多来源同时竞争有限 Workspace，每轮最多选 `N` 项；
+- 分别统计普通观测丢弃和候选本轮落选，落选不删除正式收到的请求；
 - 被选中项以 revision 广播给 Fast Loop、Slow Loop、Memory 和 Observability；
 - 广播不授予动作；
 - stale data 不能仅因先前 salience 高而无限驻留。
 
+AI Core 在确认正式收到[外部请求](../terminology.md#term-external-request)
+前，必须能按接收合同保留最小记录。记录包含请求标识和来源、获准的
+内容引用、有效期、处置进度和复查条件。容量或保存条件不足时明确拒收，
+不得挤掉旧请求再确认新请求。环境中听到的每句话不自动成为正式请求。
+
+在接收合同规定的去重范围内，按来源和请求标识核对原记录。相同内容的
+重复投递不新增目标，也不延长有效期。标识相同但内容冲突时明确拒绝，
+不能覆盖原请求。
+
+未选中或延期的有效请求按复查条件重新参与竞争。即使一直未选中，也要
+检查撤回和到期，记录关闭原因，之后按保留策略处理。不把落选记为拒绝，
+也不把等待时间换成执行优先权。有效的授权撤销、急停、控制反馈和终态
+交付走原独立路径。文本声称自己是治理指令不能改变分流。
+
 ### 4.3 Goal 形成、冲突与外部请求
 
-[self-directed goal](../terminology.md#term-self-directed-goal) 可以来自：
+设备可从以下来源形成[自发目标](../terminology.md#term-self-directed-goal)：
 
 - 自身健康、能源、温度、存储和模型/网络依赖；
 - 预测误差、学习缺口、失败恢复和能力改进；
 - 未完成承诺、周期任务与已批准持续目标；
-- 有界探索、交互关系和对新 App/工具的实验；
-- Owner、用户、peer 或系统提交的
-  [external request](../terminology.md#term-external-request)。
+- 有界探索、交互关系和对新 App/工具的实验。
+
+外部请求经评估采纳后保留原始来源。将请求分解为子目标或与自发目标
+合并时保留各自引用，不能改写成纯 `SELF`。
 
 Goal 至少带 ID、origin、优先级来源、有效期、目标状态、约束、parent、
 冲突集合和关闭原因。[goal origin](../terminology.md#term-goal-origin)
-中的 `origin=SELF` 不自动高于或低于 `OWNER_REQUEST`；
-真正排序只使用 Safety、当前承诺、profile/policy、风险、资源和目标一致性。
-外部请求在进入 active goal 前必须记录 `ACCEPTED`、`NEGOTIATED`、
-`DEFERRED`、`REJECTED` 或 `REPLACED_BY`，不得伪装成 Owner 命令或
-`principal`。
+中的 `origin=SELF` 不自动高于或低于 `OWNER_REQUEST`。
+请求评估记录 `ACCEPTED`、`NEGOTIATED`、`DEFERRED`、`REJECTED` 或
+`REPLACED_BY` 及理由。只有已采纳的内容才可转为当前目标。这里的
+`ACCEPTED` 只表示采纳请求，与传输确认和 Broker 受理动作分开记录。
 
-Goal 冲突时，AI Core 先保留 Safety/稳态最低要求，再比较已有承诺、资源、
-可逆性、预期学习价值与 deadline；不能删除冲突 history 来显示无冲突。
+AI Core 先保留 Safety 和稳态最低要求，排除超出当前权限或资源的做法。
+目标冲突时按 §4.4 比较可行方案，不能删除冲突记录来显示无冲突。
 已采纳 Goal 的撤销必须传播 cancellation、lease expiry 和合适的停止状态，
 但不撤销已发生效果。自发学习/探索目标不能绕过 data consent、外发、
 App trial、物理 [permit envelope](../terminology.md#term-permit-envelope)
 或独立 e-stop。
+
+### 4.4 价值评估与计划选择
+
+[价值评估](../terminology.md#term-value-evaluation)比较不同做法对个体的
+影响。AI Core 拥有选择和理由。首版可使用有界规则，不需要另一个模型。
+
+1. **找出要改变的处境。** 读取仍有效的冲动。相同对象和方向已有目标时
+   更新依据，不为每次采样重建目标。冲动可以改变关注项，也可以提出
+   恢复或探索目标。强度影响复查的紧迫性，不直接决定执行顺序。
+   冲动消退后复查目标，不能自动撤销仍有承诺的工作。
+2. **列出可选做法。** 保留原计划作对照，另考虑换方法、暂缓或先观察。
+   先核对目标约束、有效的 profile/policy 和资源余量。只比较可行选项，
+   原计划已不可行时也必须排除。先固定各候选的动作和参数，再按需要
+   取[候选预测](sensorimotor.md#81-预测角色与用途)。在同一起点和相同
+   时距下比较后果，不能让先算的方案改变后算方案的起点。
+3. **比较后果。** 看能否推进目标、减轻负担并按期兑现承诺，
+   再比较预期学习收益与资源代价。记录风险、可逆性和不确定性。
+   例如，两种做法都能按约交付，其他条件相当时，可优先选负担较小的做法。
+   缺少关键依据时选择补充观察、延期或拒绝，不把未知代价当成零。
+   同一项负担不能既算恢复收益，又按冲动强度再加一次分。
+4. **说明取舍。** 记录所选方案、主要替代方案、依据的目标与状态版本、
+   未满足的需要和下次复查条件。若没有可行方案，记录原因，不提交动作。
+   动作仍按 §7 仲裁，由 Broker 独立判权。
+
+例如，夹爪正在搬运一只纸杯，负担持续升高但尚未触发保护。冲动指向
+“减轻负担”。设备可以同时保留“把杯子送到目的地”的承诺。
+
+| 方案 | 要核对的后果 | 可能的选择 |
+| --- | --- | --- |
+| 继续原路线 | 剩余路程短，负担是否仍在可接受范围内 | 若能按约送达且不加重负担，可以继续 |
+| 就近放稳再休息 | 是否有可靠支撑，何时能恢复，是否延误 | 允许中途安放时可暂缓搬运，保留后续交付目标 |
+| 杯子悬空时松手 | 夹爪立即减负，杯子却失去支撑。摔坏杯子的损失可能远大于减负的收益 | 排除。本例要求杯子保持完好，减负收益不能抵消这项硬约束 |
+
+若选择就近安放，发出放置请求还不能证明杯子已放稳。等实际观测确认
+桌面已经承重、杯子稳定后，AI Core 再用新的状态快照评估松手。此时
+撤去夹爪的支撑不再意味着杯子会掉落，松手可以成为合理选择。中途
+放稳仍不算送达。
+
+暂缓时记录尚未完成的部分和恢复条件。预计无法履约时，按约定通知对方
+或重新协商。在变更生效前保留原承诺和冲突记录，不以发出消息代替对方
+同意。目标变化使旧计划失效时，停止派发旧步骤，按原取消合同处理在途
+动作，核对实际状态后再规划。
 
 ## 5. Fast Loop
 
@@ -263,17 +318,18 @@ Fast Loop 只产生
 ActionIntent
   intent_id
   goal_epoch
-  state_revision
-  ActionRequest candidate
-  predicted_observation[]
+  state_revision / safety_revision / capability_revision
+  target / operation / arguments / args_digest
   expiry
   confidence
   fallback
 ```
 
-`predicted_observation` 是有 revision 和时效的
-[Prediction](../terminology.md#term-prediction)，用于与
-[feedback](../terminology.md#term-feedback) 比较，不是完成声明。
+生成动作意图不需要预测结果。宿主分配 `intent_id`，固定目标操作与有界
+参数，再按[预测用途](sensorimotor.md#81-预测角色与用途)
+另行关联 [`Prediction`](../terminology.md#term-prediction)（有时效的预期）
+或缺失原因，不回写意图。参数、目标或动作序列改变时必须另建意图。
+只有仲裁选中的意图才能转为请求。操作规定的回读条件不由预测器提供。
 
 ### 5.4 状态机
 
@@ -323,6 +379,10 @@ Slow Loop 用于：
 - 长期适应与生成 App 候选；
 - 解释冲突、异常和多次失败。
 
+慢环可以用搜索或模拟独立比较方案。LLM 可以理解和表达语言，分解抽象
+问题，提出软件设计或代码候选。它不能代替设备作出承诺。具身状态估计、
+动作选择和反馈学习不得把调用 LLM 作为前置条件。
+
 ### 6.1 输入预算
 
 Slow Loop 每轮先创建只读 `ReasoningContext`：
@@ -342,47 +402,66 @@ Secret、未授权记忆和完整私有目录不进入模型上下文。
 ```text
 PlanProposal
   plan_id / goal_epoch / base_state_revision
+  safety_revision / capability_revision
   steps[]
   alternatives[]
   evidence_requests[]
   memory_queries[]
-  predicted_receipts[]
+  predicted_receipts[] (optional prediction references)
   uncertainty
   risk_level
   cancellation / fallback
   expires_at
 ```
 
-[`PlanProposal`](../terminology.md#term-plan-proposal) 不执行。每一步转换为
-[`ActionRequest`](../terminology.md#term-action-request) 前还要重新检查当前
-revision、capability、budget 和 policy。
+[`PlanProposal`](../terminology.md#term-plan-proposal) 不执行。
+`predicted_receipts` 只引用对步骤结果的预期，不含权威回执。慢环步骤
+具体化时按 §5.3 固定动作意图。每一步转换为
+[`ActionRequest`](../terminology.md#term-action-request) 前按 §6.3 复核，
+不得沿用整份计划获选时的检查结果。
 
 ### 6.3 异步失配
 
 Slow Loop 返回时比较：
 
-- `goal_epoch`；
-- `state_revision`；
-- `safety_revision`；
-- `capability_revision`；
-- deadline/expiry；
-- source/model identity。
+- `goal_epoch` 和状态依据（计划的 `base_state_revision` 或意图的 `state_revision`）；
+- `safety_revision` 和 `capability_revision`，以及当前策略、许可与预算；
+- 来源、操作接口及适用的设备映射与校准；
+- 用到的模型[兼容集合](../terminology.md#term-compatibility-set)（版本与配置的绑定集合）和实例代际；
+- 调用时限、输入新鲜度和结果有效期。
 
-任一变化超过允许容差，则结果只作建议或重新规划，不覆盖 Fast Loop 已选
-动作。
+宿主按 [§13.2](#132-结果接纳状态与替换) 校验调用。AI Core 在比较前为
+各候选固定依据。选中后，为每一步另存实际影响取舍的依据，包括通过
+状态估计、计划或其他候选的评价间接用到的结果。可选预测一旦影响选择，
+就不能在失效后删掉引用照常派发。仅供诊断的结果不算。依据使用不可变的
+有界引用，保留到相关检查结束。依据缺失、超出容量或无法核实时，拒绝
+依赖它的步骤，不截断后放行。
+
+快慢环在选用结果和每步派发前都复核这些依据。所依赖的目标代次、授权和
+安全版本必须匹配。对源观测按[输入合同](sensorimotor.md#52-消费者输入合同)检查
+相关状态与时效，只有预先声明的容差或兼容范围才可用。正常采样不等于
+计划失效。换版、重启或撤销使所依赖的资格或实例代际失效时，停止派发
+相关步骤，撤销对应租约，再用当前依据重新评估。回滚到相同权重也不能
+复活旧租约。无关步骤、已有承诺和历史事实保留，目标仍按自身条件复查。
+
+例如，设备已经选了放稳后松手。更换参与选择的预测器后，松手前要复查
+支撑并重选动作。仅更换未参与这次选择的语言后端，不必重做握持计划。
+已送到 Broker 的请求按[提交边界](action-broker.md#8-预测控制确认与闭环)
+处理，不能假定撤销时还没有执行。
 
 ### 6.4 Fast Loop 与 Slow Loop 交互
 
-Fast Loop 可以发 `SlowRequest`。Slow Loop 可以更新长期优先级、记忆索引、
-下次规划参数以及解释与监控策略。新 App 候选交由交付服务验证和试用；
-AI Core 只通过受控调用使用已准入版本。
+Fast Loop 可以发 `SlowRequest`。AI Core 复核慢环结果后，可在已有权限内
+更新长期优先级、记忆索引和下次规划参数，或调整解释与监控策略。
+新 App 候选交由交付服务验证和试用。AI Core 只通过受控调用使用已准入版本。
 
 Slow Loop 不能在没有 Broker 的情况下直接抢占设备动作。
 
 ## 7. Action candidate 与仲裁
 
-Action Selection 在多个候选之间执行有界比较和抑制。研究类比只在 §20
-说明，不是运行合同。
+Action Selection 比较当前目标下的具体动作。§4.4 已处理目标与计划的
+取舍，这里必须复核当前约束。`SAFETY` 表示独立事件引出的候选来源，
+独立停止本身不参加竞争。
 
 每个 [`ActionCandidate`](../terminology.md#term-action-candidate) 必须声明：
 
@@ -390,8 +469,8 @@ Action Selection 在多个候选之间执行有界比较和抑制。研究类比
 ActionCandidate
   source: FAST | SLOW | SAFETY
   goal_origin
-  target
-  action_request
+  intent_id
+  decision_basis_ref
   expected_outcome
   confidence
   predicted_cost
@@ -399,8 +478,11 @@ ActionCandidate
   risk
   reversible
   conflict_set
-  lease_id
 ```
+
+`intent_id` 引用 §5.3 的目标与参数，`decision_basis_ref` 引用 §6.3 的
+比较依据。`expected_outcome` 描述希望达成的结果，不要求已有预测。
+候选不带租约，独立停止也不需要构造候选。
 
 仲裁顺序：
 
@@ -410,11 +492,11 @@ ActionCandidate
 4. 活跃目标、已发布承诺、资源冲突和互斥；
 5. deadline/priority；
 6. expected outcome、confidence、cost、uncertainty reduction；
-7. 有界 affect 只做优先级偏置和探索/谨慎参数。
+7. 前述条件相当时，未计入计划的有界感受可影响探索或谨慎倾向。
 
-选中后签出本地 [`ActionLease`](../terminology.md#term-action-lease)。lease
-超时、资源变化、goal epoch 变化或 safety revision 变化时都可以取消；
-取消不会撤销已发生的物理效果。
+选中并复核后才签出本地 [`ActionLease`](../terminology.md#term-action-lease)，
+用 `lease_id` 绑定意图、选定步骤的依据和有效期。租约不授予权限。超时、
+资源不再满足或 §6.3 复核失败时，租约失效。取消不会撤销已发生的物理效果。
 
 ## 8. 感知、World Model 与 prediction error
 
@@ -436,34 +518,35 @@ AI Core 维护三类估计：
 - calibration version；
 - revision。
 
-[World Model](../terminology.md#term-world-model) 对每个已批准 Action 输出
-`predicted_observation`。Receipt 到达后，将
-[Prediction](../terminology.md#term-prediction) 和真实
-[feedback](../terminology.md#term-feedback) 比较：
+[World Model](../terminology.md#term-world-model) 在声明的适用范围内提供
+预测。[真实反馈](../terminology.md#term-feedback)到达时，不必等终态
+Receipt。只有 Sensorimotor 按[提交关联](sensorimotor.md#10-prediction-与闭环确认)
+交付的正式误差才参与以下处理：
 
 - 小误差：更新状态估计；
-- 中误差：进入校准或重试决策；
+- 中误差：复查采样与校准，是否可重试仍由 Broker 按动作合同判定；
 - 大误差或重复误差：暂停依赖该观测的动作请求，转 Slow Loop 诊断或进入
-  `DEGRADED`；
-- 已开始且可能有副作用但无真实反馈：Receipt 进入实际终态并保持
-  `effect=UNKNOWN`，不凭世界模型自填 CONFIRMED；动作未开始或经独立契约
-  证明无副作用时才可用 `effect=NONE`。
+  `DEGRADED`。
+
+动作可能已产生副作用但缺少独立证据时，Broker 按实际终态记录
+`effect=UNKNOWN`，不得凭世界模型填入 `CONFIRMED`。动作未开始或经独立
+契约证明无副作用时才可用 `effect=NONE`。
 
 详见 [Sensorimotor LLD](sensorimotor.md)。
 
 ### 8.1 预测用途澄清
 
-上文描述已准入动作的反馈比较；规划阶段还可以对未获执行权的候选做预测，
-二者按 [Sensorimotor 预测用途](sensorimotor.md#81-预测角色与用途)
-分别绑定。比较必须使用实际提交对应的预测；转换或限幅使其失效时，
-显式重建或标为不适用，不能拿未执行候选计算实际控制误差。
+规划可以比较未执行的候选。行动后只消费与实际提交匹配的结果。无适用
+预测时仍处理独立回读，不向注意力、感受或学习提供虚构的零误差。
+缺失和命令变化按 [Sensorimotor 预测用途](sensorimotor.md#81-预测角色与用途)
+处理。影子比较只走 §13.2 的评估路径。
 采样、关键反馈及独立保护不等待终态 Receipt；已终结动作的迟到反馈只
 关联追加，不能改写终态或自动重试未知非幂等效果。
 
 ## 9. Interoception、Affect 与 Drive
 
-[Affect/Drive](../terminology.md#term-affect) 是内部调制状态，用于调整
-排序、采样和恢复策略。它不表示机器获得人类情绪：
+[Affect/Drive](../terminology.md#term-affect) 维护内部感受和驱力。
+AI Core 读取快照，不写回感受值。下列字段描述工程状态，不表示人的情绪：
 
 - valence：当前状态对内置偏好/目标的偏差；
 - arousal/urgency：需要多快响应；
@@ -479,8 +562,10 @@ AI Core 维护三类估计：
 - 目标达成情况与动作结果偏差；
 - 经过同意的 memory/episodic signal。
 
-Affect/Drive 只能：
+感受与冲动在认知侧可以：
 
+- 向 §4.4 提供需要和复查条件，促成新目标或改计划；
+- 提供行动前后的感受变化，用于 §11 的结果评价；
 - 调节 salience；
 - 调整模型预算/采样/验证强度；
 - 建议更谨慎或更积极探索；
@@ -535,6 +620,38 @@ Consolidation 失败、删除竞态、模型失配必须显式，不得从 deriv
 
 ## 11. 学习与适应
 
+[学习反馈](../terminology.md#term-learning-feedback)记录一次选择带来的
+实际利弊。决策时保留预期，事后再按同一评价条件比较。预测是否准确与
+做法是否值得沿用要分开判断。
+
+| 比较 | 例子 | 下一次如何使用 |
+| --- | --- | --- |
+| 实际观测与提交关联预测 | 预计负载升高，回读也升高 | 预测可以很准，无须为负担增大而把预测改低 |
+| 实际利弊与原先预期 | 预计换握法能减负，实际负担未减，交付还延迟了 | 下次降低对这种方法的预期，优先比较其他办法 |
+
+按目标分别记录完成程度、恢复或恶化、承诺代价及
+[学习进展](../terminology.md#term-learning-progress)（可核验的能力变化）。
+奖励可以来自恢复或掌握技能，惩罚可以来自负担增加或可归因的失败。
+一次行动可以既有收益又有代价。即使完全符合预期，不利结果仍然不利。
+
+进展应在未用于练习的可比样本上与先前基线比较。例如，在相同误报约束
+下检查能否更早发现杯子打滑。条件变化或样本不足时记为未知。随机噪声
+带来的大误差、重复已掌握的动作或不断切换任务都不能单独证明进步。
+
+只把有依据的变化归给对应行为。按[可学习经历](storage-memory.md#61-可学习经历与导出)
+核对实际提交、回读窗口和干预。效果未知时不得据此奖惩动作效果，仍可
+记录确定发生的超时成本。
+
+松手减轻了夹爪的负担，也撤去了夹爪对杯子的支撑。要判断这个副作用
+是否造成损失，须另看杯子是否仍然稳定。仅凭负载下降不能认定杯子完好。
+悬空时若未松手，预计的掉落也不能记为真实损失。经历中须保留松手前的
+支撑条件，否则设备可能只学到“负载高就松手”。
+
+下次搬运前，AI Core 可以检索负载和物体相近的经历。若过去借助支撑
+确实减轻了负担，就把支撑方案提前列入比较，不必等到再次不适。
+若当时有人帮忙，便不能据此推断独自操作也有效。长期参数变更仍须
+验证候选，不从单次反馈直接改写运行策略。
+
 允许四类学习：
 
 1. **运行期短期适应**：缓存、阈值估计、上下文回放，不改变安全或 ABI。
@@ -566,7 +683,7 @@ Consolidation 失败、删除竞态、模型失配必须显式，不得从 deriv
 | Sensor/State | 固定周期/事件 | 降采样、记录丢失、保留 Safety 输入 |
 | Fast Loop | 高优先级有界周期 | 只保留当前高优先候选 |
 | Slow Loop | 独立队列/worker | 取消、分页、降模型 |
-| Workspace | 单轮有界选择 | salience top-N、dropped 计数 |
+| Workspace | 单轮有界选择 | 只保留本轮前 N 项，落选计数与正式请求记录分开 |
 | Memory/Index | 后台 | 降低批量、延迟，不阻塞 Fast Loop |
 | Affect/Drive | 单 writer tick | clamp/skip + stale 标记 |
 | Action Broker | 独立锁/预算 | fail-closed、未知不重试 |
@@ -593,19 +710,20 @@ status(session)
 receipt(session)
 ```
 
-返回至少：
+调用结果按 §13.1 的角色校验，至少记录：
 
-- structured proposal；
+- 该角色的结构化输出或明确失败原因；
 - model/engine/version；
-- token/cost usage；
-- uncertainty/confidence if provided；
+- 适用的 token/cost usage；
+- 角色合同要求的不确定性或置信度；
 - evidence refs；
-- 动作候选，包括 App 操作与所需参数；
+- 提出动作时对应的操作与参数；
 - finish reason。
 
-AI Core 将模型提出的候选转换为结构化 `ActionRequest`，由 Action Broker
-逐项裁决。Zephyr 的调用可以由远端模型完成计算，但本地仍固定 goal
-origin、Experiment Profile、输入 data class、deadline、cancel token 和输出
+语言解释或状态估计不必附带动作。AI Core 只把经 §7 选中的动作转为
+`ActionRequest`，由 Action Broker 逐项裁决。Zephyr 的调用可以由远端
+模型完成计算，但本地仍固定 goal origin、Experiment Profile、输入
+data class、deadline、cancel token 和输出
 schema；开放实验网络只放宽端点连接，不允许模型读取未获准数据或 Secret。
 
 ### 13.1 计算角色与后端
@@ -613,15 +731,26 @@ schema；开放实验网络只放宽端点连接，不允许模型读取未获�
 [模型角色](../terminology.md#term-model-role)是可单独验证的计算职责，
 不是新平面或必需的新进程：
 
-| 角色 | 输入 | 结果及语义所有者 |
-| --- | --- | --- |
-| 非安全状态估计 | 校验过的观测与有界历史 | Sensorimotor 的 StateEstimate |
-| 前向预测 | 状态、观测窗口、待评估动作 | Sensorimotor 的 Prediction |
-| 动作提案 | 目标、状态及可用操作投影 | AI Core 的 ActionIntent |
-| 高层规划 | ReasoningContext 与获准检索结果 | AI Core 的 PlanProposal |
+| 角色 | 输入 | 结果及语义所有者 | 可选实现 |
+| --- | --- | --- | --- |
+| 语言理解与表达 | 获准的文本或语音摘要、设备已作的选择 | AI Core 校验的请求解释或回复草稿 | 模板、本地或远端 LLM |
+| 注意力排序 | 有界候选引用、特征和上下文版本 | 候选引用与分值，宿主校验后由 AI Core 选入工作区 | 规则、小模型 |
+| 非安全状态估计 | 校验过的观测与有界历史 | Sensorimotor 的 `StateEstimate` | 滤波、融合规则、带估计器的特征编码器 |
+| 前向预测 | 状态、观测窗口、待评估动作 | Sensorimotor 的 `Prediction` | 物理规则、带动作条件的世界模型 |
+| 动作提案 | 目标、状态及可用操作投影 | AI Core 的 `ActionIntent` | 状态机、策略模型、利用预测搜索的规划器 |
+| 高层规划 | `ReasoningContext` 与获准检索结果 | AI Core 的 `PlanProposal` | 搜索、模拟、面向软件和抽象任务的 LLM |
 
-同一后端可以联合预测与提案，但 host 必须分别验证各结果的合同。只提供
-动作的模型不能作为预测器，生成视频不能当成数值力预测，更不能作为
+这些角色允许多对多装配。例如，同一 LLM 可解释请求并建议编程步骤。
+采用[联合嵌入预测架构（JEPA）](../terminology.md#term-jepa)的后端若能
+估计接触状态并预测动作后果，可以同时承担对应两项角色。规划器可利用
+预测搜索动作，评价依据和最终取舍仍归 AI Core。后端之间不得直接调用
+彼此的私有接口，协作使用宿主校验的结果。令牌和内部特征不进入公共帧。
+
+同一后端可以一次返回提案和预测。宿主先校验动作，再核对预测是否确实
+对应这个动作，分别接纳或拒绝。规划器可以在预算内多轮提案和比较。
+最后一次采样、加权组合或截取动作段得到的新候选必须重新评估，不能
+沿用相近候选的分数或预测。只提供动作的模型不能作为预测器，生成视频
+不能当成数值力预测，更不能作为
 readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义；AI Core
 负责选取获准实现和编排，不重新定义传感合同。
 
@@ -632,7 +761,7 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
 - 必需/可选模态、窗口长度及最大输入/输出容量；
 - 模型与[模型数据变换](../terminology.md#term-model-transform)的版本/
   摘要、所需设备与动作表示；
-- 无状态或有状态、初始化/重置条件、取消能力与未完成工作的清理条件；
+- 无状态或有状态、初始化/重置条件、候选推演隔离能力、取消与清理条件；
 - 本地/隔离/远端部署要求、内存与推理预算、外发数据类别及可用性。
 
 描述由配置和验证结果确定，不信任模型自报支持的角色、费用或安全性。
@@ -646,8 +775,9 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
 
 ### 13.2 结果接纳、状态与替换
 
-每次调用固定输入快照、角色、适用的目标 epoch、所依赖的状态/校准/接口版本、
-后端实例 generation、deadline 和输出上限。结果返回后由 host 检查：
+host 为每次调用固定角色和输入快照，按 §6.3 记录适用的版本依据。
+调用标识只关联请求与返回，不能替代实际后端的版本和实例代际。
+调用前还要限定时限和输出上限。结果返回后由 host 检查：
 
 1. 关联与 generation 匹配，调用未取消、过期或被新调用取代；
 2. 必需字段、维度、单位/坐标和有限数值符合该角色合同；
@@ -657,20 +787,28 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
 
 不同模型的 confidence 不得无校准地比较或作为自动切换资格。
 不合格结果标记拒绝原因，不覆盖当前状态、不进入 Action 投递。
-每个后端必须有最大在途数、队列与输出上限；超限显式拒绝，旧结果不能
+每个后端必须有最大在途数、队列与输出上限。超限显式拒绝，旧结果不能
 作为新结果填充。取消后仍可能运行的服务必须保留清理/用量对账责任。
 
 [模型内部状态](../terminology.md#term-model-state)属于适配实例。模型、
 处理器、设备绑定变化，或输入历史断裂且超出声明容差时，按合同重置/
-重新建立窗口或拒绝；不得把旧 latent 直接交给新模型。初始化未完成不能
+重新建立窗口或拒绝。不得把旧 latent 直接交给新模型。初始化未完成不能
 发布为可用结果。源观测 revision 与配置 revision 分别比较，不把正常
-采样更新等同于模型更新；具体依赖比较规则不能由模型输出临时放宽。
+采样更新等同于模型更新。模型输出不能放宽依赖比较规则。
+取消或迟到的调用即使在后端完成，也不得推进正式历史。无法隔离其写入时，
+必须先重建有效历史，否则拒绝该角色的后续调用。
 
 后端替换复用 [App Manager](app-manager.md) 的受管实例或平台 worker
 端口，以及 [Update/Delivery](update-delivery.md#model-upgrade) 的资格。
-首版冷切换，不创建第二个模型运行管理器。[影子评估](../terminology.md#term-shadow-evaluation)
-只在获准输入上记录派生结果，禁止提交其工具/动作候选；资源超限时停止
-影子工作，不挤占固定控制。
+首版[冷切换](app-manager.md#151-模型工作负载与运行时替换)关闭旧入口时，
+必须同步使 §6.3 中依赖旧实例的待执行步骤失效，不创建第二个模型运行管理器。
+
+[影子评估](../terminology.md#term-shadow-evaluation)只用获准输入的副本或
+只读引用，独立维护实例状态和预算。宿主在调用前固定用途。结果和派生
+误差只能进入获准的评估或诊断记录。不得投递工具或动作，也不得改变
+正式估计、采样或注意力，不能触发感受、降级或取消，不能写入正式经历、
+学习标签或策略。缓存写入和随机状态也必须隔离。预算不足时先停影子
+工作，照实记录用量，不能挤占控制与回读。真实故障仍由独立路径处理。
 
 未来外部工具可以通过 MCP 等协议投影到现有操作发现与 Broker 边界。
 协议能力协商、描述、工具注解和远端成功标记不是本地权限或效果证据。
@@ -706,8 +844,8 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
 
 - 固定 Fast Loop、有限状态和可选小模型；
 - Workspace/Memory 常量有界；
-- CL-2 可协调受控远端 L2 Slow/L4 Development；本地只做有界上下文、请求、
-  cancel、结果校验和 Goal/Receipt 关联；
+- CL-2 可协调受控远端 L2 Slow/L4 Development。本地限制上下文和请求，
+  处理取消、结果校验及 Goal/Receipt 关联，并保留目标和行为选择权；
 - sensor/actuator feedback 首选本机低延迟；
 - Experiment Profile 可让模型生成 Lua App 候选并请求自动 trial；
 - 不运行任意 Agent shell。
@@ -727,7 +865,8 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
 | Model timeout | 取消 Slow；Fast 按既有策略继续 |
 | Memory unavailable | 只用 current frame；禁止依赖丢失历史 |
 | Affect stale/off | 使用中性有限状态，不影响安全/权限 |
-| Workspace overflow | 保留 priority top-N；dropped 计数 |
+| Workspace overflow | 只丢本轮候选引用并计数，已收请求仍可复查 |
+| 正式请求记录满 | 明确拒收新请求，既有记录不丢失 |
 | Broker unavailable | 不执行新动作；只做只读观测 |
 | Receipt `effect=UNKNOWN` | 保守查询和 reconcile，不自动重试非幂等 |
 | Goal revision change | old plan expiry/replan |
@@ -738,7 +877,7 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
 - V1：Fast Loop 与 Slow Loop 共享同一 Action Broker。
 - V2：Affect/Drive 与模型不修改 principal、capability、policy 或 Safety。
 - V3：Safety Path 可以拒绝任意认知候选。
-- V4：每个 `PlanProposal`/`ActionIntent` 都有 goal/state/safety revision。
+- V4：每个 `PlanProposal`/`ActionIntent` 都绑定目标代次和状态、安全、能力版本，按 §6.3 复核。
 - V5：`effect=UNKNOWN` 不被模型、World Model 或 Affect/Drive 改为
   `CONFIRMED`。
 - V6：感知/记忆数据带来源、时间、置信度和删除关系。
@@ -762,6 +901,30 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
 - memory 或 Affect/Drive off 不破坏控制。
 - self goal、Owner/peer request 具有同一评估入口；来源不默认改变优先级。
 - Experiment Profile 过期、撤销或越界时新 Goal 不获得自动执行资格。
+- 令本轮容量为一项，让普通请求连续落选，再释放容量。核对仍能按原标识
+  评估请求。已撤回、过期或拒收的请求不能形成新目标。重复投递不新增
+  目标，同标识内容冲突时原记录不变。
+- 回放同一搬运任务，改变负担、支撑条件或承诺期限。应能复现继续、改计划
+  或暂缓的依据。移除支撑时不能沿用旧方案，暂缓后仍可查原承诺。
+- 固定减负需要和交付承诺，分别回放杯子悬空、支撑已确认和支撑证据
+  过期三种状态。只有第二种可选松手。未松手时不把预计的掉落计为损失。
+  松手后若只收到负载下降的读数，杯子是否仍然稳定应记为未知。
+- 关闭 LLM 后，本地规则能完成已支持的具身选择。语言解释失败不得生成
+  伪造的请求意图、承诺或回复成功记录。
+- 同一后端同时提供两项角色时，逐项校验。仅语言解释有效时不得采纳
+  无效动作，缺少必需预测的计划不得靠语言说明通过。
+- 依次接入确定性规则、有状态异步替身和可注入故障的替身。沿用同一
+  采集端、价值评估消费者与 Broker 合同，按 [Sensorimotor 验收](sensorimotor.md#18-验收)
+  比较。联合输出错配、最后重采样或超时不得沿用原候选的评价。
+- 在调用返回前、已选未派发、已受理未提交和提交点不明时分别换版或撤销。
+  检查旧返回被拒绝，间接依赖旧预测的步骤不能继续。正常采样仍在容差内
+  或仅切换无关角色时不误撤。若冷切换失败，按交付合同整组回滚或受限
+  恢复，旧步骤不复活。对账保留实际证据和承诺，未知效果不触发非幂等重放。
+- 固定正式输入、时序和随机条件，对照关闭影子与注入影子极大误差、超时、
+  缓存写入和预算耗尽。正式选择、控制事件、采样及学习反馈不变，感受与
+  注意力不变。独立诊断能区分两组，保护与关键交付均满足原时限。
+- 分别回放预测准确但结果不利、预测偏差大但无损害、干预后结果不明的
+  经历。核对预测误差、分项奖惩和下轮选择理由可以独立追溯。
 
 ### 安全
 
@@ -814,6 +977,10 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
   表明处理器、动作表示和本体须匹配；不能仅按 tensor shape 互换。
 - [MCP 架构](https://modelcontextprotocol.io/specification/2025-11-25/architecture)
   只作为可选外部工具适配依据，不成为本地运行时或授权协议。
+- [KServe V2](https://kserve.github.io/website/docs/concepts/architecture/data-plane/v2-protocol)
+  区分请求标识和模型版本。[PROV-DM](https://www.w3.org/TR/prov-dm/#term-Derivation)
+  可表达结果如何派生及其[失效](https://www.w3.org/TR/prov-dm/#term-Invalidation)。
+  哪些步骤须重验由 §6.3 决定，不要求引入通用溯源图。
 
 ## 21. 未决项
 
@@ -826,6 +993,7 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
 6. 何种 Memory 可进入何种模型上下文。
 7. Experiment App 候选自动 trial/promotion 的指标、时长和参数回滚边界。
 8. Zephyr 远端 Slow 的开放实验网络、取消、成本和停止时限。
+9. 复查间隔、候选比较时距与取舍规则、学习归因窗口、进展指标和样本门槛。
 
 ## 22. 开发进度
 
@@ -835,5 +1003,7 @@ readback。Sensorimotor 拥有估计与预测的数值、来源、窗口语义�
 | LLD 术语与语义边界 | T2 已获所有者批准；未实现 |
 | 模型角色、后端与状态替换 | 已获所有者批准；未实现 |
 | 自发 Goal、外部请求协商与实验自主边界 | 已获所有者批准；未实现 |
+| 请求注意力、角色分工、价值评估与学习反馈 | 已获所有者批准；未实现 |
+| 模型替换：提案、步骤复核与影子隔离 | 已获所有者批准；未实现 |
 | 实现 | 未开始 |
 | 实现验证与验收 | 未开始 |

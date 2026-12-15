@@ -107,8 +107,10 @@ Working Memory 保存当前
 [`CognitiveFrame`](../terminology.md#term-cognitive-frame)：
 
 - active goals/plans/steps；
-- goal origin、目标承诺、外部请求协商状态；
+- goal origin、已对外承担的[承诺](../terminology.md#term-commitment)、
+  [外部请求](../terminology.md#term-external-request)的协商状态；
 - attention item；
+- 内部感受快照和[冲动](../terminology.md#term-impulse)（期望变化）的有界引用；
 - state estimate/prediction error；
 - active ActionIntent、ActionRequest 和 Receipt reference；
 - 短期 Tool result；
@@ -125,6 +127,12 @@ Working Memory 保存当前
 Working Memory 只是当前决策 projection。它不拥有 Sensorimotor、Action
 Broker、App Manager、Update/Delivery 或 Safety 状态机，也不得用引用改写
 这些模块的终态。
+
+注意力条目只引用本轮选中的普通请求。[AI Core 的请求记录](ai-core.md#42-竞争与广播)
+独立保存。确认正式收到前按合同预留记录容量，要求跨重启保留时必须先
+完成持久化。工作区换轮、引用被挤出或模型调用超时都不关闭请求。保留
+处置记录不等于获准长期保存原始对话或将其用于训练。内容引用失效后，
+必须告知 AI Core 重新评估或关闭请求，不能继续使用缓存副本。
 
 ## 6. Episodic Memory
 
@@ -151,7 +159,7 @@ RAM 实验不能替代持久化验收。
 
 ### 6.1 可学习经历与导出
 
-Episode 是关联视图，不复制其他模块的权威；在授权、保留与容量允许时，
+Episode 是关联视图，不复制其他模块的权威。在授权、保留与容量允许时，
 以有界引用关联：
 
 - 源观测、采样时基/序号、窗口与处理版本；
@@ -161,7 +169,16 @@ Episode 是关联视图，不复制其他模块的权威；在授权、保留与
   （版本与配置的绑定集合）、实例 generation、数据来源和 consent；
 - 自发 Goal、Owner/peer 请求与 Safety/维护触发的来源各自保留，不以
   “执行者主动行动”改写其他参与者的请求；
+- 决策时的感受与冲动、待履行的承诺和
+  [价值评估](../terminology.md#term-value-evaluation)（选择理由与预期利弊）；
+- 动作后的真实观测、感受变化和[学习反馈](../terminology.md#term-learning-feedback)
+  （分项奖惩），包括归因窗口、干预、评价版本和无法判断的原因；
 - 人工标注、模型标注、仿真与真实测量各自来源及版本。
+
+例如，设备曾比较两种握持方法，只试了其中一种。经历保留两种预期，
+实际结果只关联已提交的方法。外部协助减轻了负担时，要记录干预。
+无法区分协助与自身动作的贡献时，不得把全部改善归给该动作。
+迟到证据可按版本补充关联，不能重复计奖或改写原预测和终态。
 
 未采集、未授权保存或无法关联的字段保持缺失并说明原因，不能补成成功
 经历。失败、取消和未知效果必须保留其真实标签，不能为训练清洗成成功。
@@ -231,6 +248,11 @@ AffectTag
 AffectTag 是派生元数据，不改变父记录事实。父记录删除时必须处理 tag、
 index、pending training 和 consolidation。Affect/Drive 不决定 consent、保留、
 权限或 Action result。
+
+预期评价和事后反馈也属于派生数据。跨多段经历评估
+[学习进展](../terminology.md#term-learning-progress)时，必须关联可比的基线、
+评价条件和样本来源。删除或撤销使依据不再合格时，停止复用对应结论，
+按派生关系失效或重新评估。不得因某段经历评分很高而绕过删除。
 
 ## 11. Artifact Store
 
@@ -403,6 +425,9 @@ Broker 和相应审批流程执行，不由 Storage 自行修改 stable 资格�
 - CRC、tear、full、readonly、corrupt 和 double-copy mismatch；
 - delete 与同时间 new write 的 sequence/replay 边界；
 - parent deletion propagation 与 stale derived index；
+- 本轮未选中、工作区换代或模型超时导致正式请求记录丢失；
+- 把未执行候选、外部干预或未知效果当成真实成功，迟到回读重复计奖；
+- 删除源经历后仍从缓存或汇总指标恢复已失效的学习进展；
 - consolidation crash before/after commit；
 - vector/raw projection、model context 或 export leakage；
 - backup/tombstone、policy 和 consent conflict；
@@ -460,5 +485,6 @@ Broker 和相应审批流程执行，不由 Storage 自行修改 stable 资格�
 | LLD | 设计基线已保留 |
 | 经历导出、索引替换与训练派生 | 已获所有者批准；未实现 |
 | 个体 Goal/承诺、实验经历与生产数据隔离 | 已获所有者批准；未实现 |
+| 请求记录寿命、选择依据与学习反馈关联 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

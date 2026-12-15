@@ -49,7 +49,7 @@ Factory 主要由 [Slow Loop](../terminology.md#term-slow-loop)（慢环）异�
 编排：
 
 ```text
-internal goal or external request -> design/planning -> isolated tools
+active goal (self or adopted request) -> design/planning -> isolated tools
                 -> simulation/build/test -> evidence graph
                 -> digital candidate -> authorization/evidence gate
                 -> optional workcell action
@@ -61,10 +61,14 @@ internal goal or external request -> design/planning -> isolated tools
 认知工作区）和
 [attention metadata](../terminology.md#term-attention-metadata)（注意力元数据）
 可以帮助选择工具和恢复阶段，但不能把 candidate 变成 approved。
-[Affect/Drive](../terminology.md#term-affect)（有界内部调制信号）只提供
-内部调制，不得改变签名、permit、授权或数量上限。
+[Affect/Drive](../terminology.md#term-affect)（有界感受与驱力）可以促使
+AI Core 考虑开发目标，在 Factory 内不得改变签名、permit、授权或数量上限。
 
-任务可以来自 AI Core 的自发目标，也可以来自尚未采纳的外部请求。
+任务由 AI Core 已选择的目标驱动。这个目标可以是设备自发形成的，
+也可以来自[外部请求](../terminology.md#term-external-request)，但须先由
+[AI Core 采纳](ai-core.md#43-goal-形成冲突与外部请求)。
+仅凭尚未采纳的请求或语言模型生成的方案不能启动编程任务。设备可以为
+学习目标请求生成 Lua App 候选，是否有用仍须按独立验证结果判断。
 `SELF`、`OWNER_REQUEST` 和 `PEER_REQUEST` 只作为 goal origin，不决定
 审批优先级。Owner 不是候选内容或测试通过结果的生成者，Owner/治理只
 批准实验或生产边界。
@@ -305,6 +309,7 @@ output、tool、network、token 和 Artifact 上限。预测的预期复杂度�
 
 ## 13. 负向测试
 
+- 仅凭普通消息已送达、进入注意力或模型已拟好方案就启动编程任务；
 - harness/Tool 试图读取私钥、外部 credential、验证器、stable Artifact 或
   workcell token；
 - 命令摘要与实际 argv、tool version、input 或 output 不一致；
@@ -347,5 +352,6 @@ output、tool、network、token 和 Artifact 上限。预测的预期复杂度�
 | LLD | 设计基线已保留 |
 | 生成器与模型候选验证链 | 已获所有者批准；未实现 |
 | 自发 Goal 驱动的 Lua/App 候选生成与实验边界 | 已获所有者批准；未实现 |
+| 编程任务的目标采纳条件 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

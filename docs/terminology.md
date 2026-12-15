@@ -174,7 +174,7 @@ ABI 或平台假设。Entelea 的跨平台领域术语仍由相应 LLD 独立定
 | <a id="term-peer"></a>**peer** | 通过 Communication 连接的其他受控设备或系统。 | peer identity 不自动成为本机 principal；远端任务必须进入本机 Broker。 |
 | <a id="term-artifact"></a>**Artifact** | 由构建、模型、Factory 或领域过程生成并可验证、定位和版本化的产物。 | 产物路径或 descriptor 不证明签名有效或已获执行授权。 |
 | <a id="term-attention-metadata"></a>**attention metadata** | AI Core 提交给 Action Broker 的来源、时效、优先级和上下文提示。 | 只能影响排队建议，不改变 principal、capability、policy 或 safety decision。 |
-| <a id="term-affect"></a>**Affect / Drive** | 用于调整建议排序、采样频率或有限等待的内部调制信号。 | 不表示事实、权限、完成证明或用户意图，也不得延长物理 budget。 |
+| <a id="term-affect"></a>**Affect / Drive** | [Affect/Drive](lld/affect.md) 维护有界的感受状态（Affect）和促使个体改变处境的需要（Drive，驱力）。既能产生冲动，也为学习提供评价线索。 | 不表示主观体验、传感事实、权限、完成证明或用户意图，不得延长物理 budget。 |
 | <a id="term-fast-loop"></a>**Fast Loop** | 低延迟、本地可验证的规则或小模型控制环。 | “快环”只能作为中文简称；不得旁过 Action Broker。 |
 | <a id="term-slow-loop"></a>**Slow Loop** | 可异步运行的模型、检索、规划和搜索控制环。 | “慢环”只能作为中文简称；不能阻塞独立 Safety Path。 |
 | <a id="term-safety-path"></a>**Safety Path** | 不依赖模型、网络或普通任务队列的停止、互锁和输出保护路径。 | 不得通过 Action Broker 的普通队列实现。 |
@@ -186,7 +186,7 @@ ABI 或平台假设。Entelea 的跨平台领域术语仍由相应 LLD 独立定
 | <a id="term-cognitive-frame"></a>**`CognitiveFrame`** | AI Core 一轮决策使用的有界、版本化状态快照，引用目标、估计、预测、Receipt、记忆和注意力数据。 | CognitiveFrame 是当前决策上下文，不是无限黑板、持久真值或 Receipt ledger。 |
 | <a id="term-global-workspace"></a>**Global Cognitive Workspace** | 维护并广播当前 `CognitiveFrame` 的有界决策工作区。 | 首次写出后同一文档可简称 **Workspace**；Workspace 不授予权限，不决定传感事实，也不复制其他模块状态机。 |
 | <a id="term-attention-item"></a>**`AttentionItem`** | 有来源、revision、freshness 和有限排序分值的候选引用，表示某个输入可以参与下一轮 `CognitiveFrame`。 | AttentionItem 不创建 observation，不覆盖终态，也不决定 Action 权限。 |
-| <a id="term-attention-policy"></a>**Attention policy** | 对有界 observation 候选计算 salience、排序或丢弃决策的可替换策略。 | policy 只能改变候选顺序，不得制造 observation、改写 Receipt 或直接提交 Action。 |
+| <a id="term-attention-policy"></a>**Attention policy** | 对普通观测和请求等有界候选引用计算 salience，选择本轮关注项的可替换策略。 | 落选只影响本轮投影。策略不得删除已收请求、制造 observation、改写 Receipt 或直接提交 Action。 |
 | <a id="term-salience"></a>**salience** | 对 AttentionItem 参与下一轮决策的有限排序分值。 | salience 不是 Safety priority、capability、policy 或 Action result。 |
 | <a id="term-sensorimotor"></a>**Sensorimotor** | 拥有传感样本、状态估计、预测、反馈关联和 prediction error 的领域模块。 | Sensorimotor 定义数据语义，不拥有 driver 生命周期、Action 授权或 Safety 输出否决。 |
 | <a id="term-sensor-sample"></a>**`SensorSample`** | 一次采样或平台事件的版本化记录，至少带 source、channel、clock/sequence、quality、payload reference 和有效性信息。 | sample 是采集事实，不是 StateEstimate、Action result 或物理效果确认。 |
@@ -199,22 +199,33 @@ ABI 或平台假设。Entelea 的跨平台领域术语仍由相应 LLD 独立定
 | <a id="term-state-estimate"></a>**`StateEstimate`** | 当前状态假设。它由一个或多个 sample/observation 融合得到，并记录 source、revision、uncertainty 和 valid-until。 | estimate 不是原始 sample，也不是未经确认的世界真值。 |
 | <a id="term-device-frame"></a>**`DeviceFrame`** | Sensorimotor 使用的坐标系、单位、变换和安全边界定义。 | `DeviceFrame` 表示空间/坐标域，与 CognitiveFrame 无关。 |
 | <a id="term-world-model"></a>**World Model** | 对环境、设备或对象状态转移和 Action 后预期观测进行预测的版本化模型。 | World Model 不验证权限，不生成 Receipt，也不能把预测当作 effect evidence。 |
-| <a id="term-prediction"></a>**`Prediction`** | 基于已声明 state revision、ActionIntent 和 model version 对未来观测形成的有界预期。 | Prediction 不是 Action、Receipt 或真实 feedback；过期后只能用于诊断。 |
-| <a id="term-prediction-error"></a>**prediction error** | 在兼容时间、目标、单位和 tolerance 下比较 observed 与 predicted 得到的偏差。 | prediction error 是估计输入，不是 `entelea_result_t`；不能凭误差直接改写 Action result。 |
+| <a id="term-jepa"></a>**Joint-Embedding Predictive Architecture（JEPA）** | 联合嵌入预测架构，从上下文预测目标的表征。[Sensorimotor](lld/sensorimotor.md#81-预测角色与用途) 可用它学习感知特征或预测动作后果。 | JEPA 是方法名，不是接口类型。能补全遮蔽特征不代表能预测动作后果，也不保证能输出物理量。分别按[预测验收](lld/sensorimotor.md#18-验收)验证。 |
+| <a id="term-prediction"></a>**`Prediction`** | 对已固定动作在指定时距后的观测所作的有界预期，关联输入状态与模型来源。 | [Sensorimotor](lld/sensorimotor.md#81-预测角色与用途)区分候选预测和提交关联预测。缺失记原因，过期只留诊断。预测不能代替 Action、Receipt 或真实 feedback。 |
+| <a id="term-prediction-error"></a>**prediction error** | 按适用判据比较预测与匹配观测所得的偏差。 | [正式闭环](lld/sensorimotor.md#11-prediction-error)只使用匹配实际提交的预测。无匹配不计误差。误差不是 `entelea_result_t`，不能直接改写 Action result。 |
 | <a id="term-feedback"></a>**feedback** | Action 后来自数字或物理目标的样本、状态事件或测量数据。只有关联、来源、时基和窗口均符合时，才可能成为 readback/evidence。 | feedback 本身不保证已提交、来自目标或足以确认 effect。 |
-| <a id="term-action-intent"></a>**`ActionIntent`** | AI Core 在 Action Broker 准入前生成的、携带预测观测和过期条件的动作候选。 | ActionIntent 不表示授权、提交、运行或完成。 |
-| <a id="term-action-candidate"></a>**`ActionCandidate`** | Fast Loop、Slow Loop 或 Safety Path 从当前目标和输入生成、供仲裁器比较的候选对象。 | `goal_origin` 只记录目标来源，不提供优先级或权限；入选候选仍需转换为 ActionRequest 并由 Action Broker 裁决。 |
-| <a id="term-action-lease"></a>**`ActionLease`** | 在本次候选选中后用于绑定 goal/state/safety revision 和有效期的短期本地租约。 | lease 不授予 capability，不跨进程转移权限，也不证明已经执行。 |
-| <a id="term-plan-proposal"></a>**`PlanProposal`** | Slow Loop 生成的多步骤候选计划及替代、预测、取消和过期条件。 | proposal 本身不执行；每一步仍须转换并通过 Action Broker。 |
+| <a id="term-action-intent"></a>**`ActionIntent`** | [AI Core](lld/ai-core.md#53-输出) 在准入前固定的动作意图，指明操作、参数、版本依据和有效期。 | 意图先于针对它的预测，不表示授权、提交、运行或完成。 |
+| <a id="term-action-candidate"></a>**`ActionCandidate`** | [仲裁](lld/ai-core.md#7-action-candidate-与仲裁)时比较的动作候选，引用动作意图和取舍依据。可来自快慢环或独立事件引出的恢复提案。 | `goal_origin` 不提供优先级或权限。独立停止不参加仲裁。入选后仍须转换为 ActionRequest 并由 Action Broker 裁决。 |
+| <a id="term-action-lease"></a>**`ActionLease`** | 动作选中并[复核](lld/ai-core.md#63-异步失配)后才签出的短期本地租约，绑定意图、决策依据和有效期。 | lease 不授予 capability，不跨进程转移权限，也不证明已经执行。 |
+| <a id="term-plan-proposal"></a>**`PlanProposal`** | Slow Loop 生成的多步骤计划提案，含替代方案、版本依据、取消和过期条件，可关联预测。 | proposal 本身不执行；每一步仍须复核、转换并通过 Action Broker。 |
 | <a id="term-model-adapter"></a>**`ModelAdapter`** | AI Core 与模型运行时之间的受控调用接口，负责 session、预算、取消、状态和结构化输出。 | ModelAdapter 不是 planner 权威、Action executor 或 policy engine。 |
 | <a id="term-exteroception"></a>**Exteroception** | 来自设备外部环境、通信或用户界面的输入类别。 | 仅是输入分类，不表示数据来源已受信。 |
 | <a id="term-proprioception"></a>**Proprioception** | 设备自身运动、执行器、App、进程和任务状态的输入类别。 | 不包含外部环境感知；不代表命令已经生效。 |
 | <a id="term-interoception"></a>**Interoception** | 设备内部健康、温度、功耗、存储、网络、模型和错误状态的输入类别。 | 不得被直接解释为外部世界状态，也不得改变授权。 |
-| <a id="term-goal"></a>**Goal** | 带来源、目标标识、优先级、有效期和约束的期望状态或工作结果；可由设备内部状态或外部请求形成。 | Goal 是决策输入，不是权限、Action 或完成声明；外部来源不默认高于自发目标。 |
+| <a id="term-goal"></a>**Goal** | 带来源、目标标识、优先级、有效期和约束的期望状态或工作结果；可由设备内部状态或已采纳的外部请求形成。 | Goal 是决策输入，不是权限、Action 或完成声明；外部来源不默认高于自发目标。 |
 | <a id="term-goal-origin"></a>**goal origin** | 目标来自 `SELF`、`OWNER_REQUEST`、`PEER_REQUEST`、`SCHEDULED_POLICY` 或独立 `SAFETY` 事件的可追溯分类。 | 只说明来源，不表示 `principal`、权限或优先级；Owner/peer 请求可被采纳、拒绝、延期或协商。 |
 | <a id="term-self-directed-goal"></a>**self-directed goal** | AI Core 根据设备稳态、资源、记忆、学习、探索或既有承诺形成的目标。 | 自主形成不扩大 capability；目标必须经过相同仲裁、预算、Broker、Safety 和证据合同。 |
-| <a id="term-external-request"></a>**external request** | Owner、用户、peer 或其他系统提出的希望、任务或协作输入。 | 在得到设备采纳并形成当前 Goal 前不等同于命令；采纳/拒绝/协商结果必须可追溯。 |
+| <a id="term-external-request"></a>**external request** | Owner、用户、peer 或其他系统提出的普通交互或任务请求。[AI Core](lld/ai-core.md#42-竞争与广播) 维护正式接收后的记录和处置结果。 | 收到、选入本轮、采纳为目标和 Action 受理分别判定。有效治理操作不属于普通请求。 |
+| <a id="term-commitment"></a>**commitment** | 承诺，[AI Core](lld/ai-core.md#43-goal-形成冲突与外部请求) 已对外承担的目标约束。 | 暂缓计划不解除承诺。收到请求、产生意愿或模型拟写回复都不构成承诺。 |
+| <a id="term-impulse"></a>**impulse** | 冲动，[Affect/Drive](lld/affect.md#10-homeostasis-与-drive) 对某项需要给出的有方向、有时限的改变倾向。 | 表达期望变化及迫切程度，不指定动作，不等同于 Goal 或一次采样。 |
+| <a id="term-value-evaluation"></a>**value evaluation** | 价值评估，[AI Core](lld/ai-core.md#44-价值评估与计划选择) 根据自身需要、目标和承诺比较候选的预期后果。 | 预测描述可能发生的事，评价说明选择理由。评价不能代替授权。 |
+| <a id="term-learning-feedback"></a>**learning feedback** | 学习反馈，[AI Core](lld/ai-core.md#11-学习与适应) 根据实际结果分项记录的奖惩及其归因依据。 | 不等同于物理回读、预测误差、模型训练损失或 Receipt。 |
+| <a id="term-learning-progress"></a>**learning progress** | 学习进展，[AI Core](lld/ai-core.md#11-学习与适应) 在可比条件下核验的能力变化。 | 新奇、尝试次数和自报成功不证明进步。缺可比基线时进展未知。 |
 | <a id="term-goal-epoch"></a>**goal epoch** | 同一 Goal 的版本化代次，用于识别旧 plan、intent 或 receipt 是否仍属于当前目标。 | 不能跨不同 goal 直接比较，也不替代 state/safety revision。 |
+
+上述认知概念可用表中中文名。冲动、承诺、价值评估、学习反馈与学习进展
+均为领域语义，不新增 API 标识或协议枚举。交换或保存时按所属模块的版本
+合同校验。未知必需语义必须拒绝，缺失值不得补成零。正常与异常用例见
+[AI Core 验收](lld/ai-core.md#19-验收)和[感受负测](lld/affect.md#15-负向测试)。
 
 ### 4.8 模块升级术语
 
@@ -224,10 +235,10 @@ ABI 或平台假设。Entelea 的跨平台领域术语仍由相应 LLD 独立定
 | 术语 | 规范定义 | 所有权与限制 |
 | --- | --- | --- |
 | <a id="term-model-capability"></a>**`ModelCapability`** | 模型实现支持的计算角色、输入输出合同、状态和资源要求的描述。 | AI Core 拥有描述；Sensorimotor 拥有其中引用的观测/预测合同。不是 Broker 的 capability 授权。 |
-| <a id="term-model-role"></a>**model role** | 状态估计、前向预测、动作提案或高层规划等可单独验证的计算职责。 | 中文写“模型角色”；角色不要求独立进程，同一实现可承担多个角色。 |
+| <a id="term-model-role"></a>**model role** | 可单独验证的计算职责，包括语言处理、注意力排序、非安全状态估计、前向预测、动作提案与高层规划。 | 中文写“模型角色”。[角色与后端](lld/ai-core.md#131-计算角色与后端)可以多对多，不要求独立进程，不转移个体的选择权。 |
 | <a id="term-model-transform"></a>**model transform** | 版本化的模型输入处理或输出映射，包括归一化、张量布局和动作表示转换。 | 中文写“模型数据变换”；由模型适配实现承担，不改写原始观测或授予权限。 |
 | <a id="term-model-state"></a>**model state** | 某模型实例持有的隐状态、历史缓存或推理缓存。 | 中文写“模型内部状态”；归适配实例，不是权威 StateEstimate，跨版本复用须有明确兼容合同。 |
-| <a id="term-shadow-evaluation"></a>**shadow evaluation** | 只消费获准输入并记录候选结果、不参与真实执行投递的比较模式。 | 中文写“影子评估”；仍需数据、资源和外发授权，不自动授予 trial/stable 资格。 |
+| <a id="term-shadow-evaluation"></a>**shadow evaluation** | 只消费获准输入、[隔离状态与派生结果](lld/ai-core.md#132-结果接纳状态与替换)的比较模式，不参与正式决策、学习或执行。 | 中文写“影子评估”；仍需数据、资源和外发授权，不自动授予 trial/stable 资格。 |
 | <a id="term-compatibility-set"></a>**compatibility set** | 一次激活所需的产物版本、接口、模型数据变换和目标配置的绑定集合。 | 中文写“兼容集合”；Update/Delivery 管资格，领域与平台验证各自兼容条件，不另建授权体系。 |
 
 `ModelCapability` 是待实施批次冻结的版本化数据合同名称，不是新授权类型。

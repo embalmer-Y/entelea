@@ -26,11 +26,13 @@ task、远端 Receipt 投影、
 
 远端 peer 消息最多形成“本地候选意图”，不能直接启动
 [App](../terminology.md#term-app)、执行命令、读取文件、调用模型、操作
-I/O 或 workcell。接收端必须经过：
+I/O 或 workcell。对端提出的普通协作任务属于
+[外部请求](../terminology.md#term-external-request)，按以下路径处理：
 
 ```text
-Zenoh -> EnvelopeVerifier -> PeerPolicy -> Action Broker
-      -> capability + safety -> local Adapter/Executor
+Zenoh -> EnvelopeVerifier -> PeerPolicy -> local request record
+      -> Attention -> AI Core evaluation -> adopted goal
+      -> Action Broker -> capability + safety -> local Adapter/Executor
 ```
 
 ## 2. Fast Loop、Slow Loop 与本地 Workspace
@@ -184,13 +186,20 @@ digest、time bound 和 correlation；只签 payload 不满足合同。
 6. 校验 expiry、trust
    [policy](../terminology.md#term-policy)、requested action level 和 peer
    上限。
-7. 将 payload 转为无权限候选对象和 correlation ID；任何 sender 字段都不
-   得升格为 `principal`。
-8. 通过本机 Broker 建立本地 `principal`、scope、budget、approval 和
-   ActionRequest。
-9. 保存远端 Receipt projection 和 publish/delivery state；router
-   [transport ACK](../terminology.md#term-transport-ack) 不表示本地 Action
-   已完成。
+7. 按已验证的消息类型分流并保留 correlation ID。普通任务的 payload 只
+   生成无权限候选对象，任何 sender 字段都不得升格为 `principal`。
+8. 普通 `PeerTask` 交给 [AI Core](../terminology.md#term-ai-core)（认知与
+   编排模块）[登记并参与注意力竞争](ai-core.md#42-竞争与广播)。记录容量
+   不足时明确拒收。已登记但落选或延期的任务保留关联，不投递动作。
+9. 仅在采纳目标并选定动作后，才向本机 Broker 提交 `ActionRequest`。
+   先复查请求的有效期和撤回状态。Broker 依据本机可信上下文复核
+   `principal`、scope、budget 和 approval，不沿用收件时的资格。
+10. 保存远端 Receipt projection 和 publish/delivery state；router
+    [transport ACK](../terminology.md#term-transport-ack) 不表示本地 Action
+    已完成。
+
+步骤 8–9 只针对普通任务。回执、关键反馈和已验证的撤权走各自的控制路径，
+不等待注意力。远端取消仍按 §11 校验，聊天内容不能冒充可信停止输入。
 
 ## 8. QoS、队列和时序
 
@@ -224,10 +233,20 @@ Local Action Receipt:
   effect = NONE | CONFIRMED | UNKNOWN
 ```
 
-图中的 network state 由 Communication/DeliveryJournal 拥有；`ACCEPTED`、
-`RUNNING`、`SUCCEEDED`、`FAILED`、`CANCELLED` 只属于本地
-`ActionReceiptV1`。Task 收到不是 Receipt `ACCEPTED`，transport ACK 不是
-Receipt `SUCCEEDED`。
+图中的 network state 由 Communication/DeliveryJournal 拥有。下半部分只描述
+本地 `ActionReceiptV1`。AI Core 在[请求评估](ai-core.md#43-goal-形成冲突与外部请求)
+中记录的 `ACCEPTED` 表示采纳目标，不是 Broker 受理动作。收到任务也不
+表示 Receipt `ACCEPTED`，transport ACK 不能代替 Receipt `SUCCEEDED`。
+
+`VERIFIED` 只说明网络校验通过。对普通任务，`ADMITTED_LOCAL` 记录
+AI Core 已完成登记的投递事实。登记失败走 `REJECTED`，不确认正式收到。
+是否采纳归 AI Core，不能从网络状态推断。只有实际提交本地动作请求
+才能记录 `SUBMITTED`。延期后到期或被撤回的请求保留处置原因，不为
+未提交的动作生成 Receipt。
+
+重连对账时，按已验证的发送方、代次和任务标识查找原记录，核对内容
+摘要。相同任务不能重复登记或重复形成目标，同一标识对应不同内容时
+拒绝并记录冲突。对账不放宽 §7 的重放检查。
 
 `idempotency_key` 必须绑定 sender、target、operation、arguments digest、
 epoch 和本地安全 revision。网络回复只能重放 Broker 已持久化的 Receipt
@@ -296,7 +315,9 @@ schema 协商只选择已批准的兼容投影；未知必需语义拒绝，转�
   重放合同允许的 task/Receipt projection。
 - 大 [Artifact](../terminology.md#term-artifact) 不得内联控制消息；locator
   失效不得回退为无限下载。
-- Cancel 消息只创建本地候选请求。源端收不到 stop Receipt 时，不得单凭
+- 撤回普通请求须校验来源和关联。未采纳时由 AI Core 关闭该请求，已采纳
+  时复查目标及约束，不能连带删除合并进来的其他目标或已承担的义务。
+- 对在途动作，Cancel 消息只创建本地取消候选。源端收不到 stop Receipt 时，不得单凭
   cancel 改写本地 Receipt；效果不明时由 Broker 保持实际终态并记录
   `effect=UNKNOWN`。
 - ReplayWindow 的持久范围决定重启后防重放边界；无法证明旧请求时必须
@@ -335,6 +356,10 @@ schema 协商只选择已批准的兼容投影；未知必需语义拒绝，转�
 - partition/reconnect 后 stale Receipt 覆盖新 terminal state，或 stale
   presence 使旧 task 复活；
 - telemetry/intent 风暴导致 control queue 或 Receipt 饥饿；
+- 已校验的普通任务落选、延期或到期后直接派发，重连导致重复采纳；
+- 登记表满却确认正式收到，或挤掉旧任务。满载期间还须验证有效撤权、
+  关键反馈和终态不等待普通任务；
+- 撤回后仍提交，或用普通任务文本冒充撤权或停止输入；
 - 内联大 Artifact、分块 digest mismatch、locator 路径或 credential injection；
 - 远端 cancel 或 `effect=UNKNOWN` 被当作已停止，或触发非幂等自动重试；
 - Transport/send ACK 被映射为 Receipt `SUCCEEDED`，或 `DeliveryJournal`
@@ -374,5 +399,6 @@ schema 协商只选择已批准的兼容投影；未知必需语义拒绝，转�
 | LLD | 设计基线已保留 |
 | 多模态投影与传输替换 | 已获所有者批准；未实现 |
 | Experiment 开放网段与模型出站证据 | 已获所有者批准；生产路由不继承，未实现 |
+| 普通任务的投递、登记和采纳边界 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

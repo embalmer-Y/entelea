@@ -38,11 +38,11 @@ Factory 数字 candidate 和 `FactoryJob` 不具有自动物理执行权。
 
 ```text
 Fast sensorimotor loop:
-  sample -> estimate -> predict -> bounded command
-         -> commit -> readback -> error/confirmation
+  sample -> estimate -> candidate -> predict if applicable -> selection
+         -> Broker / Safety -> commit -> independent readback
 
 Slow world-model loop:
-  goals/memory -> model/sim -> plan/propose -> monitor
+  goals/memory -> proposals -> evaluate / simulate -> plan choice -> monitor
 
 Safety loop:
   limit/interlock/estop -> force safe -> halt
@@ -52,8 +52,9 @@ Safety loop:
 
 ```text
 AI Core Fast Loop / Slow Loop
-        -> ActionRequestV1 + Prediction
-        -> principal / capability / policy / budget
+        -> selected intent -> ActionRequestV1
+        -> Broker: principal / capability / policy / budget
+        -> operation feedback and applicable prediction requirements
         -> Safety preflight
         -> Physical Adapter / gateway commit
         -> feedback / readback / evidence
@@ -103,7 +104,7 @@ StateEstimate
   stale, confidence, contributing_samples
 
 Prediction
-  prediction_id, state_epoch, model/version
+  prediction_id, input_state_ref, intent/command ref, source_ref
   horizon, expected_range/trajectory
   confidence, expires_at
 
@@ -113,7 +114,8 @@ PhysicalAction
   operation, args_digest, safety_zone
   requested_range/trajectory, energy/power/quantity budget
   deadline, idempotency/effect_class
-  expected_observation, permit_ref
+  operation feedback requirements, permit_ref
+  matching prediction reference or absence reason
   cancel/stop_class
 
 PhysicalReceipt
@@ -130,6 +132,8 @@ PhysicalReceipt
 其 source、channel、时基、unit、
 [quality](../terminology.md#term-quality)、uncertainty 和有效期语义仍由
 [Sensorimotor LLD](sensorimotor.md) 拥有。
+引用必须能还原[预测依据](sensorimotor.md#81-预测角色与用途)，不能把设备
+代次当成状态版本。动作的确认条件来自操作，预测失配不改变这些条件。
 
 `PhysicalAction` 是 Broker 已准入请求到 Physical I/O Adapter 的受限投影，
 不是另一个 `ActionRequestV1`，也不是 permit。`PhysicalReceipt` 是 gateway、
@@ -149,27 +153,29 @@ driver、workcell 和 readback 证据返回给 Broker 的投影，不拥有独�
    [uncertainty](../terminology.md#term-uncertainty) 的
    [`StateEstimate`](../terminology.md#term-state-estimate)；stale 和
    conflict 必须可见。
-3. `ForwardModel` 按模型版本预测下一个安全窗和预期
-   [feedback](../terminology.md#term-feedback)。
-4. Fast Loop 或 Slow Loop 形成
-   [`ActionIntent`](../terminology.md#term-action-intent)；AI Core 不得读取
-   raw driver 或 key。
+3. AI Core 根据快慢环提案形成
+   [`ActionIntent`](../terminology.md#term-action-intent)（动作意图），先固定
+   目标操作和参数，不得读取 raw driver 或 key。
+4. 需要时 `ForwardModel` 对候选分别预测
+   [feedback](../terminology.md#term-feedback)。AI Core 按可用依据比较、
+   选定并复核动作，只有选中项转为请求。预测不划定安全范围。
 5. Broker 验证
    [`principal`](../terminology.md#term-principal)（可信执行主体）、
    [action level](../terminology.md#term-action-level)、permit、
    capability、[policy](../terminology.md#term-policy)、
    [budget](../terminology.md#term-budget)、target 和确认引用。
 6. Safety preflight 检查 state、interlock、range、slew、energy、time 和 clock。
-7. Actuation/Safety Gateway 在提交边界记录 command 和 revision，并按
-   Safety Plane 合同提交。
+7. Actuation/Safety Gateway 按 [Safety 提交顺序](safety-identity.md#7-输出提交顺序)
+   核对转换和限幅后的命令，通过最终检查后才提交，记录干预、实际 command 与 revision。
 8. Gateway 在冻结观测窗收集 fresh
    [readback](../terminology.md#term-readback)、设备测量和
    operator/workcell 记录。
 9. Safety 和 Adapter 提供可关联的
    [evidence](../terminology.md#term-evidence)。Broker 独立写入
    `ActionReceiptV1.effect=NONE|CONFIRMED|UNKNOWN`。
-10. readback 与 Receipt 关联到 request_id；prediction error、状态摘要可以
-    另行投影到 Workspace 和 Memory，但不得改写 Receipt 语义。
+10. readback 与 Receipt 关联到 `request_id`。仅当实际提交有匹配的正式预测
+    时才另行计算误差。状态摘要和误差可以投影到 Workspace 和 Memory，
+    不得改写 Receipt 语义。
 
 没有 fresh readback 或合同认可的独立确认时，Broker 不得写
 `effect=CONFIRMED`。Prediction 与真实测量必须分字段保存。
@@ -380,6 +386,7 @@ E3–E5 的真实烧录、装配、测试、复制和身份注入仍须独立许
 - peer/Factory/Artifact 直接调用 workcell、driver 或修改 permit/identity；
 - expired/revoked/exhausted permit、wrong workcell/target/artifact/recipe；
 - e-stop 与 commit/ramp/arm 同时发生、readback missing/mismatched；
+- 把模拟支撑写成实测、用限幅前的预测评价限幅后命令、无预测时漏送独立回读；
 - burn/assembly 中断且 `effect=UNKNOWN` 后自动重放；cancel 后 endpoint
   仍运行；
 - duplicate child key/instance id、parent private key copy、未登记设备；
@@ -401,7 +408,7 @@ E3–E5 的真实烧录、装配、测试、复制和身份注入仍须独立许
   关联的 fresh readback，或合同明确认可的独立工作单证据。
 - permit 过期、撤销、数量或 energy 超限、target/Artifact mismatch 的接受
   数为 0。
-- stop/e-stop 时效、控制抖动、Prediction 窗口和 readback tolerance 必须
+- stop/e-stop 时效、控制抖动、适用的 Prediction 窗口和 readback tolerance 必须
   在真实负载定标并由 Owner 确认；本文不预先声明数值。
 - replication 每个实例 identity unique；parent key、safety root 或 trust
   root 复制次数为 0。
@@ -425,5 +432,6 @@ E3–E5 的真实烧录、装配、测试、复制和身份注入仍须独立许
 | LLD | 设计基线已保留 |
 | 设备映射与升级验证 | 已获所有者批准；未实现 |
 | Experiment permit envelope 与无人逐次确认动作 | 已获所有者批准；未实现 |
+| 模型替换：物理候选与实际命令关联 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

@@ -19,10 +19,10 @@ API 名保留稳定英文写法。术语表只统一词义和书写，不改变�
 
 | LLD | 模块 | 当前首批目标 |
 | --- | --- | --- |
-| [AI Core](ai-core.md) | 自发目标、外部请求评估、上下文、规划和编排 | 固定合同与可替换 ModelAdapter |
+| [AI Core](ai-core.md) | 分配注意力，评估请求，跟进对外[承诺](../terminology.md#term-commitment)。形成目标，按预期后果做[价值评估](../terminology.md#term-value-evaluation)并选择行为 | 固定合同与可替换 ModelAdapter |
 | [Action Broker](action-broker.md) | 身份、能力、预算、状态和 Receipt | 跨平台 Action 状态合同 |
 | [Sensorimotor](sensorimotor.md) | 感知、世界模型、反馈与感觉—运动闭环 | 统一 sample/state/prediction/effect |
-| [Affect/Drive](affect.md) | 内感受、情感调制、驱力与长期适应 | 有界调制、不授予权限 |
+| [Affect/Drive](affect.md) | 根据内感受和驱力产生[冲动](../terminology.md#term-impulse)，说明想改变什么，为学习提供奖惩线索 | 有界调制、不授予权限 |
 | [安全与身份](safety-identity.md) | trust root、principal、输出保护和 attestation | 建立不可绕过的安全边界 |
 
 ## 系统服务
@@ -68,7 +68,8 @@ Safety Plane 对输出保留独立否决权。
 - Storage/Observability：经历与训练投影、版本化索引、关联与证据。
 - Communication/Factory：外部协议投影、候选生成与独立验证。
 - Physical I/O/各平台：设备映射、隔离与资源事实、停止和真机验证。
-- Affect/Common：有界调制与基础表示规则，不承载其他领域权限。
+- Affect/Drive 提供有界的感受与冲动，AI Core 比较候选并结合实际结果学习。
+  Common 只约束基础表示，不承载领域权限。
 
 推荐基线与可选升级必须分别验收；无需为未采用的升级创建实现。
 后续实现仍按原 AIC 批次确认范围、合同与验收。

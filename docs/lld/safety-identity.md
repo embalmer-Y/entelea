@@ -134,7 +134,8 @@ token。可信 host 必须控制 bind、unbind、generation 和 revocation。Was
 SafetyCommand
   request_id, principal_handle, channel_uid
   capability, target_revision, requested_value
-  prediction_id, predicted_range, deadline
+  deadline, operation feedback requirements
+  matching prediction reference or absence reason
   budget_reservation, idempotency/effect_class
 
 OutputObservation
@@ -147,6 +148,10 @@ OutputObservation
 独立 [permit](../terminology.md#term-permit)（单次执行资格）。
 `principal_handle` 必须是可信 host/Broker 注入的本地不透明
 引用，不能由模型或请求文本构造。
+
+反馈要求由操作合同固定。[预测关联](sensorimotor.md#81-预测角色与用途)
+只投影适用的 `prediction_id` 与 `predicted_range`，或无适用预测的原因。
+预测区间不是 Safety 限值，缺失也不取消操作要求的回读。
 
 `OutputObservation` 是 Safety/Adapter 采集的输出证据投影。它不拥有
 Receipt 权威；Broker 必须结合 request_id、时基、channel、tolerance 和
@@ -191,8 +196,12 @@ SYSTEM_FAIL -> HALT (terminal)
 2. 检查 channel `ACTIVE`、互锁、latched stop 和 system state。
 3. 检查资源账本、最大值、方向、slew/jerk 和物理区域。
 4. 读取时钟；时钟失败、回退或同一时基无法证明间隔时，拒绝连续变化。
-5. 计算 clamp/饱和、Prediction 窗口和 tolerance。
+5. 计算 clamp/饱和，核对操作规定的观察窗口和 tolerance。按最终命令复核
+   预测关联。必需预测不匹配时不得提交普通命令，不在保护路径等待重算。
 6. 在 write lock 内再次检查 forced、fault、revocation 和 state。
+   对普通命令按 [Broker 提交边界](action-broker.md#8-预测控制确认与闭环)
+   核对本地有效期和版本。撤销与提交按同一临界区或等效机制排序，
+   独立停止不依赖模型结果。
 7. 调用唯一 driver dispatch；同步成功后才更新影子或 last-confirmed anchor。
 8. 采集 fresh readback。Safety Plane 把 submission、driver、stop 和 readback
    证据返回 Broker；只有 Broker 才记录
@@ -215,19 +224,19 @@ Safety Plane 只接受已准入、结构化和受限幅的请求：
 ```text
 sample(t, uncertainty)
  -> state estimate
- -> predicted state(t+dt)
- -> allowed command envelope
- -> commit
- -> sample/readback(t+window)
- -> confirmation/error
+ -> candidate -> prediction reference or absence reason
+ -> selection -> Broker -> independent Safety checks
+ -> final command check -> commit
+ -> independent readback -> Broker
 ```
 
-读数延迟、[uncertainty](../terminology.md#term-uncertainty)、传感器冲突、
-错误 channel 或过期 readback 使物理效果缺少有效确认；Broker 必须写
-`effect=UNKNOWN`，不得由
-[Prediction](../terminology.md#term-prediction) 补写 `CONFIRMED`。
+读数延迟或 [uncertainty](../terminology.md#term-uncertainty) 超出操作允许
+范围时，不能用该读数确认效果。传感器冲突、channel 错误或 readback
+过期时同样不能确认。若可能已有物理效果且无其他合格证据，Broker 按
+[原终态合同](action-broker.md#6-receipt-状态机)记录 `effect=UNKNOWN`。
+不得由 [Prediction](../terminology.md#term-prediction) 补写 `CONFIRMED`。
 
-[prediction error](../terminology.md#term-prediction-error) 可以改进 Planner
+正式闭环的 [prediction error](../terminology.md#term-prediction-error) 可以改进 Planner
 或降低可用 range，但不得改变 `principal`、
 [approval reference](../terminology.md#term-approval-reference)、permit 或
 e-stop。
@@ -392,5 +401,6 @@ Workspace 和普通日志只能记录非敏感 key ID、digest、request ID 和�
 | LLD | 设计基线已保留 |
 | 学习控制与独立保障边界 | 已获所有者批准；未实现 |
 | Experiment Safety Envelope 与自主物理试验 | 已获所有者批准；未实现 |
+| 模型替换：预测投影与提交前复核 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

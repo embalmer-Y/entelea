@@ -213,7 +213,7 @@ V1 的 [`source`](../terminology.md#term-source) 是 Receipt 更新的来源归�
    人工或独立确认仍绑定参数 digest、目标、budget 和作用时段，不得被模型替代。
 7. 解析 Adapter；不存在时返回 `ENTELEA_E_UNSUPPORTED`，不能退到 shell
    或泛化 I/O。
-8. 对有物理效果的动作建立预测/观察窗口并预填安全约束。
+8. 对有物理效果的动作按操作合同建立观察窗口，预填安全约束，按 §8 核对预测要求。
 9. 登记 `ACCEPTED`；AIC-3 对可能有副作用的请求必须按 §6.1 持久化后
    才对外确认受理。
 10. 写入 [audit](../terminology.md#term-audit)；审计后端失败必须按模块
@@ -319,37 +319,51 @@ effect，必须显式停止并等待状态。
 
 ## 8. 预测控制、确认与闭环
 
-I/O 类 Action 携带 `prediction_id`、预期状态范围、观测时窗和 uncertainty。
-Broker 只提交控制请求；Adapter 与安全控制器提供实际 submission 和独立
-[readback](../terminology.md#term-readback)；Broker 按 V1 状态合同记录
-`CONFIRMED`、`NONE` 或 `UNKNOWN` effect。
+I/O 类 Action 按操作合同固定观测时窗和确认判据。Broker 另按
+[Sensorimotor 的预测用途](sensorimotor.md#81-预测角色与用途)核对适用的
+预测引用或缺失原因。只有前者才关联 `prediction_id`、预期范围和不确定性。
+必需预测在受理前必须通过校验。即使有获准基线，也须取得符合本次要求
+的结果才能受理，否则拒绝。可选预测缺失不妨碍独立确认。Broker 只提交
+控制请求。Adapter 与安全控制器提供
+实际 submission 和独立 [readback](../terminology.md#term-readback)。
+Broker 按 §6 记录 `CONFIRMED`、`NONE` 或 `UNKNOWN` effect。
 
 ```text
-predict -> preflight -> reserve -> submit -> observe/readback
-        -> compare(expected, actual, tolerance)
-        -> receipt + prediction_error + state update
+Admission -> dispatch recheck -> submission gate -> actual command
+Independent evidence -> operation criteria -> Broker Receipt
+Matching active prediction + feedback -> Sensorimotor prediction error
 ```
 
-没有 readback、控制面只返回写函数成功、或观测过时/目标不匹配时不得返回
-`CONFIRMED`。预测误差是 Global Cognitive Workspace 和 Planner 的输入，但
-不能自动扩大权限。
+写函数成功不能证明物理效果。要求回读时，缺失、过期或目标不符的读数
+都不能支持 `CONFIRMED`。[正式闭环的预测误差](sensorimotor.md#11-prediction-error)
+可供 Global Cognitive Workspace 和 Planner 使用，不能自动扩大权限。
 
 规则、模型、外部工具或动作段产生的请求都使用同一准入与结果规则，不增加
 “模型成功”或“预测成功”的 Receipt 状态，§4–§6 的 Action/Receipt V1 保持不变。
 
-Sensorimotor 的候选预测可以在物理 Action 准入前计算，不能作为执行资格。
-Broker 准入时固定请求参数与当前依赖；Adapter/Safety 对实际提交记录
-映射、限幅、command digest、generation 及 submission evidence 的关联。
-若实际命令与候选不同，不得把旧预测当作同一命令的验证；必需预测不能
-满足时拒绝或使用操作预先批准的基线，不能绕开反馈窗口。
+候选预测可以在物理 Action 准入前计算，不能作为执行资格。Broker 准入时
+固定请求参数与当前依赖。对已采纳的[认知步骤](ai-core.md#63-异步失配)，
+可信宿主把依赖的有效性绑定到请求，失效时走现有撤销路径。Broker 在
+派发前复查。对[委托的子动作](app-manager.md#10-权限与数据)还须复核父调用
+的有效上下文。Adapter 在实际提交边界核对本地版本、有效期与撤销状态，
+不解释模型。失效与提交必须能判定先后，不得只依赖异步取消消息。
+
+- 已失效或无法证明仍有效时，不提交新效果。仅 `ACCEPTED` 的请求按 §6
+  取消，已 `RUNNING` 的请求走原停止与终结路径，不回退状态。
+- 若已提交或无法判定是否提交，保留证据，按原合同停止、回读和对账。
+  不把换版视为回滚效果，不自动重放未知效果的非幂等动作。
+
+Adapter/Safety 记录实际提交的映射、限幅、command digest、generation
+及 submission evidence。命令改变时不得沿用原候选预测。必需预测不再
+匹配时不得提交该普通命令，不能在原请求下偷换参数。独立保护仍可介入。
 
 确认依据、成功 tolerance 和观察窗口由操作合同固定，不由模型 confidence、
 预测区间或 reward 动态重写。gateway 的限幅/干预可能合法保护设备，
-但是否达成原 Action 仍按原合同结算；不能因为“安全地做了别的事”就成功。
+但是否达成原 Action 仍按原合同结算。不能因为“安全地做了别的事”就成功。
 
 延续既有快环异步语义：推理与候选比较不占用停止、回读、终态容量，
 Broker 不在持锁或 L0 路径等待模型。所有权仍分为领域结果、执行证据和
-Broker Receipt；完整关联可以用 Evidence 引用实现，不必扩张 V1 字段。
+Broker Receipt。完整关联可以用 Evidence 引用实现，不必扩张 V1 字段。
 迟到预测、旧代际结果和回读只能按各自合同拒绝或关联追加。
 
 ## 9. 失败、取消、幂等与恢复
@@ -413,6 +427,8 @@ Broker Receipt；完整关联可以用 Evidence 引用实现，不必扩张 V1 �
 - stale readback、错误设备确认、预测窗口过期、重复但冲突的 confirmation；
 - 候选参数被替换、限幅后继续使用失效预测、模型成功但提交失败、
   submission/readback 关联错误、影子结果请求执行、升级后旧动作段到达；
+- 在受理后、派发后分别撤销所依赖的模型代际。延迟取消消息，验证失效
+  先于提交时没有新效果，反序或提交点不明时不误报 `NONE`，终态不回退；
 - 预算预留成功后 Adapter 创建失败、Adapter 挂起、部分进程树未终止。
 - 模型调用的开放实验网络绕过 data-class/redaction/byte/token/费用 policy，
   或用远端回复直接构造 Broker capability。
@@ -450,5 +466,6 @@ Broker Receipt；完整关联可以用 Evidence 引用实现，不必扩张 V1 �
 | LLD 术语与领域合同 | T1 已获所有者批准；Common/Broker 边界已确认，未实现 |
 | 模型提案与实际提交关联 | 已获所有者批准；V1 不变，未实现 |
 | Goal 来源、Experiment profile 与 permit envelope 准入 | 已获所有者批准；V1 不变，未实现 |
+| 模型替换：预测前提与已受理请求复查 | 已获所有者批准；未实现 |
 | 实现 | 未开始 |
 | 实现验证与验收 | 未开始 |

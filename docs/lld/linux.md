@@ -204,9 +204,10 @@ Linux 可以运行复杂 estimator 和
 有界、可关联的 `ControlObservation`，不得把平台状态当作 Receipt：
 
 ```text
-sample(timestamp, uncertainty) -> estimate -> prediction
-      -> Broker Action -> platform adapter
-      -> readback/effect -> prediction_error
+sample(timestamp, uncertainty) -> estimate -> candidate -> predict if applicable
+selection -> Broker -> platform adapter / Safety -> actual command
+independent readback -> Broker Receipt
+matching active prediction + feedback -> prediction error
 ```
 
 `ControlObservation` 是平台对
@@ -214,7 +215,8 @@ sample(timestamp, uncertainty) -> estimate -> prediction
 [`Prediction`](../terminology.md#term-prediction)、
 [feedback](../terminology.md#term-feedback) 和
 [prediction error](../terminology.md#term-prediction-error) 的权威语义由
-Sensorimotor LLD 拥有。平台只能提供 source、clock、
+[Sensorimotor 的预测与反馈合同](sensorimotor.md#81-预测角色与用途)定义。
+没有适用预测时保留原因，独立回读照常交付。平台只能提供 source、clock、
 [quality](../terminology.md#term-quality)、readback 和 driver
 [evidence](../terminology.md#term-evidence)。quality 是采样、校验和校准
 符合 [schema](../terminology.md#term-schema) 要求的程度，不是 Action
@@ -316,5 +318,6 @@ RK3576 真机阶段仍须单独记录具体板型、版本、镜像、内核、�
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
 | 计算后端与平台能力证据 | 已获所有者批准；未实现 |
+| 模型替换：Linux 闭环投影 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

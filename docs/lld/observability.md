@@ -95,7 +95,8 @@ AuditRecord
 
 SensorimotorRecord
   sample_id, sensor, channel, sample_time, value, uncertainty
-  predicted_value, model_epoch, observation_error
+  prediction reference or absence reason (per applicable target)
+  observation_error if comparable
   control_request_id, readback, confirmation
 ```
 
@@ -121,8 +122,11 @@ device epoch 组合，不得跨域直接比较。
   上下文；model source ID、peer sender 和 `app_id` 都不自动等于 actor。
 - Action 相关记录至少包含 `request_id`、`parent_goal_id`、target、service
   和 Operation。
-- 物理记录必须追加 channel、Prediction ID、expected range、actual/readback、
-  tolerance、safety revision 和 confirmation source。
+- 物理记录必须追加 channel、操作的确认范围与 tolerance、safety revision，
+  以及实际值、readback 和 confirmation source 或其证据缺口。
+  按 [Sensorimotor 预测用途](sensorimotor.md#81-预测角色与用途)记录
+  [Prediction](../terminology.md#term-prediction)（有时效的预期）的引用或
+  缺失原因。仅有适用预测时关联其 ID、模型版本和预测范围。
 - 跨设备记录必须同时保留 sending device 和 verifying local device；不得把
   peer 字段改写为本机 actor。
 - [Artifact](../terminology.md#term-artifact) 引用必须使用 digest、version、
@@ -191,9 +195,10 @@ reference，不要求持久化全部原始 telemetry。
 每个 sensorimotor 动作可追踪：
 
 ```text
-observation -> estimator/prediction -> ActionRequest
-            -> actual command -> readback/feedback
-            -> error + confirmation + receipt
+observation -> estimate -> candidate -> prediction reference or absence reason
+selected candidate -> ActionRequest -> actual command -> readback/feedback
+independent evidence -> Broker Receipt
+matching active prediction + feedback -> prediction error
 ```
 
 Prediction 的 source 必须标为 `MODEL/DERIVED`；readback 才是物理观测。
@@ -204,23 +209,26 @@ Prediction 的 source 必须标为 `MODEL/DERIVED`；readback 才是物理观测
 
 ### 8.1 模型与升级可观测性
 
-沿现有 Evidence 关联请求、输入窗口、角色、模型
-[兼容集合](../terminology.md#term-compatibility-set)
-（版本与配置的绑定集合）/代际、候选、实际命令、干预、
-回读及 Receipt；不得为“统一 trace”建立第二份执行状态机。来源、版本
-和数据域必须可区分，模型推断不能显示成真实观测。
+沿现有 Evidence 把推理请求关联到输入窗口和计算角色。分别记录模型
+[兼容集合](../terminology.md#term-compatibility-set)（版本与配置的绑定集合）
+和实例代际。候选关联到[选用依据](ai-core.md#63-异步失配)，失效时记录
+原因和受影响的步骤。对实际提交另记命令与干预，关联回读和 Receipt。
+不得为“统一 trace”建立第二份执行状态机。来源、版本和数据域必须可区分，
+模型推断不能显示成真实观测。
 
 按路径测量采样年龄、窗口组装、排队、推理、命令提交、独立回读和停止
-延迟；不同 clock domain 仅在可信映射下相减。记录输入缺失、过期输出、
+延迟。不同 clock domain 仅在可信映射下相减。记录输入缺失、过期输出、
 不确定性未校准、模型 reset、容量/预算耗尽和 fallback 原因，不只汇总
 平均模型吞吐。性能阈值与允许的数据采集范围由目标批次冻结。
 
-影子评估明确记录未执行；回放只报告已录数据覆盖范围，不能输出“真机
-通过”。关键 evidence 缺口与普通采样丢失分开记录，避免选择性观测改善
-成功率。评估器和指标版本必须绑定，不允许候选模型自行修改通过条件。
+[影子评估](../terminology.md#term-shadow-evaluation)明确标记候选未执行，
+其推理用量和诊断结果单独记录，不计入正式误差或成功率。分别统计正式
+预测可比较、缺失和失配的数量，不能把不可比较项记为误差零。回放只报告
+已录数据覆盖范围，不能输出“真机通过”。关键 evidence 缺口与普通采样
+丢失分开记录。评估器和指标版本必须绑定，不允许候选模型自行修改通过条件。
 
 可选 [OpenTelemetry trace](https://opentelemetry.io/docs/concepts/signals/traces/)
-只作为诊断投影：span 可以采样，Receipt、关键 evidence 和审计保留合同
+只作为诊断投影。span 可以采样，Receipt、关键 evidence 和审计保留合同
 不能因此采样丢失。trace ID 不授予访问权，span OK 不证明动作成功。
 默认记录允许的输入/输出引用、时间、用量和拒绝原因，不要求保存模型
 隐藏推理，也不默认保存完整 prompt、媒体、凭据或敏感模型上下文。
@@ -291,6 +299,7 @@ reference；模型读取 Audit/Evidence 必须经过 redaction 和
 - Event queue 100% 饱和时 Safety/Audit/critical Receipt 不被 telemetry 饿死；
 - `effect=UNKNOWN` 被隐藏、渲染为已确认，或 peer Receipt 被当作本机完成；
 - readback 缺失、stale 或 mismatched sample 被标 `CONFIRMED`；
+- 把缺预测记成零误差、把影子误差并入正式指标、换版后丢失原决策依据；
 - AffectTag 越界、写入权限越界或出现在 approval/signature 字段；
 - delete 后 index、semantic retrieval 或 backup 复活 Episodic/Artifact；
 - export 泄露 Secret、prompt、private path 或未经 consent 的媒体；
@@ -329,5 +338,6 @@ reference；模型读取 Audit/Evidence 必须经过 redaction 和
 | 术语与文档写作规范 | 已获所有者批准；运行语义未改变 |
 | LLD | 设计基线已保留 |
 | 模型关联、评估与诊断投影 | 已获所有者批准；未实现 |
+| 模型替换：预测缺失、步骤失效与评估分账 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |
