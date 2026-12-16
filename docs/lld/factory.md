@@ -27,10 +27,9 @@ Factory 是 [Full profile](../terminology.md#term-full-profile)（完整计算
 - **已验证产物**：[Artifact](../terminology.md#term-artifact)（可验证产物）
   由独立验证器运行验证，并绑定输出
   [digest](../terminology.md#term-digest)（摘要）；
-- **已授权物理工作**：`L4/L5`
-  [action level](../terminology.md#term-action-level)（动作级别）、
-  [permit](../terminology.md#term-permit)（单次执行资格）、安全区域和
-  真实停止面。
+- **已授权物理工作**：[动作类别](../terminology.md#term-action-level)为
+  `PHYSICAL_PROCESS`（物理工艺）或 `REPLICATION`（复制），还须具备
+  [permit](../terminology.md#term-permit)（单次执行资格）、安全区域和真实停止面。
 
 Factory 可以提出和生成候选，但不得持有生产
 [trust root](../terminology.md#term-trust-root)（可信根）或签名私钥，不得
@@ -87,7 +86,7 @@ AI Core 考虑开发目标，在 Factory 内不得改变签名、permit、授权
 | `ArtifactGraph` | input、product、builder、test 和 attestation 关系 |
 | `BudgetGuard` | token、CPU、memory、time、output、egress 和 tool [budget](../terminology.md#term-budget) |
 | `PromotionProposal` | 只形成签名、trial 或部署的候选 [`ActionRequest`](../terminology.md#term-action-request) |
-| `WorkcellBrokerAdapter` | L4/L5 work permit；不得直接控制 endpoint |
+| `WorkcellBrokerAdapter` | `PHYSICAL_PROCESS` 与 `REPLICATION` 的 work permit；不得直接控制 endpoint |
 
 以上名称是逻辑职责，不表示实现为独立进程或独立服务。每个组件只能通过
 已注册端口提供 Operation；部署和物理动作仍必须进入 Action Broker。
@@ -241,8 +240,8 @@ DeepSeek harness 仍为已选编程后端；可替换点是其受限会话/工�
 Experiment Profile 中，AI Core 可以因自发目标启动低风险 App evolution job，
 并在独立验证通过、profile 仍有效时请求自动 trial/promotion。开放实验
 网络只扩大可连接的经过受控路由的端点；输入数据类别、输出摘要、
-token/费用和候选传输仍记录。L4/L5 工作只能消费已激活的实验 work/permit
-envelope，不得自行创建区域、能量或复制上限。
+token/费用和候选传输仍记录。`PHYSICAL_PROCESS` 和 `REPLICATION` 只能使用
+已激活的实验 work/permit envelope，不得自行创建区域、能量或复制上限。
 
 验收包括替换后端返回无效候选、评估器/数据污染、产物摘要错配、旧验证
 报告复用、远端取消不明及失败 evidence 丢失。预算/超时/恢复沿用 Step
@@ -270,11 +269,12 @@ output、tool、network、token 和 Artifact 上限。预测的预期复杂度�
 
 ## 10. 失败、取消与恢复
 
-以下 `FactoryJob`/`FactoryStep` 状态是领域状态；受控动作仍用关联的
-`ActionReceiptV1` 分别记录 `state`、`result` 和 `effect`。
+`FactoryJob` 和 `FactoryStep` 记录工作流状态。每个受控动作由 Broker 按
+[回执状态机](action-broker.md#6-receipt-状态机)在关联的 `ActionReceiptV1`
+中分别记录 `state`、`result` 和 `effect`。
 
-- Tool 创建失败：Step 记 `FAILED`；如果请求已产生独立 Receipt，则其
-  `state=FAILED`。保留 input/output snapshot；只有独立证据证明没有副作用
+- Tool 创建失败：Step 记 `FAILED`。已进入 `RUNNING` 且因创建失败终结的
+  动作记 `state=FAILED`。保留 input/output snapshot；只有独立证据证明没有副作用
   时才写 `effect=NONE`。
 - Tool timeout 后进程或外发可能已经发生：Receipt 的
   `state=FAILED`、`result=ENTELEA_E_TIMEOUT`、`effect=UNKNOWN`；先停止
@@ -283,10 +283,11 @@ output、tool、network、token 和 Artifact 上限。预测的预期复杂度�
   或改变验收标准。
 - 部分 Artifact 或 Graph mismatch：不得导入 Artifact Store。可以删除
   Workspace 临时数据，但必须记录 Job failure。
-- command/permit 提交前取消：Receipt 的 `state=CANCELLED`、
-  `result=ENTELEA_E_CANCELLED`、`effect=NONE`。
-- write、upload 或 workcell submit 后取消：不得承诺回滚；Receipt 的
-  `state=CANCELLED`、`result=ENTELEA_E_CANCELLED`、`effect=UNKNOWN`。
+- command/permit 尚未提交：按取消结算时，只有原回执仍处于 `ACCEPTED`
+  才记 `effect=NONE`。已进入 `RUNNING` 则记 `effect=UNKNOWN`，即使工具
+  尚未收到命令。不得用 Job 或 Step 的状态推断回执前态。
+- write、upload 或 workcell submit 后收到取消请求：停止新提交并对账，
+  不得承诺回滚。原动作从 `RUNNING` 取消时仍记 `effect=UNKNOWN`。
 - Factory crash 只从已持久化 Job、Step、Artifact 和 Receipt 恢复；无法确认
   的运行不得自动重复。
 - workcell 的 `effect=UNKNOWN` 时，禁止自动重放非幂等 burn 或 assembly。
@@ -307,7 +308,7 @@ output、tool、network、token 和 Artifact 上限。预测的预期复杂度�
   `approval_level`、permit 或 quantity。
 - 复制或产线能力不得进入默认 `allowed_tools`。
 
-## 13. 负向测试
+## 12. 负向测试
 
 - 仅凭普通消息已送达、进入注意力或模型已拟好方案就启动编程任务；
 - harness/Tool 试图读取私钥、外部 credential、验证器、stable Artifact 或
@@ -324,7 +325,7 @@ output、tool、network、token 和 Artifact 上限。预测的预期复杂度�
 - [非幂等](../terminology.md#term-idempotency) build 外发或 physical action
   在 `effect=UNKNOWN` 后自动重放。
 
-## 14. 验收指标
+## 13. 验收指标
 
 - candidate 的每个关键输出都可以由 Graph 中的 input、tool、version 和
   result 重建；
@@ -335,16 +336,16 @@ output、tool、network、token 和 Artifact 上限。预测的预期复杂度�
   stop。
 - Factory 的所有部署和物理入口均经过 Action Broker，旁路数量为 0。
 
-## 15. 未决项
+## 14. 未决项
 
 1. DeepSeek model/API 生产 pin、Workspace 隔离、域工具桥、预算/恢复产品矩阵。
 2. EDA/CAD 首批工具、版本、headless API 和许可/数据管理。
 3. Artifact Graph/Evidence schema、后端、SBOM/HBOM/ML-BOM 签名。
 4. reproducibility 定义：允许的时间/host/编译器/并发漂移。
 5. signing/deployment separation、独立 verifier 与 Owner acceptance UX。
-6. L4/L5 permit、数字/物理工单关系、数量/能量/材料/费用上限。
+6. `PHYSICAL_PROCESS` 和 `REPLICATION` 的 permit、数字/物理工单关系、数量/能量/材料/费用上限。
 
-## 16. 开发进度
+## 15. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
@@ -353,5 +354,7 @@ output、tool、network、token 和 Artifact 上限。预测的预期复杂度�
 | 生成器与模型候选验证链 | 已获所有者批准；未实现 |
 | 自发 Goal 驱动的 Lua/App 候选生成与实验边界 | 已获所有者批准；未实现 |
 | 编程任务的目标采纳条件 | 已获所有者批准；未实现 |
+| 物理动作类别与工序取消时的回执 | 已获所有者批准；未实现 |
+| 章节编号 | 已获所有者批准；运行语义未改变 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

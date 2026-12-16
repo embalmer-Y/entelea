@@ -111,7 +111,7 @@ URI 必须在运行时 canonicalize，并再次受
 - cgroup v2 CPU、memory、IO、PID 和 freeze/kill 限额；
 - 独立 network namespace 或经批准代理的明确 endpoint policy；
 - output/stdout/stderr 上限、磁盘额度、wall deadline；
-- kill-on-cancel/close 的进程组与完整子/孙进程清理。
+- 独占 Tool 的进程组在取消或关闭时必须终止，清理完整的子孙进程树。
 
 `Landlock`/路径检查不得因缺少 `no_new_privs` 让 setuid/file capability
 形成 confused deputy。rootless container 也不自动等价于上述最小隔离；如果
@@ -228,26 +228,29 @@ success 或 Receipt effect。
 
 ## 10. 生命周期、取消与恢复
 
-采用 [App Manager 公共生命周期](app-manager.md#4-生命周期)。Linux 后端按
-[函数表与本地协议](app-manager.md#6-平台兼容层)启动、隔离、绑定 IPC 和回收实例。
+[App Manager](app-manager.md#4-生命周期) 管理实例生命周期。Linux 后端按
+[公共函数表与本地协议](app-manager.md#6-平台兼容层)实现 `AppRuntimeOps`。
+`prepare/start/submit/stop/query/query_request/ack_request/release` 均为必选
+入口。声明支持单次协作取消时还必须提供 `cancel`。
 
-- App Manager 仍拥有实例生命周期。Linux platform adapter 只提供 prepare、
-  start、submit、cancel、stop、query 和 cleanup evidence。
 - 启动必须依次进行资源预留、隔离环境创建、执行和就绪握手。可信 host
-  完成实例代际绑定与就绪检查后，App Manager 才能发布 `READY`。
-- cancel 必须先阻止新工作，再终止整个进程组和 cgroup；停止超时后才可
-  强杀。
+  将 IPC 通道绑定到实例代际并完成就绪检查后，App Manager 才能发布 `READY`。
+- 取消常驻 App 的一次调用按[单次取消与实例停止](app-manager.md#13-停止取消与未知)
+  处理。不得因只有一个在途调用就终止实例的进程组或 cgroup。
+- 取消独占命令或工具，或另获准停止实例时，先阻止新工作，再请求终止该
+  执行域的整个进程组及 cgroup 内的进程。停止超时后才可按策略强制终止。
+  Adapter 必须提供进程树退出和 cgroup 清理证据。
 - 强杀只证明相关进程消失，不证明磁盘、网络、外发或物理副作用未发生。
 - Tool 或 App 崩溃、timeout 后效果不明时，Broker 应记录关联 Receipt 的
   实际终态并写 `effect=UNKNOWN`，先查询 Artifact、workcell 和 readback，
   不得自动重试非幂等 Action。
-- Broker 重启只能从持久 Receipt、process liveness 和 budget reservation
-  对账；僵尸 cgroup 记录不得提前释放权限或额度。
+- Broker 重启按[持久化合同](action-broker.md#61-aic-3-持久化与调度边界)
+  核对回执、进程存活和预算预留。残留 cgroup 不延长执行权限，清理未确认时
+  仍占用[相应额度](action-broker.md#91-执行额度与清理)。
 - kernel、namespace、cgroup 或必需隔离机制初始化失败时，平台 API 必须返回
-  `ENTELEA_E_UNAVAILABLE` 或其他明确错误。已受理 Action 由 Broker 写入
-  实际终态；有独立证据证明未提交或无副作用时才可写 `effect=NONE`，
-  否则按证据使用 `effect=UNKNOWN`。平台不得降级为 development mode 后
-  继续宣称生产 Full。
+  `ENTELEA_E_UNAVAILABLE` 或其他明确错误。Broker 按[回执前态与证据](action-broker.md#6-receipt-状态机)
+  处理。只有从 `RUNNING` 按失败结算且证明未提交或无副作用时，失败回执
+  才能写 `effect=NONE`。平台不得降级为 development mode 后继续宣称生产 Full。
 
 ## 11. 安全与能力边界
 
@@ -263,14 +266,16 @@ success 或 Receipt effect。
   `/dev`。
 - Audit 写入、密钥和服务控制必须使用独立 ACL，不得由 workspace 数据覆盖。
 
-## 13. 负向测试与验收指标
+## 12. 负向测试与验收指标
 
 负向测试至少验证：
 
 - 路径、symlink、mount、hardlink、TOCTOU 和 recursive delete escape 拒绝率
   为 100%；
-- child、grandchild 和 breakaway 在 cancel 或 timeout 后无存活进程、句柄或
-  cgroup 泄漏；
+- 协作取消一次调用后，常驻 App 仍能发布 `status`。缺少实例停止权限时，
+  不得以整组终止替代单次取消；
+- 独占任务或获准停止的实例，停止成功时无存活子孙进程、脱离的进程、句柄
+  或 cgroup 泄漏。注入停止超时和清理失败，不得误报成功或提前复用额度；
 - seccomp、setuid、file capability、`/proc`、credential 和 device node escape
   全部拒绝；
 - network、device、Secret、model 和 Factory capability 默认不授予；
@@ -298,7 +303,7 @@ RK3576 真机阶段仍须单独记录具体板型、版本、镜像、内核、�
 测量方法与 [Owner](../terminology.md#term-owner) 授权。软件、仿真或宿主
 成功不能代替真机验收。
 
-## 14. 未决项
+## 13. 未决项
 
 1. RK3576 具体板型和版本、低风险 I/O 夹具、发行版、内核、
    cgroup/Landlock 可用性与 service manager。
@@ -311,7 +316,7 @@ RK3576 真机阶段仍须单独记录具体板型、版本、镜像、内核、�
 5. Safety 独立控制器或服务形态、首批负载和测量方法，以及启动、停止、
    并发、内存、输出和 soak 阈值。
 
-## 15. 开发进度
+## 14. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
@@ -319,5 +324,6 @@ RK3576 真机阶段仍须单独记录具体板型、版本、镜像、内核、�
 | LLD | 设计基线已保留 |
 | 计算后端与平台能力证据 | 已获所有者批准；未实现 |
 | 模型替换：Linux 闭环投影 | 已获所有者批准；未实现 |
+| 运行时入口、取消范围与清理对账 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

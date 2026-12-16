@@ -53,25 +53,28 @@ AI Core 可以在已激活的
 policy 自发请求这些动作；它不是请求的批准者，批准关系仍来自独立 profile、
 验证结果、Broker、Safety 和 Receipt。
 
-## 2. AI Core 时钟与外部 L0
+## 2. AI Core 的控制时钟与独立保护
 
 AI Core 不是单个 Large Language Model（LLM）循环，而是多时间尺度系统。
-系统控制栈包含 L0–L4，但 AI Core 本体只拥有 L1–L4；L0 由独立
-[Safety Plane](../terminology.md#term-safety-plane) 和平台适配实现。
+在下列[控制时钟](../terminology.md#term-control-clock)中，独立保护与底层控制由
+[Safety Plane](../terminology.md#term-safety-plane)（安全平面）和平台适配器实现。
+其余四项由 AI Core 负责。
 
-| 层 | 责任 | 周期 | 典型实现 | 权威 |
+| 控制时钟 | 责任 | 周期 | 典型实现 | 权威 |
 | --- | --- | --- | --- | --- |
-| 外部 L0 Safety/Servo | 局部互锁、固定反射和底层闭环 | μs–ms | RTOS、driver、PID、安全控制器 | AI Core 外部，只接受已批准包络 |
-| L1 Fast Loop | 有界规则、确定性反应和局部估计 | ms–s | Finite-State Machine（FSM）、规则、小模型 | 只产生 [`ActionIntent`](../terminology.md#term-action-intent) |
-| L2 Slow Loop | Goal 分解、检索、规划和模拟 | s–min/h | LLM、搜索、[World Model](../terminology.md#term-world-model) | 产生候选、proposal 和策略建议 |
-| L3 Consolidation | 记忆巩固、语义/程序抽取 | 周期/空闲 | 异步任务、索引、训练候选 | 按既有权限运行 |
-| L4 Development | 模型与 App 版本候选 | 天/版本 | trial、回滚、Factory | 必须走更新和验收门 |
+| 独立保护与底层控制（Safety/Servo） | 局部互锁、[固定反射](../terminology.md#term-fixed-reflex)（由指定信号触发的底层响应）和底层闭环 | μs–ms | RTOS、driver、PID、安全控制器 | AI Core 外部，只接受已批准包络 |
+| 快环（Fast Loop） | 有界规则、确定性反应和局部估计 | ms–s | Finite-State Machine（FSM）、规则、小模型 | 只产生 [`ActionIntent`](../terminology.md#term-action-intent) |
+| 慢环（Slow Loop） | Goal 分解、检索、规划和模拟 | s–min/h | LLM、搜索、[World Model](../terminology.md#term-world-model) | 产生候选、proposal 和策略建议 |
+| 记忆巩固（Consolidation） | 整理记忆、提取语义和程序知识 | 周期/空闲 | 异步任务、索引、训练候选 | 按既有权限运行 |
+| 能力发展（Development） | 模型与 App 版本候选 | 天/版本 | trial、回滚、Factory | 必须走更新和验收门 |
 
-Zephyr 可以提供独立 L0 + 有限 L1，并以本地状态机协调远端 L2 Slow
-Loop 和受限 L4 Development/App-candidate 流程；
-Linux/Windows [Full profile](../terminology.md#term-full-profile) 提供独立
-L0 + L1–L4 AI Core。任何配置都不能让 L1/L2 绕过 L0 Safety Path；AI Core
-不能把 Safety 视为自己的内部函数。
+Zephyr 在本机保留独立保护与底层控制，按[能力分级](zephyr.md#2-能力分级)提供
+有限的快环。它可以用本地状态机协调远端慢环和受限的能力发展流程，包括生成
+App 候选。Linux/Windows [Full profile](../terminology.md#term-full-profile)
+在独立保护与底层控制之外提供完整的 AI Core。
+
+任何配置下，快环和慢环都不得绕过[独立保护路径](../terminology.md#term-safety-path)。
+AI Core 不能把 Safety 视为自己的内部函数。
 
 ## 3. 总数据流
 
@@ -232,6 +235,16 @@ Goal 至少带 ID、origin、优先级来源、有效期、目标状态、约束
 `REPLACED_BY` 及理由。只有已采纳的内容才可转为当前目标。这里的
 `ACCEPTED` 只表示采纳请求，与传输确认和 Broker 受理动作分开记录。
 
+个体可以理解人类的请求，也有能力协作，但初始时不预置亲近或排斥人类的
+倾向。软件不得用请求者身份给合作加分，也不得通过提示词、候选筛选或
+直接写入偏好来指定个体应当愿意帮助谁。语言模型即使只建议答应，AI Core
+仍须保留拒绝、延期或协商的选择。身份核验和有效的治理操作不受此限制。
+
+例如，设备正在研究纸杯滑动。它可以继续看旧记录，也可以借这次搬运
+观察先前没有看清的触觉变化。预期能区分两种解释，是这次选择参与的
+理由。没有冲突只说明方案可行。对外答应后必须跟进承诺，即使后来
+改变计划，也不能把原来的承诺从比较中删去。
+
 AI Core 先保留 Safety 和稳态最低要求，排除超出当前权限或资源的做法。
 目标冲突时按 §4.4 比较可行方案，不能删除冲突记录来显示无冲突。
 已采纳 Goal 的撤销必须传播 cancellation、lease expiry 和合适的停止状态，
@@ -293,7 +306,7 @@ Fast Loop 的目标是低延迟、可预测并可在 Slow Loop 离线时运行�
 - 近期状态缓存；
 - 局部
   [StateEstimate](../terminology.md#term-state-estimate)；
-- 预先批准的感知—动作映射。
+- 预先批准的[行为映射](../terminology.md#term-behavior-mapping)（在指定情境下提出局部动作的规则，见 [§5.7](#behavior-mapping)）。
 
 ### 5.2 输入
 
@@ -301,6 +314,7 @@ Fast Loop 只读取：
 
 - 当前 `CognitiveFrame`；
 - 所需 App 操作的接口投影；
+- [程序记忆](../terminology.md#term-procedural-memory)中可复用步骤及其条件的有界投影；
 - 最近传感/Receipt；
 - 当前 capability/safety revision；
 - Interoception 快照；
@@ -355,18 +369,57 @@ error 超限、capability revision 改变时进入 `ESCALATE_SLOW`。
   [uncertainty](../terminology.md#term-uncertainty) 超过 profile 阈值；
 - 需要跨多步/跨 App/跨设备规划；
 - 需要解释、Factory、代码修改或新能力设计；
-- 记忆检索或 owner 偏好不足；
+- 缺少完成当前目标所需的记忆或对方明确提出的条件；
 - 安全、时钟或 Receipt 质量降低。
 
 ### 5.6 未知与降级
 
-Slow Loop 不可用时：
+AI Core 按当前配置逐项核对慢环能力所需的依赖。断链或模型超时只影响依赖
+该连接或后端的工作。本地仍能满足原合同的检索、规划或推理继续运行。
+只能提供获准的部分功能时，该能力标为 `DEGRADED`。没有可用的获准路径时，
+该能力标为 `UNAVAILABLE`。两种标记都不是回执状态。无法满足某次请求的
+必要条件时，必须明确拒绝该请求，不得放宽时限、预算或外发条件。
+
+所有已配置的慢环能力都不可用时：
 
 - Fast Loop 继续按本地规则和现行策略提交动作；
 - 固定功能按自身依赖继续；
 - 新增风险高、探索型动作拒绝；
 - device 进入 `COGNITIVE_DEGRADED`，但这不是 Safety fault；
 - 不得伪造 Slow Loop 结果。
+
+<a id="behavior-mapping"></a>
+### 5.7 行为映射与技能自动化
+
+App 说明能调用什么，行为映射说明何时值得提出这次调用。AI Core 负责
+匹配与选择。映射可以预置，也可以来自练习。规则、状态机或小模型都能
+实现匹配，不要求每种技能都安装一个 App。
+
+| 每个映射版本必须说明 | 匹配时的检查 |
+| --- | --- |
+| 用途与适用范围 | 当前目标及代次、设备、对象、工作模式和前置条件是否相符 |
+| 触发依据 | 事件或状态的来源、时效、质量及校准是否合格，是否满足触发条件 |
+| 候选响应 | 操作及参数范围、所需实现与接口版本、完成判据、时限和备用方案 |
+| 重复与退出 | 事件去重范围、允许重入的条件与上限、解除条件、失效和中止条件 |
+| 来源与变更 | 预置依据或获准经历、验证结果、启用范围、谁能更换或撤销 |
+
+快环匹配后按 §5.3 提出意图，把映射版本和触发依据纳入该步骤的
+[决策依据](#63-异步失配)。意图仍须经过 §7 仲裁和 Broker 逐次判权。
+同一事件重复到达不能重复派发。条件持续满足时，未达到重新触发条件
+不得再启动一次。证据不足、映射冲突或越出适用范围时，不沿用原响应，
+按 §5.5 请求复查。慢环不可用时按 §5.6 处理。失效映射涉及在途工作时，
+按 §6.3 撤销和对账，独立保护不等待复查。
+
+例如，夹持纸杯时出现接触区域偏移，快环可提议调用只读的滑动识别操作。
+结果返回时要重新核对夹持状态。即使趋势可信，也不能由此推断托盘已
+承重，更不能把识别请求当成松手许可。
+
+记忆巩固可以从多次经历提取候选步骤，存入[程序记忆](storage-memory.md#8-procedural-memory)。
+先在隔离环境回放匹配与不匹配的场景，再用未参与提取的场景独立验证。
+通过后才可按获准范围试用。试用与正式启用的批准分别绑定映射版本及
+适用范围。涉及 App、模型或规则换版时还须取得相应的[交付资格](update-delivery.md#model-upgrade)。
+试用失败或资格撤销时停用对应版本，只有仍合格的旧版本才能重新选用。
+反复成功不会把技能变成底层控制或独立保护。
 
 ## 6. Slow Loop
 
@@ -529,8 +582,9 @@ Receipt。只有 Sensorimotor 按[提交关联](sensorimotor.md#10-prediction-�
   `DEGRADED`。
 
 动作可能已产生副作用但缺少独立证据时，Broker 按实际终态记录
-`effect=UNKNOWN`，不得凭世界模型填入 `CONFIRMED`。动作未开始或经独立
-契约证明无副作用时才可用 `effect=NONE`。
+`effect=UNKNOWN`，不得凭世界模型填入 `CONFIRMED`。终态使用 `effect=NONE`
+必须符合[回执状态机](action-broker.md#6-receipt-状态机)，还须有未提交证明或无副作用的独立契约。
+从 `RUNNING` 取消时，未提交证据不能改变取消回执的 `effect=UNKNOWN`。
 
 详见 [Sensorimotor LLD](sensorimotor.md)。
 
@@ -548,7 +602,7 @@ Receipt。只有 Sensorimotor 按[提交关联](sensorimotor.md#10-prediction-�
 [Affect/Drive](../terminology.md#term-affect) 维护内部感受和驱力。
 AI Core 读取快照，不写回感受值。下列字段描述工程状态，不表示人的情绪：
 
-- valence：当前状态对内置偏好/目标的偏差；
+- valence：当前状态相对健康区间或已采纳目标的偏差；
 - arousal/urgency：需要多快响应；
 - novelty/uncertainty：需要多少探索或检查；
 - energy/fatigue：资源余量与恢复压力；
@@ -660,8 +714,10 @@ Consolidation 失败、删除竞态、模型失配必须显式，不得从 deriv
    仍要求对应独立批准。
 3. **发展期模型更新**：离线/Factory 训练，分别验证产物、来源、数据、
    权限、资源和目标平台。
-4. **协作与交互学习**：从请求被接受、拒绝、协商及任务结果中学习，但
-   不把“更服从特定请求者”写入权限或 Safety policy。
+4. **协作与交互学习**：记录请求的处置及理由，另看实际后果。实验人员
+   可以提供样本、演示或协助。个体依据获准保存的交互经历，学习在什么
+   条件下能得到怎样的帮助。不能把采纳本身当收益、拒绝本身当损失，
+   也不得把“更服从特定请求者”设为学习目标或写入权限与安全策略。
 
 禁止：
 
@@ -672,8 +728,8 @@ Consolidation 失败、删除竞态、模型失配必须显式，不得从 deriv
 - 把用户交互数据无同意纳入训练。
 
 实验环境自动晋升只适用于模型生成的实验 Lua/App 或明确纳入 profile 的
-参数。它不得自动修改 L0、host、driver、Broker、Safety、trust root、profile
-本身或生产 stable slot。每次自动晋升都要有独立验证器、rollback anchor、
+参数。它不得自动修改独立保护与底层控制、host、driver、Broker、Safety、
+trust root、profile 本身或生产 stable slot。每次自动晋升都要有独立验证器、rollback anchor、
 资源预算和 Receipt/evidence。
 
 ## 12. 时序、并发与过载
@@ -816,8 +872,8 @@ host 为每次调用固定角色和输入快照，按 §6.3 记录适用的版�
 
 本节的负测包括：角色不支持、缺必需模态、非有限数值、旧代际结果、取消
 后迟到结果、缓存不兼容、预算耗尽、远端断链与影子候选试图进入执行面。
-模型关闭时，原有规则与 L0 仍按自身依赖运行；无合格 fallback 则拒绝相关
-功能，不能退到任意 shell 或伪造推理结果。
+模型关闭时，原有规则、独立保护与底层控制仍按自身依赖运行。无合格
+fallback 则拒绝相关功能，不能退到任意 shell 或伪造推理结果。
 
 ## 14. Fast Loop / Slow Loop 模式切换
 
@@ -844,7 +900,7 @@ host 为每次调用固定角色和输入快照，按 §6.3 记录适用的版�
 
 - 固定 Fast Loop、有限状态和可选小模型；
 - Workspace/Memory 常量有界；
-- CL-2 可协调受控远端 L2 Slow/L4 Development。本地限制上下文和请求，
+- CL-2 可协调受控的远端慢环与能力发展。本地限制上下文和请求，
   处理取消、结果校验及 Goal/Receipt 关联，并保留目标和行为选择权；
 - sensor/actuator feedback 首选本机低延迟；
 - Experiment Profile 可让模型生成 Lua App 候选并请求自动 trial；
@@ -862,7 +918,7 @@ host 为每次调用固定角色和输入快照，按 §6.3 记录适用的版�
 | 故障 | 处理 |
 | --- | --- |
 | Sensor stale | 标 unknown；停止依赖该读数的动作；Fast 降级 |
-| Model timeout | 取消 Slow；Fast 按既有策略继续 |
+| Model timeout | 取消超时的调用，按[实际依赖](#56-未知与降级)处理相关工作。快环和无关的慢环工作继续 |
 | Memory unavailable | 只用 current frame；禁止依赖丢失历史 |
 | Affect stale/off | 使用中性有限状态，不影响安全/权限 |
 | Workspace overflow | 只丢本轮候选引用并计数，已收请求仍可复查 |
@@ -883,23 +939,33 @@ host 为每次调用固定角色和输入快照，按 §6.3 记录适用的版�
 - V6：感知/记忆数据带来源、时间、置信度和删除关系。
 - V7：Owner/peer/source 只提供 goal origin，不改变 Broker 权限或默认优先级。
 - V8：AI Core 可以自发生成目标和 App 候选，但 Experiment Profile 不能
-  泄漏到 Production Profile，且模型生成代码不能修改 host/L0/Safety。
+  泄漏到 Production Profile，且模型生成代码不能修改宿主、独立保护与底层控制或 Safety。
 - V9：学习只生成候选版本；自动试用/晋升只消费有效 Experiment policy，
   生产 App 和参数仍由对应交付与验证流程处理。
 - V10：Secret 不进入 workspace、model context、memory 或 log。
 - V11：Fast Loop 必须在 Slow Loop 不可用时可解释地降级。
 - V12：Affect/Drive 关闭或损坏不破坏基础 control。
 
-## 19. 验收
+## 18. 验收
 
 ### 功能
 
 - Fast Loop 在 Slow Loop unavailable 时可以完成获准固定任务。
+- 断开远端连接，核对独立的本地规划仍可用。让一个模型调用超时，无关
+  调用不被取消。对同一能力，先只保留部分功能，再移除最后一条获准路径，
+  分别核对 `DEGRADED` 和 `UNAVAILABLE`。两种情况下都拒绝缺少必要条件的请求。
 - `PlanProposal` 只经 Broker 产生副作用。
 - stale plan/receipt/prediction 被拒绝。
 - 多目标和冲突候选可解释地仲裁。
 - memory 或 Affect/Drive off 不破坏控制。
 - self goal、Owner/peer request 具有同一评估入口；来源不默认改变优先级。
+- 使用没有交互经历的初始快照，固定目标、授权、资源、信息和随机条件，只换
+  普通请求的人类或设备来源。核对价值比较不因身份偏向合作或拒绝。
+  语言模型只拟写同意回复时，不得凭回复建立承诺。再对调提供有效协助的
+  一方，核对预期变化可追溯到经历，不要求采纳率提高。
+- 在慢环离线时，合格映射仍可针对新事件提出局部意图。回放重复事件、
+  前置条件缺失和已撤销的映射，额外派发次数为 0。换掉操作版本或移走
+  支撑后，旧依据不得用于新提交。仅保存候选步骤不得触发执行。
 - Experiment Profile 过期、撤销或越界时新 Goal 不获得自动执行资格。
 - 令本轮容量为一项，让普通请求连续落选，再释放容量。核对仍能按原标识
   评估请求。已撤回、过期或拒收的请求不能形成新目标。重复投递不新增
@@ -929,7 +995,7 @@ host 为每次调用固定角色和输入快照，按 §6.3 记录适用的版�
 ### 安全
 
 - prompt/peer injection 不改变 capability；
-- Affect/Drive 高值不能提升 Action level；
+- Affect/Drive 高值不能改变[动作类别](../terminology.md#term-action-level)或扩大权限；
 - World Model prediction 不确认物理效果；
 - Slow Loop output 不覆盖新 safety/capability revision；
 - learning candidate 只能经有效 Profile/Update policy 进入试用，不越过生产资格。
@@ -945,7 +1011,7 @@ host 为每次调用固定角色和输入快照，按 §6.3 记录适用的版�
 - prediction-to-feedback deadline；
 - crash recovery。
 
-## 20. 研究依据
+## 19. 研究依据
 
 以下资料只支持术语和功能边界的工程解释，不增加权限、状态或产品承诺。
 
@@ -982,7 +1048,7 @@ host 为每次调用固定角色和输入快照，按 §6.3 记录适用的版�
   可表达结果如何派生及其[失效](https://www.w3.org/TR/prov-dm/#term-Invalidation)。
   哪些步骤须重验由 §6.3 决定，不要求引入通用溯源图。
 
-## 21. 未决项
+## 20. 未决项
 
 1. Fast Loop 的权威实现：FSM、behavior tree、编译 policy 或小模型组合。
 2. Workspace 每轮大小、salience 权重和过载数值。
@@ -995,7 +1061,7 @@ host 为每次调用固定角色和输入快照，按 §6.3 记录适用的版�
 8. Zephyr 远端 Slow 的开放实验网络、取消、成本和停止时限。
 9. 复查间隔、候选比较时距与取舍规则、学习归因窗口、进展指标和样本门槛。
 
-## 22. 开发进度
+## 21. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
@@ -1005,5 +1071,8 @@ host 为每次调用固定角色和输入快照，按 §6.3 记录适用的版�
 | 自发 Goal、外部请求协商与实验自主边界 | 已获所有者批准；未实现 |
 | 请求注意力、角色分工、价值评估与学习反馈 | 已获所有者批准；未实现 |
 | 模型替换：提案、步骤复核与影子隔离 | 已获所有者批准；未实现 |
+| 控制时钟、动作类别与取消效果的解释 | 已获所有者批准；未实现 |
+| 慢环按实际依赖降级 | 已获所有者批准；未实现 |
+| 合作意愿、行为映射与技能自动化 | 已获所有者批准；未实现 |
 | 实现 | 未开始 |
 | 实现验证与验收 | 未开始 |

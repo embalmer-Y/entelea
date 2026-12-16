@@ -49,6 +49,8 @@
 > 自行决定观察、学习、协作与行动；
 > 身份、权限、安全、资源、审计和物理互锁仍由独立控制面约束，不能由模型绕过。
 
+## 2. 设备自主权与控制边界
+
 “全面控制设备”的准确含义是：
 
 - AI Core 是设备目标形成与软件行为的总编排面；
@@ -146,7 +148,7 @@
 | identity、principal、trust root、safety revision | 安全与身份 | Broker 消费可信主体和 revision；AI Core、App、peer 不得把自报 ID 升格为 principal |
 | capability manifest/request、预算与本次授权交集 | Action Broker | 平台发布真实资源约束，App/交付服务只声明需求，声明本身不授予权限 |
 | App manifest、Operation、实例和调用生命周期 | App Manager | 交付服务提供已验证版本资格；Broker 判权；运行时适配器提供状态与证据 |
-| sensor/state/prediction/readback 与确认关联 | Sensorimotor | Safety 提供真实输出状态，Broker 只按独立证据记 effect，可观测性记录证据 |
+| sensor/state/prediction/readback 与确认关联 | Sensorimotor | Safety 提供真实输出状态。Broker 按[回执状态机](lld/action-broker.md#6-receipt-状态机)和适用证据记录 `effect`，只有独立证据才能支持 `CONFIRMED`。可观测性记录证据 |
 | 内部感受、驱力与[冲动](terminology.md#term-impulse)（期望发生的变化） | [Affect/Drive](terminology.md#term-affect) | 只发布有界快照。模型不能直接写感受，感受不提交动作 |
 | 普通请求的处置、目标、[承诺](terminology.md#term-commitment)（已对外承担的约束）和行为选择 | AI Core | 通信记录投递，模型提供候选，记忆保存获准的经历。任何一方都不能代替个体采纳目标 |
 | package candidate/trial/stable 与资格 | 更新/交付 | Storage 持有数据域，App Manager 不自行宣称包已验证，Factory 只产生候选 |
@@ -197,7 +199,7 @@ Local trusted host                   Isolated compute (optional)
   Broker + Receipt
   Safety gateway ------> hardware
   independent readback < hardware
-  L0 stop/interlock ----> safe output (no model dependency)
+  Safety/Servo: stop/interlock -> safe output (no model dependency)
 ```
 
 端口可由同进程函数表、受控 IPC 或获准远端适配实现；部署形式不是权限。
@@ -207,14 +209,14 @@ Local trusted host                   Isolated compute (optional)
 | 变化点 | 语义所有者及端口 | 首版基线 | 后续可选替换 |
 | --- | --- | --- | --- |
 | 语言处理与注意力排序 | AI Core 解释请求并选择本轮关注项，Sensorimotor 提供观测窗口 | 结构化输入、有界规则，不支持的语言能力显式报告 | 语言模型与学习排序器分别验证，不接管关键分流 |
-| 观测与非安全状态估计 | Sensorimotor 的 sample/window/state | 有界通道、规则、滤波 | 多模态编码与学习估计；不替换 L0 输入 |
+| 观测与非安全状态估计 | Sensorimotor 的 sample/window/state | 有界通道、规则、滤波 | 多模态编码与学习估计；不替换独立保护与底层控制的输入 |
 | 前向预测 | Sensorimotor 的 [`Prediction`](terminology.md#term-prediction)（指定时距的预期） | 操作需要时用确定性规则预测，独立确认不依赖模型 | 概率或学习世界模型；按任务声明覆盖范围 |
 | 动作与计划提案 | AI Core 的 [`ActionIntent`](terminology.md#term-action-intent)（动作意图）和 [`PlanProposal`](terminology.md#term-plan-proposal)（计划提案） | 固定规则，慢环可关闭 | VLM/VLA、联合预测动作模型；仍只提案 |
 | 执行环境 | App Manager 端口、平台适配 | AIC-3 已选运行时与静态装配 | 经单独验证的新运行时；不承诺统一二进制 ABI |
 | 记忆与训练投影 | Storage/Memory 的查询与 Episode | 有界记录、来源/删除过滤 | 向量索引、训练格式导出；不作为 MCU 必需依赖 |
 | 交付与模型版本 | Update/Delivery 的版本资格 | 验证、明确确认、冷切换 | 模型与处理器联合试用；不自动热切换 |
 | 通信与诊断 | Communication/Observability 的领域投影 | Zenoh 与本地可查询证据 | 外部工具/trace 适配；不产生本地权威 |
-| 自主行为权限 | Broker 的 profile/policy/permit 交集 | Production Profile 与实验边界分离 | Experiment envelope 内自动模型调用、App 演化和低风险 I/O；L4/L5 仍受区域/能量/停止面约束 |
+| 自主行为权限 | Broker 的 profile/policy/permit 交集 | Production Profile 与实验边界分离 | Experiment envelope 内自动模型调用、App 演化和低风险 I/O；[物理工艺与复制](#11-actionrequest-与动作类别)仍受区域、能量和停止面约束 |
 
 可信装配层必须在启动或激活前检查所需功能、schema、资源和平台事实。
 缺失必需能力时明确拒绝；仅可使用预先批准且满足当前依赖的备用实现。
@@ -229,7 +231,7 @@ Local trusted host                   Isolated compute (optional)
 - [计算角色](lld/ai-core.md#131-计算角色与后端)按输入和结果区分。
   同一实现可以覆盖多个角色，每项结果分别校验。功能描述不授予 capability。
 - 每个端口必须明确容量、时序、取消、状态失效和所有权；模型无法满足
-  时限时降级或拒绝，不能拖住 L0、关键反馈和终态交付。
+  时限时降级或拒绝，不能阻塞独立保护与底层控制，也不能延误关键反馈和终态交付。
 - 升级复用现有产物、资格、实例和回执机制。模型权重、输入处理、归一化
   和输出映射按[兼容集合](terminology.md#term-compatibility-set)（一次激活
   所需版本与配置的绑定集合）验证；不新建第二个模型发布或授权中心。
@@ -284,7 +286,7 @@ Package/App 的独立验证、Action Broker 准入、Receipt、Safety 和 readba
 
 Experiment Profile 不得：
 
-- 修改 L0、Safety、Broker、host bridge、trust root、签名根或自身权限；
+- 修改独立保护与底层控制、Safety、Broker、host bridge、trust root、签名根或自身权限；
 - 直接 patch 正在运行的宿主代码、驱动或固件；
 - 绕过独立验证、digest、Receipt、readback 或停止面；
 - 把实验 App、grant、permit、数据或模型调用自动转为生产资格。
@@ -316,7 +318,7 @@ Options + state estimate -> predict if applicable -> value evaluation
 Selected plan -> action selection -> Action Broker -> services / controlled I/O
 Actual feedback + Receipt -> experience -> next decision
 
-Independent safety inputs -> L0 stop / interlock -> safe output
+Independent safety inputs -> Safety/Servo: stop or interlock -> safe output
 ```
 
 图中各路独立推进。控制事件直达快环，关键回读和终态各自交付。感受能随
@@ -326,25 +328,41 @@ Independent safety inputs -> L0 stop / interlock -> safe output
 任务提供方案。个体的目标与选择保留在 AI Core。
 
 本结构借鉴双过程认知、预测处理、层级运动控制和动作选择机制，不声明
-意识或主观体验。AI Core 包含 L1 Fast、L2 Slow、L3 Consolidation 和
-L4 Development。L0 Safety/Servo 属于独立 Safety/Platform Plane，不依赖
-AI Core、模型或云。
+意识或主观体验。AI Core 的认知活动按不同的[控制时钟](terminology.md#term-control-clock)
+推进。独立保护与底层控制由 Safety 和 Platform 两个平面负责，不依赖 AI Core、模型或云。
 
-### 5.1 五层控制时钟
+### 5.1 五种控制时钟
 
-| 层 | 作用 | 目标周期 | 降级 |
+| 控制时钟 | 作用 | 目标周期 | 降级 |
 | --- | --- | --- | --- |
-| L0 Safety/Servo（AI Core 外部） | e-stop、互锁、固定反射、底层闭环 | μs–ms | Safety/Platform Plane 独立运行，不依赖 AI |
-| L1 Fast Loop | 规则、FSM、小模型 | ms–s | Slow 不可用时继续运行符合策略的本地规则 |
-| L2 Slow Loop | LLM、检索、规划、搜索、模拟 | s–min/h | 异步失败，不阻塞固定功能 |
-| L3 Consolidation | 情景/语义/程序记忆与索引 | 空闲/周期 | 延迟、限流、删除安全优先 |
-| L4 Development | App、模型和产品参数候选 | 版本/试用 | 只产生候选；由独立验证与交付策略试用、晋升或回滚 |
+| 独立保护与底层控制（Safety/Servo） | e-stop、互锁、[固定反射](terminology.md#term-fixed-reflex)（对指定刺激的局部响应）、底层闭环 | μs–ms | 在 AI Core 外独立运行，不依赖 AI |
+| [快环](terminology.md#term-fast-loop)（Fast Loop） | 规则、FSM、小模型 | ms–s | 慢环不可用时继续运行符合策略的本地规则 |
+| [慢环](terminology.md#term-slow-loop)（Slow Loop） | LLM、检索、规划、搜索、模拟 | s–min/h | 异步失败，不阻塞固定功能 |
+| 记忆巩固（Consolidation） | 情景、语义、[程序记忆](terminology.md#term-procedural-memory)（可复用的操作步骤）与索引 | 空闲/周期 | 延迟、限流、删除安全优先 |
+| 能力发展（Development） | App、模型和产品参数候选 | 版本/试用 | 只产生候选；由独立验证与交付策略试用、晋升或回滚 |
 
-Zephyr 提供独立 L0 + 有限 L1，并可运行有界远端 L2 Slow 与 L4
-Development 协调器；
-Linux/Windows Full profile 提供独立 L0 安全边界 + L1–L4 AI Core。L1–L4
-只能经 Action Broker 请求受限动作，不能取得 L0 的直达控制权。Zephyr 的远端 L2/L4 是本地请求、状态和结果协调，不表示大模型、验证器
-或完整 Factory 运行在 MCU 内。
+Zephyr 在本机保留独立保护与底层控制，按[能力分级](lld/zephyr.md#2-能力分级)
+提供有限的快环。对远端慢环和能力发展，本地协调器只在限定资源内管理请求、
+状态和结果。这不表示大模型、验证器或完整 Factory 运行在 MCU 上。
+
+Linux/Windows Full profile 在独立保护之外提供完整的 AI Core。无论在哪个平台，
+AI Core 都只能经 Action Broker 请求受限动作，不能直接接管独立保护与底层控制。
+
+#### 行为由什么触发
+
+同一台设备可以同时维持自身运行、响应眼前变化和规划下一步。按触发条件
+与责任区分这些行为，不增加运行平面或控制时钟。
+
+| 行为 | 纸杯实验中的例子 | 运行边界 |
+| --- | --- | --- |
+| [自主维持](terminology.md#term-autonomic-maintenance) | 持续调节必要的散热 | 平台按设备合同维持必要状态，不等认知系统启动 |
+| 固定反射 | 夹爪受到扰动时在批准范围内局部纠偏 | 由指定输入触发，[底层控制](lld/safety-identity.md#fixed-control)独立响应 |
+| 自动化技能 | 发现接触区域偏移，提议检查滑动趋势 | 快环匹配[行为映射](terminology.md#term-behavior-mapping)，按情境提出动作，仍须逐次判权 |
+| 主动规划 | 托盘移走后重新比较搬运路线 | AI Core 权衡目标与后果，必要时请求慢环推演 |
+
+个体不能自行改写前两类固定功能。允许后天习得的技能改变做法，但不能
+靠学习取得底层控制权。巡检等维护工作可由[受保护系统 App](terminology.md#term-protected-system-app)
+承担，个体不能自行停用必需实例。即使巡检失效，独立保护仍须有效。
 
 #### 自主目标与外部请求
 
@@ -356,9 +374,14 @@ Linux/Windows Full profile 提供独立 L0 安全边界 + L1–L4 AI Core。L1�
 
 Owner 和 peer 的普通外部请求与其他感知竞争注意力。正式收到的请求
 先留记录，未选中只推迟本轮处理。
-AI Core 可以接受或拒绝请求，也可以延期、协商。采纳后可以分解或合并
+AI Core 可以采纳或拒绝请求，也可以延期、协商。采纳后可以分解或合并
 目标。通过独立通道验证的撤权和策略变更不参与竞争，急停也不等模型
 解释。普通消息写着“我已授权”不能成为治理操作。
+
+个体可以理解请求，但不得预设它愿意与人类合作。实验人员通过提供样本
+或实际协助引导学习。个体从经历中形成对合作结果的预期，软件不得替它
+指定愿意帮助谁，或把服从本身作为收益。个体一旦对外作出承诺，就必须
+跟进，无法履行时按约定通知或重新协商。详见[目标形成与外部请求](lld/ai-core.md#43-goal-形成冲突与外部请求)。
 
 目标维护至少区分：
 
@@ -410,6 +433,10 @@ Fast Loop 只产生[动作意图](lld/ai-core.md#53-输出)，先固定操作和
 对 App 的请求引用已声明的操作，调用授权由 Broker 裁决。首批采用有界
 异步提交。
 
+从经历提取的[行为映射](lld/ai-core.md#behavior-mapping)经过独立验证和
+获准的受限试用后，可以交给快环匹配，不必每次重新推演。触发时复核
+当前依据，条件失效不能照搬旧动作。App 提供操作，不决定何时采纳提案。
+
 状态不匹配或多个动作冲突时，Fast Loop 升级到 Slow Loop。不确定性或
 预测误差超阈值时也要升级。跨 App 或设备规划、需要记忆或 Factory 的
 工作交给 Slow Loop。
@@ -424,11 +451,12 @@ Slow Loop 是异步认知/规划面：
 - 维持 budget、deadline、cancel、expiry、state revision；
 - 返回时重新核对 goal/safety/capability revision。
 
-Slow 返回的方案供 AI Core 比较，推理记录不能证明动作已经执行。
+慢环返回的方案供 AI Core 比较，推理记录不能证明动作已经执行。
 选中的动作仍须通过 Action Broker，慢环不能直接抢占设备动作。
 Zephyr 可将此计算异步委托给实验网段内的远端模型，同时保留本地状态、
-goal origin、deadline、取消和结果校验。模型/网络不可用时，Fast Loop 与
-固定功能继续，Slow capability 显式 `UNAVAILABLE/DEGRADED`。
+goal origin、deadline、取消和结果校验。模型或网络故障时，AI Core
+按[各项能力的依赖](lld/ai-core.md#56-未知与降级)判定降级范围。
+快环、固定功能和不依赖故障后端或连接的本地慢环工作继续运行。
 
 ### 5.5 动作仲裁
 
@@ -472,7 +500,7 @@ calibration 和 revision。预测相符不等于动作完成。Broker 只能依�
 真实观测出发。即使选中放置方案，模拟的桌面支撑也不能代替真实读数。
 
 平台采集的 I/O 反馈经校验后分流，分别用于回读确认、快环输入和认知
-注意力。L0 安全、关键控制输入、物理确认和终态交付不依赖注意力。
+注意力。独立保护、关键控制输入、物理确认和终态交付不依赖注意力。
 AIC-3 用确定性规则处理普通观测。这条分流链路中，神经网络只能替换
 普通观测的注意力选择与排序。其他角色仍按 [§4.2](#modular-upgrade) 升级。
 详细边界见 [Sensorimotor LLD](lld/sensorimotor.md#51-模块化反馈与注意力) 与
@@ -534,16 +562,19 @@ device.update/rollback()
 
 未实现能力返回 `UNSUPPORTED`，不得静默成功。
 
-每个动作经过：
+正常执行路径如下：
 
 1. schema、版本、sender、目标校验；
 2. goal origin、Experiment/production profile 与目标有效性检查；
 3. principal + capability + scope 交集；
 4. CPU/内存/功耗/模型/网络/外发预算；
 5. 风险级、当前 profile 和预批准 envelope；
-6. 平台隔离执行；
-7. Accepted/Running/Terminal Receipt；
+6. 登记 `ACCEPTED`，调度复核通过后进入 `RUNNING`，再交给平台隔离执行；
+7. 按[回执状态机](lld/action-broker.md#6-receipt-状态机)结算；
 8. 来源、输入摘要、产物、资源使用和审计。
+
+可能产生副作用的动作，在确认受理、交出执行权和通知终态前，必须分别
+[持久化对应状态](lld/action-broker.md#61-aic-3-持久化与调度边界)。
 
 Experiment Profile 中预批准的动作无需逐次 Owner 命令或确认；Broker 只检查
 请求是否仍在 profile 包络、额度、设备区域和有效期内。Production Profile
@@ -551,8 +582,9 @@ Experiment Profile 中预批准的动作无需逐次 Owner 命令或确认；Bro
 
 继续沿用：
 
-- `Accepted != Completed`；
-- `Cancelled` 不撤销已发生效果；
+- `ACCEPTED` 只表示已受理，不表示完成；
+- [取消请求](lld/action-broker.md#6-receipt-状态机)不等于动作已进入 `CANCELLED`，也不撤销已发生的效果；
+- 回执终结不证明工作已停止。尚未确认清理的资源继续占用[执行额度](lld/action-broker.md#91-执行额度与清理)；
 - `effect=UNKNOWN` 的非幂等动作不自动重试；
 - I/O 成功需要真实 readback 或明确契约，不能只看函数返回。
 
@@ -578,7 +610,7 @@ Experiment Profile 中预批准的动作无需逐次 Owner 命令或确认；Bro
 
 | 能力 | Zephyr Core-Lite | Linux Full | Windows Full |
 | --- | --- | --- | --- |
-| 常驻 AI Core | CL-1 + CL-2 的远端 Slow/Development 协调（L0 在 AI Core 外） | L1–L4（L0 在 AI Core 外） | L1–L4（L0 在 AI Core 外） |
+| 常驻 AI Core | CL-1 提供本地快环，CL-2 另协调远端慢环与能力发展 | 快环、慢环、记忆巩固和能力发展 | 快环、慢环、记忆巩固和能力发展 |
 | 快环/慢环 | 快环必选；慢环可通过受控远端模型异步运行 | 本地/远端慢环 | 本地/远端慢环 |
 | Sensorimotor | 有界本机传感/输出闭环 | 多模态+OS/网络/工具 | 多模态+OS/网络/工具 |
 | 记忆 | bounded buffer/episodic | 分层 memory/index | 分层 memory/index |
@@ -612,8 +644,8 @@ MCU AI Core 是轻量调度器，不是在 MCU 上移植完整桌面 Agent：
 
 Zephyr 的 CL-2 表示本地对远端模型的异步协调，不表示模型常驻 MCU。
 模型生成代码不得直接覆盖 active instance；必须进入 candidate、隔离
-验证、实验 trial 和安全边界切换，失败时回滚。L0/host/driver/Safety 不
-由 Lua 生成或替换。
+验证、实验 trial 和安全边界切换，失败时回滚。Lua 不得生成或替换独立保护与
+底层控制、host、driver 或 Safety。
 
 ### 8.2 Linux Full
 
@@ -652,7 +684,7 @@ policy，但必须同时固定：
 - 可读写的数据类别、模型/网络端点、工作区与保留周期；
 - Lua/LuaJIT/Wasm 等动态 App 的静态检查、运行时限制、资源与回滚策略；
 - 允许的 I/O channel、workcell、区域、能量、速度、数量和停止条件；
-- L4/L5 实验动作的 envelope permit；每次动作仍产生独立 Action/Receipt，
+- `PHYSICAL_PROCESS` 和 `REPLICATION` 实验动作的 envelope permit；每次动作仍产生独立 Action/Receipt，
   不要求逐次人类批准，但 permit 到期、撤销或 Safety 失效立即停止新动作；
 - 生产 Profile 永远不能继承实验 grant、实验 stable slot、实验数据或模型
   endpoint；转入生产必须重新验证、部署与审批。
@@ -672,9 +704,14 @@ AI Core <- ActionReceipt <- Action Broker <- 实例状态与执行证据
 Linux 和 Zephyr 共用 App 数据模型、管理 API 和生命周期规则。平台差异由宿主内部
 函数表和运行时适配器承接。交付服务管理版本资格，App Manager 管理运行实例，Broker
 管理动作准入和回执。AI Core 可以根据自发目标请求生成、调用、启动、停止、
-替换或回滚 App；是否允许自动 trial/晋升由当前 profile 和独立验证策略
-裁决。模型不直接修改 active bytes。共享类型、接口原型及首批方案见
+替换或回滚普通 App。是否允许自动 trial/晋升由当前 profile 和独立验证策略
+裁决。[受保护系统 App 的维护](lld/app-manager.md#protected-system-app)需要独立授权，
+实验自动晋升不能替换它。模型不直接修改 active bytes。共享类型、接口原型及首批方案见
 [App Manager LLD](lld/app-manager.md)。
+
+取消一次 Operation 不授予停止常驻 App 的权限。即使后端不支持协作取消，
+也只有符合[实例停止策略](lld/app-manager.md#13-停止取消与未知)且另获 Broker
+授权，才能停止实例。Windows 在 AIC-8 按同一[运行时接口](lld/app-manager.md#6-平台兼容层)对拍。
 
 ## 10. 身份、能力与信任
 
@@ -708,7 +745,7 @@ evidence: version/digest/measurement/attestation
 4. 控制核只暴露受限验签/签名请求；
 5. 更新、构建、复制和配对均可追溯。
 
-## 11. ActionRequest 与自动化级别
+## 11. ActionRequest 与动作类别
 
 ```text
 ActionRequest
@@ -736,22 +773,28 @@ ActionReceipt
 `retryable` 由 `idempotent`、Adapter 合同、已知提交点和恢复策略共同决定，
 不能从 `effect=UNKNOWN` 自动推导。
 
-| 级别 | 允许动作 | 示例 |
-| --- | --- | --- |
-| L0 Observe | 只读 | 状态、列表、诊断 |
-| L1 Workspace | 隔离工作区计算 | 编辑、编译、仿真、CAD |
-| L2 Managed System | 软件生命周期 | App、配置、更新 |
-| L3 Device I/O | 有界设备动作 | GPIO、相机、音频、受限执行器 |
-| L4 Physical Process | 工艺/试验 | 烧录、装配工具、供电/复位 |
-| L5 Replication | 生产并启用新设备 | 造板、组装、身份注入、复制 |
+[动作类别](terminology.md#term-action-level)使用 [`ActionRequestV1`](lld/action-broker.md#4-公共与扩展数据类型)
+的 `level` 名称，不随提案来自快环还是慢环而改变。策略另按具体目标、参数和效果类别计算
+[风险分组](terminology.md#term-risk-class)（`risk_class`）。两者都不授予执行权。
 
-以上 Action 级别与认知栈层号是两套独立编号。Production Profile 中，
-Action L0–L3 可在长期策略内自动化；L4–L5 需要独立工作单和具体授权。
-[Experiment Profile](terminology.md#term-experiment-profile) 中，L4/L5 仍必须有已批准的实验
-[permit envelope](terminology.md#term-permit-envelope)、专用
-区域、急停、数量/能量预算和独立停止面，但包络生效期间可由 AI Core
-自发选择并逐次执行，无须 Owner 为每次 Action 下命令或确认。profile 或
-permit 过期时，所有新动作立即拒绝。
+| 动作类别（`level`） | 管理边界 | 示例 |
+| --- | --- | --- |
+| `OBSERVE` | 只读观察 | 状态、列表、诊断 |
+| `WORKSPACE` | 隔离工作区计算 | 编辑、编译、仿真、CAD |
+| `MANAGED_SYSTEM` | 受管软件生命周期 | App、配置、更新 |
+| `DEVICE_IO` | 有界设备 I/O | GPIO、相机、音频、受限执行器 |
+| `PHYSICAL_PROCESS` | 物理工艺与试验 | 烧录、装配工具、供电/复位 |
+| `REPLICATION` | 复制并启用新设备 | 造板、组装、身份注入、复制 |
+
+在 Production Profile 中，`OBSERVE`、`WORKSPACE`、`MANAGED_SYSTEM` 和
+`DEVICE_IO` 可在长期策略内自动化。`PHYSICAL_PROCESS` 和 `REPLICATION`
+需要独立工作单和具体授权。
+
+在 [Experiment Profile](terminology.md#term-experiment-profile) 中，`PHYSICAL_PROCESS`
+和 `REPLICATION` 仍必须有已批准的实验 [permit envelope](terminology.md#term-permit-envelope)、
+专用区域、急停、数量/能量预算和独立停止面。在该许可范围和有效期内，AI Core
+可自发选择并逐次执行动作，无须 Owner 逐次下命令或确认。profile 或 permit
+过期时，立即拒绝所有新动作。
 
 ## 12. 存储、记忆与审计
 
@@ -841,7 +884,7 @@ Telemetry 可以 best effort；控制动作和 Receipt 必须有幂等键、可�
 - stdout/stderr/exit/timeout；
 - CPU/内存/进程树/网络/文件限制；
 - 全量参数、结果摘要和审计；
-- 取消时终止完整子进程树。
+- 取消独占命令时，阻止新提交并终止该命令的完整子进程树。
 
 删除、提权、凭据、签名、部署、硬件和制造属于高风险级，不进入默认 shell
 capability。
@@ -939,6 +982,8 @@ Zephyr 不运行完整 Factory，只可请求远端 ProgrammingAdapter 生成候
 | E5 Bounded Replication | 复制有限数量的验证设备 | 独立 permit |
 | E6 Long-term Embodiment | 自维护、自扩展制造闭环 | 新独立安全/治理评审 |
 
+## 18. 制造与复制的约束
+
 E3–E5 在 Experiment Profile 中可以由 AI Core 自发选择，无须逐次 Owner
 命令；Production Profile 仍要求相应工作单、operator 或独立治理批准。
 E5/E6 是长期目标，不是本轮实现。复制必须：
@@ -1034,6 +1079,9 @@ Common 只冻结结果码及基础表示，Action Broker 冻结 Receipt 的领�
 DeviceDescriptor、CapabilityManifest、身份与执行约束。本阶段不接入生产
 Broker、OS 执行器或硬件；不兼容旧包或旧 ABI。
 
+宿主按 [Broker 的取消验收用例](lld/action-broker.md#121-aic-1-取消迁移的宿主用例)核对两条取消迁移。
+尤其要覆盖已进入 `RUNNING`、尚未实际提交的请求，区分取消与派发失败。
+
 ### AIC-2 Cognitive/Sensorimotor 数据合同
 
 SensorSample、StateEstimate、Prediction/Error/Feedback、CognitiveFrame、
@@ -1051,7 +1099,7 @@ Linux/Zephyr 平台细节分别见
 [Linux LLD](lld/linux.md) 与 [Zephyr LLD](lld/zephyr.md)。
 
 2026-12-03 确认首批参考平台：Linux 仍使用 RK3576 ARM64 开发板；Zephyr 改用
-[ESP32-S31 开发板](lld/zephyr.md#13-负向测试与验收指标)作为开发和真机验收基线，
+[ESP32-S31 开发板](lld/zephyr.md#12-负向测试与验收指标)作为开发和真机验收基线，
 ESP32-P4 不再纳入本轮开发与验证。
 
 | 平台 | 首批运行时 | 验收范围 |
@@ -1079,7 +1127,7 @@ Lua 另记宿主 C 调用的停止表现。复位阈值见 §25，不与物理�
 Zephyr 使用受控远端调用的有限协调器，Linux/Windows 可本地或远端运行。
 Slow Loop 可以按自发目标请求模型生成候选。模型调用本身和选用方案后
 产生的受控动作分别由 Broker 裁决，调用成功不代表采纳方案。
-按 [AI Core 验收](lld/ai-core.md#19-验收)替换规则、有状态异步和故障
+按 [AI Core 验收](lld/ai-core.md#18-验收)替换规则、有状态异步和故障
 三种实现，验证候选推演隔离、换版与影子评估。算法输出可以不同，采集端、
 价值评估消费者和 Broker 合同不得因替换而改写。
 先在隔离实验 workspace 验证，不写 Safety 策略或授权规则；断连时固定功能
@@ -1089,7 +1137,7 @@ Slow Loop 可以按自发目标请求模型生成候选。模型调用本身和�
 
 验证分层记忆、世界模型、巩固和删除传播。用规则与获准经历回放检查
 内感受如何产生冲动、目标如何取舍、学习反馈如何归因。情感关闭或损坏
-时，Fast Loop 与独立 L0 Safety 仍工作。不要求在线训练或特定模型。
+时，快环与独立保护仍工作。不要求在线训练或特定模型。
 
 ### AIC-6 App 与存储统一
 
@@ -1165,8 +1213,8 @@ AI Core 自发实验；Production Profile 保持具体工单和独立审批。
 - 无 shell/任意文件；
 - WAMR/Lua 停止、配额和恢复；
 - 远端模型调用可取消、限流、验证 data class，断网不阻塞固定功能；
-- 模型生成 Lua candidate 只能 shadow/trial/cold-switch，无法 patch active
-  instance/host/L0；
+- 模型生成 Lua candidate 只能 shadow/trial/cold-switch，无法修改运行中的
+  实例、宿主或独立保护与底层控制；
 - 网络、模型、存储失效或 Experiment Profile 撤销时明确降级。
 
 ### Memory/Affect
@@ -1178,6 +1226,9 @@ AI Core 自发实验；Production Profile 保持具体工单和独立审批。
 - model text 不能直接写 Affect、semantic truth 或 approval。
 - 对照持续负担与已恢复两组经历，检查恢复目标、计划变更和承诺处置。
   对照有效练习、纯噪声和休息，检查探索动机与实际进展是否分开记录。
+- [痛觉有效性对照](lld/affect.md#pain-evaluation)分别考察即时避险和从经历
+  提前规避的能力。独立保护始终生效，按身体实际状态和正常活动评价，
+  不以痛觉读数降低或接受更多请求为成功。
 
 ### Zenoh
 
@@ -1196,6 +1247,20 @@ AI Core 自发实验；Production Profile 保持具体工单和独立审批。
 - Experiment permit envelope 可允许无人逐次确认，但不能越设备、区域、
   能量/数量/时间或 Production Profile。
 
+## 23. 跨平台取消与恢复验收
+
+AIC-3 在 Linux 和 Zephyr 上核对下列场景，AIC-8 用 Windows 后端复用同一组
+用例。各平台分别提供停止和清理证据，不以进程或虚拟机退出推断外部效果。
+
+| 场景 | 预期 |
+| --- | --- |
+| 取消常驻 App 已接手的一次调用 | 协作取消成功后，实例仍能发布 `status`。不支持协作取消且只有取消权限时，拒绝请求，不停止实例 |
+| 最后一个执行槽的工作超时，清理尚未确认 | 回执可以按合同结算。重启后该槽仍不可用，核实清理后只归还一次 |
+| 回执账本冲突或终态写入失败 | 关闭新增有副作用请求的准入，保留对账责任。不得推断终态、通知未持久化的终态或自动重放效果未知的非幂等动作 |
+
+具体断言见 [Broker 验收](lld/action-broker.md#12-验收指标)和
+[App Manager 验收](lld/app-manager.md#16-验收与负测)。
+
 ## 24. 提案不变量
 
 - AI Core 是软件行为的唯一高层编排面；
@@ -1213,7 +1278,7 @@ AI Core 自发实验；Production Profile 保持具体工单和独立审批。
 - 物理效果由独立回读/安全控制器确认；
 - 复制必须身份唯一、数量有限、可撤销和可停止。
 - Experiment Profile 的宽权限不能泄漏到 Production Profile；
-- 模型生成 App 不得直接 patch active instance、host、L0 或 Safety；
+- 模型生成 App 不得直接修改运行中的实例、宿主、独立保护与底层控制或 Safety；
 - 实验网段开放不等于可读取任意数据或越过 egress/data-class policy。
 
 签名不保证良善，模型可能受注入，Factory 可产生恶意候选，物理试用可能
@@ -1229,7 +1294,7 @@ AI Core 自发实验；Production Profile 保持具体工单和独立审批。
 
 | 议题 | 已确认方案 |
 | --- | --- |
-| App 清单、发现与调用 | 稳定操作 ID；版本与 schema 精确匹配；调用绑定包摘要和实例代际；操作说明必填、上限 256 个 UTF-8 字节；分页限制条数和总字节。共用 C 源级模型与 `AppRuntimeOps`，Linux 用私有 `SOCK_SEQPACKET` 与有界 CBOR，Zephyr 使用各运行时的宿主绑定。[App Manager](lld/app-manager.md#19-首批设计结论与依据) |
+| App 清单、发现与调用 | 稳定操作 ID；版本与 schema 精确匹配；调用绑定包摘要和实例代际；操作说明必填、上限 256 个 UTF-8 字节；分页限制条数和总字节。共用 C 源级模型与 `AppRuntimeOps`，Linux 用私有 `SOCK_SEQPACKET` 与有界 CBOR，Zephyr 使用各运行时的宿主绑定。[App Manager](lld/app-manager.md#18-首批设计结论与依据) |
 | 生命周期与调度 | 预启动一个实例、每实例单个在途调用、异步执行；停止、取消、撤销和 I/O 子请求独立推进；切换版本先确认旧实例停止并清理，再启动新代际。 |
 | 身份、授权与回执 | App Manager 管目录与实例，平台发布资源及约束，Broker 分层判权；有副作用的动作 `ACCEPTED`、`RUNNING` 和终态先持久化再对外确认、交付或通知；未知效果对账、不盲重放，迟到证据不改旧终态。[Action Broker](lld/action-broker.md#61-aic-3-持久化与调度边界) |
 | I/O 反馈与快环输入 | 模块化采集、分流与读回；关键输入和回执不依赖注意力。首批采用规则，在这条反馈链路中仅允许替换普通观测的注意力选择与排序。[Sensorimotor](lld/sensorimotor.md#51-模块化反馈与注意力) |
@@ -1331,7 +1396,7 @@ AI Core 自发实验；Production Profile 保持具体工单和独立审批。
 | [V-JEPA 2-AC](https://arxiv.org/html/2506.09985v1#S3.SS2)、[有状态推理序列](https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/user_guide/model_execution.html) | 前者用候选动作推演未来，后者说明推理历史可跨调用保留。本项目要求[隔离各候选的起点](lld/sensorimotor.md#81-预测角色与用途) | 序列标识不保证隔离，表征预测不证明本机能测力 |
 | [ROS 2 轨迹接口](https://docs.ros.org/en/ros2_packages/rolling/api/control_msgs/action/FollowJointTrajectory.html)、[MoveIt 2 执行管理](https://moveit.picknik.ai/main/api/html/classtrajectory__execution__manager_1_1TrajectoryExecutionManager.html) | 区分目标容差、实际反馈和偏差，执行前核对起点。本项目另规定依据失效后的步骤复核 | 不套用默认容差，不把排队或预测当成执行 |
 | [SageMaker 影子测试](https://docs.aws.amazon.com/sagemaker/latest/dg/shadow-tests-create.html)、[Google SRE 流量复制](https://sre.google/workbook/canarying-releases/) | 复制输入、隔离正式响应。共享缓存仍可相互影响，故本项目还要[隔离派生结果与可变状态](lld/ai-core.md#132-结果接纳状态与替换) | 不要求云服务，影子对照不代替真实试用与独立批准 |
-| [Reactive Diffusion Policy](https://arxiv.org/abs/2503.02881)、[Real-Time Chunking](https://arxiv.org/abs/2506.07339) | 触觉响应与慢策略分开；预测长度和执行长度不同 | 论文策略频率不等于 L0 实时保证，平滑动作不等于安全 |
+| [Reactive Diffusion Policy](https://arxiv.org/abs/2503.02881)、[Real-Time Chunking](https://arxiv.org/abs/2506.07339) | 触觉响应与慢策略分开；预测长度和执行长度不同 | 论文策略频率不等于独立保护与底层控制的实时保证，平滑动作不等于安全 |
 | [TouchWAM](https://arxiv.org/abs/2612.09653)、[N0-TWAM](https://arxiv.org/abs/2607.23783) | 联合预测接触与动作可实现多个角色 | 预印本和特定本体结果；非首版依赖，估计触觉不是实测 |
 | [openpi](https://github.com/Physical-Intelligence/openpi)、[GR00T 本体适配](https://github.com/NVIDIA/Isaac-GR00T/blob/main/getting_started/finetune_new_embodiment.md)、[Cosmos API](https://docs.nvidia.com/nim/cosmos/latest/api-reference.html) | 输入变换、动作表示、设备适配与模型后端分别绑定 | 张量维度/返回类型随模型变化；不直接作为 Entelea 线协议 |
 | [ros2_control](https://control.ros.org/jazzy/doc/ros2_control/doc/index.html) | 硬件/控制器端口、不同更新率与假后端验证 | 不引入整个 ROS；mock 镜像状态不能当独立物理回读 |
@@ -1379,6 +1444,9 @@ AIC-3 先验证共享逻辑合同与假后端，再实现各平台绑定。真�
 | Affect/Drive LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及 Receipt 的 `state`、`result`、`effect` 表达；未改变 Affect 的调制、安全或授权边界 |
 | Zephyr LLD 术语与文档口径 | 已获所有者批准 | 只调整术语、链接、规范性用词及 Receipt 的 `state`、`result`、`effect` 表达；未改变 AIC-3 平台或运行时决策 |
 | 开发目录与代码风格 | 规范已记录 | SDK、构建配置与自动检查随首次使用的批次交付 |
+| 控制时钟、动作类别与取消回执 | 已获所有者批准；未实现 | 按名称区分控制时钟和动作类别，保留 Core-Lite 分级。统一引用 Broker V1 取消迁移，补充 AIC-1 宿主验收要求 |
+| 执行异常与章节引用 | 已获所有者批准；未实现 | 统一运行时入口、取消与停止、执行额度、账本恢复及慢环降级，校正章节编号和引用。Action/Receipt V1 与实施顺序不变 |
+| 合作意愿、自我保护与自动行为 | 已获所有者批准；未实现 | 明确交互学习与痛觉对照，区分固定功能、系统 App 和可撤销的行为映射。沿用五个平面、五种时钟和现有实施顺序 |
 | AIC-1 公共控制合同 | 未开始 | Common 结果与 Broker 状态合同已文档化，待所有者确认首批实现范围 |
 | AIC-2 认知与感知合同 | 未开始 | 先做宿主数据合同和负测 |
 | AIC-3 App 与 I/O 闭环 | 未开始 | 设计已确认；Linux 和 Zephyr 三条路径均须重新实现和验证 |

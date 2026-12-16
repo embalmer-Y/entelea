@@ -70,6 +70,8 @@ capability 或 [permit](../terminology.md#term-permit)。
 展示顺序；不得延长确认时效。自动 promote 只允许
 [Experiment Profile](../terminology.md#term-experiment-profile) 的
 预先批准 policy 直接满足 authorization 条件，不得把它当作 attention 权限。
+这项自动策略不适用于[受保护系统 App](../terminology.md#term-protected-system-app)，
+即个体不能自行替换的系统应用。
 
 ## 3. 数据模型
 
@@ -258,7 +260,8 @@ plan -> expected compatibility window -> trial observations
 
 模型不得把 Prediction 改写为 `VERIFIED`、`PROMOTED` 或稳定资格，不能读取
 Owner/Experiment authorization Secret，也不能依据 Affect Tag 改变 capability、permit、
-approval level 或 budget。Episodic/Procedural Memory 只可保存经过 consent 的
+approval level 或 budget。Episodic Memory 和[程序记忆](../terminology.md#term-procedural-memory)
+（可复用步骤及其条件）只可保存经过 consent 的
 更新摘要和已去敏的
 [evidence](../terminology.md#term-evidence) reference。
 
@@ -350,8 +353,15 @@ Safety 状态。已运行功能是否继续由其既有资格有效期和安全�
   migration policy 共享。
 - Package manifest 或 verified digest 不授予 capability；stable 资格也不
   替代本次 Action Broker 判权。
+- 按[保护策略](app-manager.md#protected-system-app)核对实际目标、槽位和
+  绑定的依赖。受保护系统 App 的变更必须有独立维护授权，绑定设备、
+  目标身份、操作范围和版本摘要。不得靠改包名、替换依赖或回滚旧槽位
+  绕过检查。撤销仍即时生效，恢复时不得仅凭旧版本曾获准就重新启用。
+- [行为映射](../terminology.md#term-behavior-mapping)是按情境提出动作的规则。
+  交付其中的规则或模型时，按 [§9.1](#model-upgrade) 绑定适用条件与
+  依赖版本。程序记忆里的成功经历不能代替试用资格或批准记录。
 
-## 12. 负向测试
+## 11. 负向测试
 
 负向测试至少验证：
 
@@ -366,11 +376,13 @@ Safety 状态。已运行功能是否继续由其既有资格有效期和安全�
 - cancel 后继续写 chunk、切 slot、启动 App，或自动重试
   `effect=UNKNOWN` 的非幂等 Action；
 - peer 声明 verified 的 package 未在本机重验即被受理；
+- 普通实验 App 满足自动晋升条件，改为覆盖受保护系统 App、替换其绑定
+  依赖或回滚到已撤销版本时必须拒绝。原槽位不得因拒绝而切换；
 - recovery domain `UNKNOWN` 被误写为 Receipt `state=UNKNOWN`；
 - `TrialRecord.state=CONFIRMED` 被误投影为 Receipt
   `effect=CONFIRMED`。
 
-## 13. 验收指标
+## 12. 验收指标
 
 - active/stable 变化必须可由本设备计算 digest、signature result、
   approval reference 和相关 Receipt 重建。
@@ -384,7 +396,7 @@ Safety 状态。已运行功能是否继续由其既有资格有效期和安全�
 - 吞吐、confirmation timeout 和存储寿命阈值必须按目标产品、负载和测量
   方法确认；本文不预设数值。
 
-## 14. 未决项
+## 13. 未决项
 
 1. Full profile candidate/stable 多槽布局与文件系统原子语义。
 2. 跨重启 trial state、数据迁移和用户可见 rollback UX。
@@ -394,7 +406,7 @@ Safety 状态。已运行功能是否继续由其既有资格有效期和安全�
 5. stable capability/budget 与 package signature 的长期绑定方案。
 6. 真实擦写、掉电、满盘和远程下载的平台阈值。
 
-## 15. 开发进度
+## 14. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
@@ -402,5 +414,7 @@ Safety 状态。已运行功能是否继续由其既有资格有效期和安全�
 | LLD | 设计基线已保留 |
 | 模型兼容集合、验证与回滚 | 已获所有者批准；未实现 |
 | Experiment 自动试用、晋升与生产隔离 | 已获所有者批准；未实现 |
+| 章节编号 | 已获所有者批准；运行语义未改变 |
+| 受保护系统 App 更新与技能版本资格 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

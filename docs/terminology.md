@@ -69,6 +69,7 @@ ABI 或平台假设。Entelea 的跨平台领域术语仍由相应 LLD 独立定
 | <a id="term-common"></a>**Common** | 跨模块复用的最小基础类型和表示规则，包括结果码、标识、时间、digest、schema 和缓冲所有权。Common 不承载模块权限或领域状态机。 | 由 [Common LLD](lld/common.md) 拥有；中文说明可写“公共基础合同”，不得写成运行时服务或第六平面。 |
 | <a id="term-semantic-owner"></a>**semantic owner** | 对一个运行事实拥有唯一权威定义、合法值和变更规则的模块。其他模块只能持有副本、投影、校验或引用该事实。 | 中文写“语义所有者”；不得理解为数据文件的文件系统 owner。 |
 | <a id="term-plane"></a>**plane** | 一组稳定职责和禁止依赖组成的架构平面。plane 描述责任边界，不表示进程、线程、地址空间或部署节点。 | 规范平面名为 AI、Control、System Services、Platform、Safety；中文首次出现须注明所属责任。 |
+| <a id="term-control-clock"></a>**控制时钟** | 按工作节奏区分独立保护与底层控制、快环、慢环、记忆巩固和能力发展。职责见 [HLD §5.1](hld.md#51-五种控制时钟)。 | 按名称引用，不用层号。不表示先后顺序、动作权限或时间戳的时钟域。 |
 | <a id="term-hld"></a>**HLD / High-Level Design** | 系统级架构、平台边界、实施顺序和总进度的权威设计文档。 | HLD 不重复模块字段、线协议或函数布局；这些由所属 LLD 定义。 |
 | <a id="term-lld"></a>**LLD / Low-Level Design** | 单个模块或平台端口的责任、类型、状态、接口、失败语义和开发进度的详细设计。 | LLD 不得重定义 HLD 已分配的语义所有权或实施顺序。 |
 | <a id="term-aic"></a>**AIC / Architecture Increment** | Entelea 按独立合同、测试和所有者评审组织的架构实施批次。 | AIC 表示计划批次，不表示 API 版本或产品发布版本。 |
@@ -98,7 +99,7 @@ ABI 或平台假设。Entelea 的跨平台领域术语仍由相应 LLD 独立定
 | <a id="term-permit-envelope"></a>**permit envelope** | 在 Experiment Profile 内对一组设备、区域、工艺、数量/能量/时间上限和停止条件预先批准的动态 Action 容器。 | envelope 不是无限 permit；每个子 Action 仍由 Broker 计算具体 scope/expiry 并记录 Receipt，过期或越界立即拒绝。 |
 | <a id="term-approval-reference"></a>**approval reference** | 对已完成、已签名或受信任确认过程的不可伪造引用，绑定批准范围和参数摘要。 | 文本“用户同意”不是 approval reference；不得把日志记录当作批准。 |
 | <a id="term-budget"></a>**budget** | 动作可预留并结算的 CPU、内存、进程、网络、模型、输出或物理额度上限。 | 预算不得在超限后按“尽力执行”；来源和释放边界由所属模块定义。 |
-| <a id="term-action-level"></a>**action level** | 按风险和管理边界划分的动作类别，例如 `OBSERVE` 至 `REPLICATION`。 | 名称只标明类别；AIC-1 仍须冻结 level 数值与每类准入映射。 |
+| <a id="term-action-level"></a>**action level** | 按风险和管理边界划分的动作类别。`level` 使用 [`ActionRequestV1` 的类别名](lld/action-broker.md#4-公共与扩展数据类型)，例如 `DEVICE_IO`。 | 不用层号或控制时钟代称。类别不授予权限，也不等于 `risk_class`。AIC-1 仍须冻结 `level` 的数值与每类准入映射。 |
 | <a id="term-risk-class"></a>**risk class** | policy 针对具体 Action 目标、参数和 effect class 计算的风险分组。 | 不替代 action level，也不自行生成 permit；具体值和映射仍由 Action Broker 冻结。 |
 
 ### 4.3 Common 数据与编码
@@ -142,10 +143,10 @@ ABI 或平台假设。Entelea 的跨平台领域术语仍由相应 LLD 独立定
 | <a id="term-receipt"></a>**Receipt / `ActionReceiptV1`** | Action Broker 为已受理 Action 保存的状态、结果和已知效果证据摘要。 | Receipt 不是网络 ACK、日志记录或最终物理真相。 |
 | <a id="term-receipt-state"></a>**Receipt `state`** | Receipt 在 V1 状态机中的生命周期位置：`ACCEPTED`、`RUNNING`、`SUCCEEDED`、`FAILED`、`CANCELLED`。 | 不包含 `PENDING`、`UNKNOWN` 或普通业务进度。 |
 | <a id="term-receipt-result"></a>**Receipt `result`** | Receipt 对 Action 终局或当前处理状态使用的 `entelea_result_t`。 | `result` 不是 `state`；查询 API 成功也不表示 Action 成功。 |
-| <a id="term-receipt-effect"></a>**Receipt `effect`** | 对受控动作已知外部效果的证据结论：`NONE`、`CONFIRMED`、`UNKNOWN`。 | `effect=UNKNOWN` 表示证据不足，不表示“可能成功”或允许重试。 |
+| <a id="term-receipt-effect"></a>**Receipt `effect`** | 回执按[状态机](lld/action-broker.md#6-receipt-状态机)记录的外部效果：`NONE`、`CONFIRMED`、`UNKNOWN`。 | `UNKNOWN` 表示回执不对效果作结论，不只用于证据不足的情况。从 `RUNNING` 取消时固定使用该值，不能据此推断成功或允许重试。 |
 | <a id="term-pending"></a>**`PENDING`** | 非终态 Receipt 使用的 `result`，表示 Action 尚未获得终态。 | 不是 Receipt `state`，也不证明请求已送达 Adapter。 |
 | <a id="term-terminal-state"></a>**terminal state** | V1 中不可再迁移的 `SUCCEEDED`、`FAILED` 或 `CANCELLED`。 | 终态不可变；后到达的证据作为关联记录追加。 |
-| <a id="term-cancelled"></a>**`CANCELLED` / `ENTELEA_E_CANCELLED`** | Action 已按取消结算。`effect` 决定是否已知没有外部效果或效果不明。 | 不是成功、未执行证明或回滚证明。 |
+| <a id="term-cancelled"></a>**`CANCELLED` / `ENTELEA_E_CANCELLED`** | 原动作已按取消结算。V1 按[迁移前的回执状态](lld/action-broker.md#6-receipt-状态机)确定取消的 `effect`。 | 发出取消请求不等于取消已生效。取消本身不证明未执行或已回滚。 |
 | <a id="term-source"></a>**Receipt `source`** | 对 Receipt 更新来源的归属元组，V1 文本形态为 `source-id + kind`。它不授予权限。 | 精确 ID 命名域、`kind` 枚举和序列化仍是 Action Broker 未决合同；不得据此自行扩展。 |
 | <a id="term-source-kind"></a>**Receipt `kind`** | Receipt `source` 元组中区分来源类型的标识。 | V1 的允许值、稳定数值和注册规则尚未冻结，不得复用请求类型或平台枚举。 |
 | <a id="term-submission-point"></a>**submission point** | 请求已经越过 Adapter/网关边界并可能产生外部效果的可证实点。 | `ACCEPTED` 和 `RUNNING` 本身不证明已跨越提交点。 |
@@ -225,7 +226,7 @@ ABI 或平台假设。Entelea 的跨平台领域术语仍由相应 LLD 独立定
 上述认知概念可用表中中文名。冲动、承诺、价值评估、学习反馈与学习进展
 均为领域语义，不新增 API 标识或协议枚举。交换或保存时按所属模块的版本
 合同校验。未知必需语义必须拒绝，缺失值不得补成零。正常与异常用例见
-[AI Core 验收](lld/ai-core.md#19-验收)和[感受负测](lld/affect.md#15-负向测试)。
+[AI Core 验收](lld/ai-core.md#18-验收)和[感受负测](lld/affect.md#14-负向测试)。
 
 ### 4.8 模块升级术语
 
@@ -249,6 +250,22 @@ ABI 或平台假设。Entelea 的跨平台领域术语仍由相应 LLD 独立定
 [AI Core](lld/ai-core.md#131-计算角色与后端)、
 [Sensorimotor](lld/sensorimotor.md#52-消费者输入合同)；
 兼容集合及混搭/回滚负测归 [Update/Delivery](lld/update-delivery.md#model-upgrade)。
+
+### 4.9 固定功能与自动化技能
+
+| 术语 | 规范定义 | 所有权与限制 |
+| --- | --- | --- |
+| <a id="term-autonomic-maintenance"></a>**autonomic maintenance** | 自主维持，按设备合同持续调节运行所必需的状态。 | [安全与身份](lld/safety-identity.md#fixed-control)约束，平台执行。不同于可暂缓的维护目标或巡检。 |
+| <a id="term-fixed-reflex"></a>**fixed reflex** | 固定反射，由指定输入触发、在既定范围内完成的底层局部响应。 | [安全与身份](lld/safety-identity.md#fixed-control)约束，平台执行。快环技能不能因响应很快就成为固定反射。 |
+| <a id="term-protected-system-app"></a>**protected system App** | 受保护系统 App，独立部署策略限制个体停用或更换的受管软件单元。 | [App Manager](lld/app-manager.md#protected-system-app)管理实例。不是特权主体，不能替代底层保护。 |
+| <a id="term-behavior-mapping"></a>**behavior mapping** | 行为映射，在指定情境与触发条件下提出动作的版本化规则。获准启用的习得映射可供快环复用为自动化技能。 | [AI Core](lld/ai-core.md#behavior-mapping)负责匹配和选择。映射不等于 App，也不是执行许可。 |
+| <a id="term-procedural-memory"></a>**Procedural Memory** | 程序记忆，保存可复用步骤、条件和版本依据的记忆域。 | [存储与记忆](lld/storage-memory.md#8-procedural-memory)管理记录。保存步骤不能使映射生效。 |
+
+以上使用表列英文或中文名，不以“本能”或“固定 App”混称。它们是设计
+概念，不新增 API、协议字段或状态值。使用时按所属合同核对版本，未知
+必需语义不得启用。正常与失败用例见[固定功能](lld/safety-identity.md#12-负向测试)、
+[受保护系统 App](lld/app-manager.md#16-验收与负测)、[行为映射](lld/ai-core.md#18-验收)
+和[程序记忆](lld/storage-memory.md#20-验收与负向测试)。
 
 ## 5. 禁用或受控写法
 

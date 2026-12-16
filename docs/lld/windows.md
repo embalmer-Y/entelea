@@ -153,9 +153,18 @@ Windows Service 是平台服务，不是模型可用 Tool。
 [`capability`](../terminology.md#term-capability)。manifest 声明不授予这些
 能力。
 
-[App Manager](app-manager.md) 继续拥有 Process、Service 和 Container 的
-App lifecycle；Windows `AppHost` 只提供 `prepare/start/query/cancel/stop`
-和 cleanup evidence。Service failure 不得仅因进程仍存在而被标为 healthy。
+[App Manager](app-manager.md) 管理进程、服务和容器中的 App 实例。
+Windows `AppHost` 实现[公共运行时接口](app-manager.md#6-平台兼容层)
+`AppRuntimeOps` 的全部必选入口：
+
+- `prepare` 预留实例记录，`start` 启动实例，`submit` 提交单次 Operation，
+  `stop` 请求停止实例。
+- `query` 查询实例状态和清理证据，`query_request` 按请求 ID 查询单次
+  调用的提交证据与结果。进程存活不能证明服务健康。
+- `ack_request` 在结果确认消费后释放结果槽。`release` 按公共清理条件
+  回收后端记录，两者均不能替代停止证据。
+
+只有 `features` 声明支持单次协作取消时，才必须提供 `cancel`。
 
 ## 8. 网络、模型与 Zenoh
 
@@ -165,9 +174,10 @@ App lifecycle；Windows `AppHost` 只提供 `prepare/start/query/cancel/stop`
 - cloud model/egress 只能使用 SecretBroker 打开的受限 outbound channel。
 - AppContainer network capability 或 broker proxy 必须对生产 endpoint 做
   allowlist。
-- 断链不得停止本地 [Safety Path](../terminology.md#term-safety-path) 或
-  固定功能；Slow Loop 必须显式标为
-  `DEGRADED` 或 `UNAVAILABLE`。
+- 断链不得停止本地 [Safety Path](../terminology.md#term-safety-path) 或固定功能。
+  平台报告失效的连接或后端，AI Core 按[实际依赖](ai-core.md#56-未知与降级)
+  将受影响的能力标为 `DEGRADED` 或 `UNAVAILABLE`。仅 Zenoh 断开时，不依赖
+  它的本地检索、规划和推理继续运行。
 
 Zenoh、model transport 或 proxy ACK 只证明传输事实，不代表本地 Action 已
 授权、提交或完成。
@@ -224,28 +234,41 @@ camera、mic、audio 或 file collection 不自动等于保存、上传或模型
 - Broker 必须为 Fast Loop、Slow Loop 和 maintenance 使用分离
   [budget](../terminology.md#term-budget)；attention metadata 不得抢占
   Safety Path。
-- async Command、Model 和 App job 必须持有
-  [deadline](../terminology.md#term-deadline) 和 Job handle。
-- cancel 必须先阻止新 child，验证 breakaway 未发生，再终止 Job tree。
+- 异步命令、模型和 App 工作必须绑定
+  [deadline](../terminology.md#term-deadline)（截止时间）。本地执行域由可信
+  宿主持有 Job 句柄。远端工作另按请求核对停止和用量，不能用本地 Job 代替。
+- 取消常驻 App 的一次调用时，按[单次取消与实例停止](app-manager.md#13-停止取消与未知)
+  处理。获准后关闭目标调用的提交入口，不得用终止 Job 代替协作取消。
+- 取消独占命令或工具，或另获授权停止整个实例时，先阻止该执行域创建新
+  子进程，核对进程归属和 breakaway，再按停止策略终止目标 Job 内的完整进程树。
+  未确认清理前不得报告停止成功。
 - stdout/stderr 达到上限时必须截断并记录，不得无限阻塞。
 - kill 完成只证明 Windows process 已消失，不证明文件、网络、外发或
   physical effect 未发生。
-- Service 重启只能从持久 Receipt、Job/process、Artifact 和 budget 实际状态
-  对账；Windows handle 不持久，不得从 handle number 恢复权限。
+- Service 重启先按 [Broker 恢复合同](action-broker.md#61-aic-3-持久化与调度边界)
+  核对持久回执，再核对 Job、进程、Artifact 和预算的实际状态。
+  Windows 句柄不持久，不得从句柄值恢复权限。
 
 ## 11. 失败/未知
 
+平台只返回错误和证据。受理前拒绝不创建回执。原回执仍为 `ACCEPTED` 时
+不得直接转为 `FAILED`。下表涉及回执迁移的处理以账本可信为前提。
+
 | 情况 | 语义 |
 | --- | --- |
-| token/Job/Sandbox 创建失败 | 只有独立证据证明进程尚未创建、请求未提交且无副作用时，Adapter 才可返回 `ENTELEA_E_NOT_SENT`；Broker 可写 `state=FAILED/result=ENTELEA_E_NOT_SENT/effect=NONE` |
-| process 已创建后返回不明 | Receipt `state=FAILED`、`result` 按实际错误、`effect=UNKNOWN`；按 Job 和副作用对账 |
-| child breakaway | Safety fault；撤销 quota；不得报告 stop success |
+| token/Job/Sandbox 创建失败 | 返回实际错误。后端已接手时，即使尚未创建进程也不得报 `ENTELEA_E_NOT_SENT` |
+| 派发时传输失败 | 只有原动作已进入 `RUNNING` 且独立证据证明请求未交给执行后端、未创建进程且无副作用时，Broker 才可按失败结算为 `FAILED / ENTELEA_E_NOT_SENT / NONE` |
+| 进程已创建但结果不明 | 先核对 Job 和外部效果。若从 `RUNNING` 按失败结算且效果不明，记 `FAILED`、实际错误码和 `effect=UNKNOWN` |
+| child breakaway | 报告 Safety 故障，立即阻止新增执行。保留清理责任和占用额度，不得报告停止成功 |
 | workspace reparse/ACL 变更 | 拒绝并按原授权重新验证 |
-| cloud/Zenoh/model 失败 | 只降级对应依赖，不升级为 Safety 故障 |
-| cancel 未停或 journal 不一致 | Receipt 可为 `state=CANCELLED` 或 `state=FAILED`，`effect=UNKNOWN`；runtime 保持 restricted，资源与清理责任不得提前释放 |
+| cloud/Zenoh/model 失败 | 按[网络与模型依赖](#8-网络模型与-zenoh)处理，不能仅凭断链判定 Safety 故障 |
+| 取消后未确认停止 | 限制相应执行域，继续对账。原动作按 Broker 合同结算，即使已有终态也不得提前归还[执行额度](action-broker.md#91-执行额度与清理) |
+| [账本](../terminology.md#term-receipt-ledger)冲突或写入失败 | 进入受限恢复，关闭新增有副作用请求的准入，保留资源和对账责任。不得推断终态或发布未持久化的结果 |
 
-`UNKNOWN` 只可表示 Receipt `effect` 的证据不足。process gone、timeout、
-cancel 或断链本身不能证明 Action 未提交。
+`UNKNOWN` 只用于 Receipt 的 `effect`。原动作从 `RUNNING` 取消时，
+即使 Adapter 能证明尚未创建进程或提交请求，也必须按 [Broker 状态机](action-broker.md#6-receipt-状态机)
+记录 `effect=UNKNOWN`。process gone、timeout、cancel 或断链本身不能证明
+Action 未提交。
 
 ## 12. 安全与能力边界
 
@@ -264,7 +287,7 @@ cancel 或断链本身不能证明 Action 未提交。
 - Windows platform adapter 不得因平台支持某 API 就授予 capability；只有
   Broker 本次授权交集有效。
 
-## 14. 负向测试与验收指标
+## 13. 负向测试与验收指标
 
 负向测试至少验证：
 
@@ -273,9 +296,18 @@ cancel 或断链本身不能证明 Action 未提交。
 - Job breakaway、child/grandchild、suspended process 和 kill-on-close 失效；
 - Service、Model 和 Tool 无法取得 SYSTEM、Administrator、token duplicate
   或 service handle 权限；
-- cancel 后 process tree 存活 child 数为 0；kill 或 network 失败时不得
-  提前释放 quota；
-- process gone、timeout 或 cancel 不被误判为 `effect=NONE` 或未提交；
+- 取消常驻 App 的一次调用不得终止实例 Job。后端已接手但不支持协作
+  取消，且调用方只有取消权限时，拒绝升级为实例停止；
+- 独占任务或另获准停止的实例，确认停止成功时存活子进程数为 0。注入
+  终止失败或远端失联，未确认清理的额度在重启后仍不可复用；
+- 在进程尚未创建时，对照未发出的派发失败与从 `RUNNING` 取消，核对
+  [Broker 的不同预期](action-broker.md#121-aic-1-取消迁移的宿主用例)。
+  再让后端先接手、后创建失败，不得返回 `ENTELEA_E_NOT_SENT`；
+- 注入相互冲突的账本记录和终态写入失败。不得降回 `ACCEPTED` 推断未交付，
+  也不得发布推测的终态。账本恢复后只按可信前态对账；
+- 分别断开 Zenoh、远端模型和全部获准的慢环后端。核对本地可用能力、
+  受影响的请求及[慢环降级条件](ai-core.md#56-未知与降级)；
+- 不得仅凭进程消失、超时或取消请求推断 `effect=NONE` 或未提交；
 - 非幂等 Action 在 `effect=UNKNOWN` 时自动重试次数为 0；
 - 与 Linux/Zephyr 对同一 Action 的 Receipt
   `state/result/effect` 和 cancel 语义对拍；
@@ -289,7 +321,7 @@ CPU、memory、process/PID、output 和 latency 阈值必须在目标 ARM64/x86
 环境定标，并由 [Owner](../terminology.md#term-owner) 确认后才能写入验收
 断言。宿主开发验证不代替目标 Windows 环境或生产隔离验收。
 
-## 15. 未决项
+## 14. 未决项
 
 1. Windows 版本、ARM64/x86 matrix、AppContainer/LPAC 与高风险 Sandbox 形态。
 2. Service、RPC、named-pipe identity、Zenoh/TLS/router 与 Broker IPC。
@@ -297,7 +329,7 @@ CPU、memory、process/PID、output 和 latency 阈值必须在目标 ARM64/x86
 4. Restricted Token/Service identity 的具体安装与 provisioning 流程。
 5. AIC-8 目标板、资源定标、停止时限、恢复验证和所有者验收条件。
 
-## 16. 开发进度
+## 15. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
@@ -305,5 +337,7 @@ CPU、memory、process/PID、output 和 latency 阈值必须在目标 ARM64/x86
 | LLD | 设计基线已保留 |
 | 计算后端与平台能力证据 | 已获所有者批准；未实现 |
 | 模型替换：Windows 闭环投影 | 已获所有者批准；未实现 |
+| 进程创建前的取消回执 | 已获所有者批准；未实现 |
+| AppHost 入口、取消、清理、恢复与断链 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

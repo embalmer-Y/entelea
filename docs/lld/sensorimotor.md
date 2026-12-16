@@ -153,17 +153,17 @@ raw -> validation -> timestamp -> calibration
 （AIC-3）链路；模块表示职责边界，不要求每一级各占一个进程或线程。
 
 ```text
-Safety input -> L0 Safety/Servo
+Safety input -> Safety/Servo
 Platform I/O -> source adapter -> normalized observation -> validation / routing
   validation / routing -> Action readback -> correlation/confirmation -> Broker Receipt + evidence
-  validation / routing -> control event -> bounded deterministic input -> L1 Fast Loop
+  validation / routing -> control event -> bounded deterministic input -> Fast Loop
   validation / routing -> telemetry    -> window/features -> Attention policy -> Workspace
 ```
 
 | 模块 | 输入与输出 |
 | --- | --- |
 | 平台采集 Adapter | 将 Linux/Zephyr 的 driver input 映射为共同 `SensorSample` 语义，保留来源、通道、时基、序号和 quality；不接受 App 自报的硬件来源。 |
-| 校验与确定性分流 | 校验来源、有效性和时效。按受信配置及通道角色分流，不依据模型分数或来宾声明决定类别。L0 的互锁和停止输入不经过该分流器，可旁路镜像至诊断。 |
+| 校验与确定性分流 | 校验来源、有效性和时效。按受信配置及通道角色分流，不依据模型分数或来宾声明决定类别。独立保护路径的互锁和停止输入不经过该分流器，可旁路镜像至诊断。 |
 | readback 关联与确认 | 以实际 submission evidence 为锚，把独立测量关联到请求、目标通道和观测窗口，校验来源及 freshness；向 Broker 提供确认依据，向 Observability 提供可追溯 evidence。 |
 | 控制输入 | 将经校验的状态和故障事件送给 Fast Loop 规则；可附带结果摘要供认知消费，但不能等待 [`AttentionItem`](../terminology.md#term-attention-item) 选中后才交付。 |
 | 特征窗口 | 对允许进入注意力的观测做有界采样、规整和特征提取；保留源样本引用以及窗口和特征版本。 |
@@ -430,7 +430,7 @@ MotorProgram
 可以在已批准程序和包络内闭环，不要求每个伺服采样都发起一次模型调用。
 若动作模式、限幅或设备状态不兼容，必须拒绝或走已批准停止路径。
 
-这里的段时序不是 AIC-3 的必需功能，也不将 L1 学习策略变成 L0 控制器。
+这里的段时序不是 AIC-3 的必需功能。快环中的学习策略不会因采用该时序而成为底层控制器。
 
 ## 10. Prediction 与闭环确认
 
@@ -451,6 +451,11 @@ MotorProgram
 
 AIC-3 的回读记录至少包含 I/O 子动作 ID、通道、来源代次、序号、单调时钟域、采样时间、值与质量。
 只有与实际提交关联、发生在提交之后且位于确认窗口内的独立测量，才可用于效果确认；来源和通道须匹配，质量须有效，数值须满足操作判据。不同或未知时基不能直接用于时间比较。同一条迟到回读可作为对账证据，不能重写终态。
+
+例如，确认杯子由托盘承重时，可以使用操作合同事先验证并认可的独立
+测量组合，不限定传感器必须安装在托盘上。多路数据若来自同一推断，
+不能因此视为独立证据。缺少必要测量时，报告缺口，不能用预测或 App
+自报替代确认。快环可以提议补充观察，不能据此认定可以松手。
 
 效果确认映射到 `ActionReceipt` 的
 [`effect`](../terminology.md#term-receipt-effect)，不是 Receipt `state`：
@@ -495,20 +500,27 @@ Affect/novelty 可以提高误差的 attention weight。误差本身不表示痛
 也不决定[学习反馈](../terminology.md#term-learning-feedback)的奖惩方向。
 Safety threshold 由独立 policy 控制。
 
-## 12. 时序与控制层级
+## 12. 控制时钟与职责
 
 ```text
-L0 Safety/Servo (outside AI Core): local closed-loop control and protection
-L1 Fast Loop: state estimation, bounded rules, action proposals
-L2 Slow Loop: planning and world-model analysis
-L3 Consolidation: observation and outcome records
-L4 Development: App versions and parameter candidates
+Safety/Servo (outside AI Core): local closed-loop control and protection
+Fast Loop: state estimation, bounded rules, action proposals
+Slow Loop: planning and world-model analysis
+Consolidation: observation and outcome records
+Development: App versions and parameter candidates
 ```
 
-层级与 [系统 HLD](../hld.md#51-五层控制时钟) 一致。L0 独立运行并保持对
-输出的最终裁决。上层可以提出 [Goal](../terminology.md#term-goal)、参数
-和 App 版本候选；候选按各自的
-验证与交付流程生效。
+[控制时钟](../terminology.md#term-control-clock)的职责见 [HLD §5.1](../hld.md#51-五种控制时钟)。
+独立保护与底层控制在 AI Core 之外运行，Safety Plane 对输出保留最终否决权。
+AI Core 可以提出 [Goal](../terminology.md#term-goal)、参数和 App 版本候选。
+候选按各自的验证与交付流程生效。
+
+按[设备固定功能合同](safety-identity.md#fixed-control)分流输入。底层的
+[固定反射](../terminology.md#term-fixed-reflex)由指定信号直接触发局部响应。
+记录其来源、触发时刻、实际输出与后续测量，供事后分析，不得归为快环
+选出的动作。快环使用的[行为映射](../terminology.md#term-behavior-mapping)
+按情境提出候选，只能消费经 §5.1 分流的合格输入。App 事件不能自行
+声明为底层触发信号，更新映射也不能改变通道职责。
 
 ## 13. 平台配置
 
@@ -573,6 +585,9 @@ sample id、clock quality 和签名。
 - 相关状态超出允许范围时阻止未提交的旧命令，容差内的无关采样不误撤；
 - cross-node frame mismatch；
 - Fast Loop 在 Slow Loop unavailable 时保持获准功能。
+- 在同一夹持场景中分别提供有效承重测量、合同认可的替代组合、仅有
+  滑动预测和已过期读数。只有前两种在满足其余条件时可确认支撑。
+  注入 App 同名事件，不得触发固定反射或充当真实回读。
 - AIC-3 使用同一组带来源与时基的 observation，对比规则策略、关闭
   Attention 和注入策略超时/无效输出。
   允许 Workspace 的候选顺序和数量变化；同一测试动作的关键控制事件、回读确认和终态仍应按各自合同交付。
@@ -582,7 +597,7 @@ sample id、clock quality 和签名。
 - 记录两个候选但只提交其中一个。仅用匹配实际命令的预测计算误差，
   另一候选保留为未执行的推演。若限幅使原预测失效，禁止用实际回读
   补造预测。无匹配预测时，核对独立回读仍可正常确认效果。
-- 固定输入与目标，按 [AI Core 的替换用例](ai-core.md#19-验收)切换预测器。
+- 固定输入与目标，按 [AI Core 的替换用例](ai-core.md#18-验收)切换预测器。
   可给出不同数值，但须匹配目标量、单位、时距和不确定性语义。注入
   非有限值、缺模态或超时，核对明确原因，分别验证可选缺失、合格基线
   和必需预测无基线时拒绝。拒绝同时给出引用和缺失原因或二者皆无的关联。
@@ -628,7 +643,7 @@ sample id、clock quality 和签名。
 1. 首期状态估计算法和 uncertainty representation。
 2. 各平台 SensorSample/command deadline 与 tolerance。
 3. raw media buffer 与 state summary 的边界。
-4. 哪些固定控制功能由独立 L0 运行，以及各自的输出范围。
+4. 按 §12 为各设备定标固定功能清单、触发信号、输出范围及失效响应时限。
 5. World Model 的最低可验证形态。
 6. 跨设备坐标、同步和 frame schema。
 7. AIC-3 按 §5.1、§10 实现分流与关联；确认窗口、各路容量和策略预算由实施配置和诊断数据定标。
@@ -642,5 +657,8 @@ sample id、clock quality 和签名。
 | 输入窗口、预测用途与动作段扩展 | 已获所有者批准；未实现 |
 | 普通感知竞争、JEPA 表征与动作条件预测 | 已获所有者批准；未实现 |
 | 模型替换：预测关联、分支隔离与误差判据 | 已获所有者批准；未实现 |
+| 控制时钟与反馈路径命名 | 已获所有者批准；未实现 |
+| AI Core 验收引用 | 已获所有者批准；运行语义未改变 |
+| 固定响应分流与支撑证据 | 已获所有者批准；未实现 |
 | 实现 | 未开始 |
 | 实现验证与验收 | 未开始 |

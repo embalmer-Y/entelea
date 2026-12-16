@@ -50,9 +50,12 @@ Update/Delivery，实例仍由 App Manager，权限仍由 Broker 判定。
 ## 2. App 的运行与接口
 
 App 是拥有 [identity](../terminology.md#term-identity)、依赖、资源和数据域的
-受管软件单元。它不等同于进程；同一
-App 可以由进程、Wasm、Lua 或其他运行时承载。它可以独立提供业务功能，并
-按需声明零个或多个 Operation。
+受管软件单元。它不等同于进程。同一 App 可以由进程、Wasm、Lua 或其他
+运行时承载。它可以独立提供业务功能，并按需声明零个或多个 Operation。
+
+例如，平台可将定期巡检指定为[受保护系统 App](../terminology.md#term-protected-system-app)，
+限制个体自行停用或替换它。巡检可以报告设备状况，不能承担必须在
+应用服务失效时仍然工作的[底层保护](safety-identity.md#fixed-control)。
 
 App 分别声明启动方式、Operation、事件和所需
 [host](../terminology.md#term-host) 接口。
@@ -267,7 +270,7 @@ digest、实例 generation 和 request ID 关联，任何一层都不得替代�
 | --- | --- | --- |
 | 包版本 | 暂存 → 验证 → 待确认 → trial → stable | Update/Delivery 处理拒绝、撤销、stable 选择和 rollback；App Manager 槽位不授予资格 |
 | 运行实例 | `APP_INSTANCE_STARTING → APP_INSTANCE_READY → APP_INSTANCE_STOPPING → APP_INSTANCE_STOPPED` | 停止/清理完成进入 `APP_INSTANCE_STOPPED`；启动或运行失败且清理完成进入 `APP_INSTANCE_FAILED`；存活或清理不明进入受限的 `APP_INSTANCE_UNKNOWN` |
-| 单次 Action | `ACCEPTED → RUNNING → SUCCEEDED / FAILED / CANCELLED` | 只使用 Action/Receipt 公共合同；`result` 和 `effect` 分开记录，证据不足时写 `effect=UNKNOWN` |
+| 单次 Action | `ACCEPTED → CANCELLED` 或 `ACCEPTED → RUNNING → SUCCEEDED / FAILED / CANCELLED` | 按 [Broker 状态机](action-broker.md#6-receipt-状态机)分开记录 `result` 和 `effect`，取消效果由原回执的前态决定 |
 
 实例启动必须先固定 Update/Delivery 已授予执行资格的版本，再预留实例槽和
 资源。创建运行环境后启动程序。Adapter 只有能证明端点绑定、启动握手和声明
@@ -288,6 +291,25 @@ Operation，异步执行；第二个普通调用返回 `ENTELEA_E_BUSY`。停止
 启动、滚动升级和多实例路由不在首批范围。版本切换必须先关闭旧实例入口，
 确认在途调用和停止结果，再以新 generation 启动。启动和停止自身也有
 Action Receipt；调用失败时不得静默切换到其他实例。
+
+<a id="protected-system-app"></a>
+### 4.1 受保护系统 App
+
+独立部署策略指定受保护的 App 身份、适用设备、必需时段和允许的维护
+范围。保护状态不由 App 自报，不能从包名、预装位置或常驻状态推断。
+App Manager 按可信策略和获准版本管理实例。AIC-3 预启动的测试实例
+不会因此成为受保护系统 App。
+
+平台可按策略安排开机启动、定时巡检或事件回调，不依赖 AI Core 主动发起。
+启动和受控调用仍须经 Broker。个体可以查询获准的状态或申请调用公开
+操作，但不得自行修改、禁用、卸载或替换受保护系统 App，也不得停止
+必需实例。保护不授予 App 额外权限。后台回调不能借用已结束的父调用
+访问 I/O，也不改变 §10 对 AIC-3 后台 I/O 的限制。
+
+必要的安全停止、撤权和故障隔离优先。经独立授权的维护可以停机，
+按[交付规则](update-delivery.md#10-安全与能力边界)更新或回滚。恢复时先按
+§14 对账，重查当前保护策略、版本资格和实例健康。无法确认时报告故障，
+关闭依赖该实例的新调用，不得强行重启或换用同名 App。
 
 ## 5. 公共管理 API
 
@@ -365,10 +387,10 @@ grant revision 与 expiry。guest、[peer](../terminology.md#term-peer) 或网�
 消息不得构造该对象。App
 Manager 必须在调度前复查全部绑定和队列状态，并一次性消费。
 
-若调度前拒绝且 Adapter 提供独立未提交 evidence，可记录
-`state=FAILED`、对应错误 `result` 和 `effect=NONE`。运行时在开始执行前
-必须复查 deadline；资源 gateway 在提交受控 I/O 前必须复查授权和 Safety
-state。
+进入 `RUNNING` 后，若派发失败且 Adapter 提供独立未提交证据，Broker 可记录
+`state=FAILED`、对应错误 `result` 和 `effect=NONE`。若原动作从 `RUNNING` 取消，
+即使尚未交给运行时，也必须记 `effect=UNKNOWN`。运行时在开始执行前必须
+复查 deadline；资源 gateway 在提交受控 I/O 前必须复查授权和 Safety state。
 
 `app_advance` 必须限制每轮处理量，只消费可查询的 backend evidence 并更新
 实例状态。App Manager 向 Broker 交付应用结果和 evidence reference；Broker
@@ -441,17 +463,19 @@ typedef struct {
 
 `AppManagerConfig` 持有 backend binding table。装配层初始化 `ctx` 时必须应用
 只读配置。`prepare/start/submit/stop/query/query_request/ack_request/release`
-是必选入口。`features` 只声明后端是否支持单次协作取消；只有声明时才
-要求 `cancel`。否则必须按已批准的实例停止策略处理，缺权限时拒绝。
-cancel capability 不等于 stop capability。
+是必选入口。`features` 声明支持单次协作取消时还必须提供 `cancel`。
+缺少必选入口或声明支持却未提供 `cancel` 时，初始化必须拒绝绑定。
+未声明时不得调用 `cancel`。是否需要通知后端、能否停止实例，按
+[单次取消与实例停止的条件](#13-停止取消与未知)分别判定。
 
 - `AppLaunchSpec` 必须绑定版本 digest、实例 generation、已验证载荷引用、
   启动入口和 host 资源配置。`prepare` 预留 backend 记录和 mailbox；失败时
   必须归还预留且不运行 App。backend worker 在 `start` 后建立隔离环境，
-  环境就绪后才能运行 App。`release` 只在执行和 host call 均已结束、结果
-  已结算时回收记录；未启动预留可以直接释放。
-- `start/submit/cancel/stop` 返回的是
-  `AppDispatchState`，不是 Receipt `state` 或 Action `result`。
+  环境就绪后才能运行 App。`release` 只在实例执行和 host call 均已结束、
+  清理已确认且结果已结算并确认消费时回收后端记录。尚未提交 `start` 的
+  空闲预留可以直接释放。
+- `start/submit/cancel/stop` 返回 `AppDispatch`。其中的 `state` 表示
+  `AppDispatchState`，不代表 Receipt `state` 或 Action `result`。
   `APP_RT_NOT_SENT` 必须带拒绝原因，并有证据证明请求没有交给 backend。
   `APP_RT_QUEUED` 可以带 `ENTELEA_PENDING`，只表示 backend 接手，不能证明
   App 已开始执行。`APP_RT_DISPATCH_UNKNOWN` 表示无法证明是否交付，必须
@@ -463,8 +487,10 @@ cancel capability 不等于 stop capability。
   `query_request` 按实例和 request ID 读取 backend 阶段、submission evidence、
   result 和有界输出/evidence 引用。backend `result` 是平台结果，不是
   `ActionReceiptV1.result`；Broker 必须按公共状态合同映射对外 Receipt。
-- `ack_request` 只有在 App Manager 完成消费且 Broker 已记录所需结果后才
-  释放结果槽。通知只负责唤醒，可以合并。terminal、stop 和 cancel 容量
+- App Manager 消费结果、Broker 按合同完成记录后，才能调用 `ack_request`。
+  要求持久化的终态写入失败时不得确认消费。`ack_request` 只释放该请求的
+  结果槽，不释放实例记录或[执行额度](action-broker.md#91-执行额度与清理)。
+  通知只负责唤醒，可以合并。terminal、stop 和 cancel 容量
   必须在受理时分别预留，普通 telemetry 不得占用。
 - 函数表入口只做有界工作。接手提交前必须复制所需字段或持有明确释放点的
   [borrowed reference](../terminology.md#term-borrowed-input)。回传 snapshot
@@ -523,7 +549,7 @@ App Manager 重启后必须先对账并更换 epoch；旧 runtime handle 必须�
    `state=CANCELLED/result=ENTELEA_E_CANCELLED/effect=NONE`，并记录原因。
    Broker 在交出执行权前持久化 `RUNNING`；Adapter 只补充实际 submission
    evidence。
-4. 若 Adapter 返回独立 `APP_RT_NOT_SENT` 证据，Broker 才可登记
+4. 派发失败时，只有 Adapter 返回独立 `APP_RT_NOT_SENT` 证据，Broker 才可登记
    `state=FAILED`、对应错误 `result` 和 `effect=NONE`。若可能已交付且
    效果 evidence 不足，必须进入对账，不能由
    `APP_RT_DISPATCH_UNKNOWN` 推导 `effect=NONE`。终态迁移严格沿用
@@ -620,7 +646,8 @@ AIC-3 以整个 App 实例作为隔离单位。Linux 的 Operation handler 与�
 责任。按线程或单次调用隔离需要独立执行域；后台 I/O 授权不属于 AIC-3。
 
 撤销与新提交必须按同一 grant revision 排序。已经提交的请求进入 stop 或
-对账。硬件 gateway 在提交前必须复查有效授权、Safety revision 和 L0 状态。
+对账。硬件 gateway 在提交前必须复查有效授权、Safety revision 以及独立保护
+与底层控制的状态。
 host call 与 readback 可以独立推进，App I/O 子 Action 可以在父调用等待时
 先终结。
 
@@ -669,18 +696,27 @@ Update/Delivery 拥有 candidate/trial/stable/rollback 资格；App Manager 只
 
 ## 13. 停止、取消与未知
 
+- 单次 `cancel` 和实例 `stop` 必须分别经 Broker 判权，各用独立的请求 ID
+  和回执。取消权限不包含停止实例的权限。
+- 能证明尚未交给后端时，取消获准后阻止派发，使未消费的调度许可失效，
+  无需停止实例。按[原回执前态](action-broker.md#6-receipt-状态机)结算取消：
+  从 `ACCEPTED` 直接取消记 `NONE`，从 `RUNNING` 取消仍记 `UNKNOWN`。
+- 后端已接手或交付不明时，按以下条件判权。获准后，Broker 必须先关闭
+  目标调用的 host 权限，再通知后端。
+  - 支持协作取消：按实例代际和 `target_request_id` 调用 `cancel`。即使
+    常驻实例只有一个在途调用，也不得因此停止整个实例。
+  - 不支持协作取消：只有已批准的实例停止策略允许且 Broker 另行批准
+    `stop`，才可停止该实例。否则拒绝，不发送停止请求，也不改写原回执。
 - 接受 stop Action 后必须先关闭新调用。正常停止可以等待在途工作在限定
   时间内结束；超时后按平台 policy 请求 cancel 或强制 stop，并保留
   backend 记录。policy 或 grant 撤销必须立即关闭授权入口和后续受控 I/O。
-- stop success 必须有 Adapter evidence 证明进程树、VM 或 host work 已终止，
-  且资源已回收。无法证明时，stop Receipt 可以记录
-  `state=FAILED/result=ENTELEA_E_TIMEOUT/effect=UNKNOWN`；实例保持受限并
-  继续对账。
-- cancel 单次 Action 与 stop 实例必须使用不同 request ID。Broker 在发出
-  cancel 请求前必须先关闭目标调用的 host 权限，再等待停止 evidence。
-- cancel timeout 不释放清理责任。Broker 必须依据原 Action 的 deadline、
-  submission evidence 和 stop evidence 结算，不得仅凭 cancel API 返回修改
-  Receipt。
+- 只有 Adapter 证明该实例涉及的进程树、VM 和 host 工作均已终止且资源
+  已回收，才能报告停止成功。`stop` 已进入 `RUNNING`，超时仍无法确认停止时，
+  停止回执可以记 `state=FAILED/result=ENTELEA_E_TIMEOUT/effect=UNKNOWN`。
+  存活或清理不明的实例保持 `APP_INSTANCE_UNKNOWN`，拒绝新调用并继续占用相应资源。
+- 单次取消超时也必须继续对账。Broker 根据原动作的 deadline、提交和停止
+  证据按[回执状态机](action-broker.md#6-receipt-状态机)结算。取消或停止
+  请求的返回值不能代替目标调用的停止证据。
 - Receipt [terminal state](../terminology.md#term-terminal-state) 不得被迟到
   evidence 回写。迟到 readback 只能作为
   关联 evidence 追加。
@@ -712,7 +748,7 @@ AI Core 可以：
 
 - 查询已获权过滤的实例和 Operation；
 - 请求开发工具或受控远端模型生成 Lua/App candidate；
-- 提交 start、stop 或版本切换 Action 候选；
+- 在 [§4.1](#protected-system-app) 的管理边界内提交 start、stop 或版本切换 Action 候选；
 - 在 Experiment Profile 包络内请求自动 shadow/trial、实验 stable
   promotion 和 rollback；
 - 发现并请求调用 App 声明的 Operation；
@@ -770,12 +806,21 @@ AI Core 解释模型结果，也不把远端服务宣称为本地已停止的进
 历史、Secret 或数据权限必须在本次 trial scope 中重新判定；active 版本
 的状态越权不能继承。
 
-## 17. 验收与负测
+## 16. 验收与负测
 
 - **host 合同**：使用可注入 clock 和假 backend 对拍 start、READY、
   Operation、cancel、stop 和 recovery。覆盖 handshake failure、deadline
   失效、受理后未提交、dispatch unknown、重复和迟到结果、runtime exit。
   旧 generation event/evidence 不得影响新实例。
+- **后端入口**：逐一缺失必选入口、声明协作取消却缺少 `cancel`，均拒绝绑定。
+  未声明且不提供 `cancel` 的完整后端可以绑定。结果未确认前不得复用结果槽，
+  确认后仍有 host 工作或清理未完成时不得 `release`。
+- **受保护系统 App**：不启动 AI Core，验证按策略启动的巡检只发布获准
+  状态。个体申请停用必需实例时不得派发。对照独立维护获准停止、撤权
+  后停止和健康过期，核对受保护身份不会阻止隔离或使旧实例重新就绪。
+- **取消范围**：常驻 App 持续发布 `status`。后端接手后，协作取消该调用，实例仍能
+  发布状态。不支持协作取消且只有取消权限时，`stop` 派发次数为 0。
+  另获准停止时，核对独立请求、关闭入口、清理证据和超时后的受限恢复。
 - **状态域负测**：`APP_INSTANCE_UNKNOWN` 不得变成 Receipt
   `state=UNKNOWN`；`APP_RT_DISPATCH_UNKNOWN` 不得推导
   `effect=NONE`；`APP_RT_QUEUED` 不得证明 Operation 已执行。
@@ -799,7 +844,7 @@ AI Core 解释模型结果，也不把远端服务宣称为本地已停止的进
   越权请求不得改变输出；提交后缺有效 readback 时必须保留
   `effect=UNKNOWN`。资源、延迟和真实停止 evidence 按 HLD 记录。
 
-## 18. 指标
+## 17. 指标
 
 - 超出 manifest/policy/host/当前请求 scope 交集的 grant 数为 0。
 - `effect=UNKNOWN` 的非幂等 App/host Action 自动重试次数为 0。
@@ -809,7 +854,7 @@ AI Core 解释模型结果，也不把远端服务宣称为本地已停止的进
 - start、stop、Operation-to-readback 和 restart reconcile 的 p99/最大值必须
   在目标平台实测；本文不预先声明阈值。
 
-## 19. 首批设计结论与依据
+## 18. 首批设计结论与依据
 
 2026-12-03 已确认本 LLD §3–§10 的 Operation 发现、lifecycle、runtime
 mapping、授权和 Receipt 方案。实现时只补内部结构、wire field number、
@@ -825,7 +870,7 @@ lifecycle、兼容和副作用边界。
 - [WebAssembly Component Model 的 WIT](https://component-model.bytecodealliance.org/design/wit.html) 将导入与导出作为显式接口合同。本稿把 App 提供的操作与它需要的宿主接口分开，首批使用各运行时的轻量绑定。
 - [Linux unix(7)](https://www.man7.org/linux/man-pages/man7/unix.7.html) 说明 `SOCK_SEQPACKET` 保留消息边界和发送顺序。本稿同时要求由可信启动器绑定实例，调用权限继续由 Broker 裁决。
 
-## 20. 开发进度
+## 19. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
@@ -833,5 +878,8 @@ lifecycle、兼容和副作用边界。
 | LLD | 设计基线已保留；Common 依赖归属已在 T1 获所有者批准 |
 | 模型工作负载与冷切换 | 已获所有者批准；AIC-3 范围不变，未实现 |
 | 自发生成 App 与 Experiment 自动试用/回滚 | 已获所有者批准；未实现 |
+| 独立保护与调度边界上的取消回执 | 已获所有者批准；未实现 |
+| 运行时入口、单次取消与实例清理 | 已获所有者批准；未实现 |
+| 受保护系统 App 的调度和维护边界 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 实现验证与验收 | 未开始 |

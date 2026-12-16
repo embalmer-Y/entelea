@@ -180,7 +180,7 @@ Audit ring 必须区分 empty、foreign content、partial write 和 corruption�
 
 | 路径 | 观测与查询语义 |
 | --- | --- |
-| L0 Safety Path | 记录 fault/stop evidence；日志写入或查询失败不能阻塞本地保护 |
+| 独立保护路径（Safety Path） | 记录 fault/stop evidence；日志写入或查询失败不能阻塞本地保护 |
 | 关键控制与 readback | 单独记录 backlog、freshness 失效和 evidence gap；以 I/O 子 Action ID 关联 submission、可信 readback 和 Broker terminal state，并保留父 Operation 关联 |
 | 普通 telemetry 与 Attention | 普通 telemetry 可以按 source 合并/采样，分别统计采集 drop、窗口 downsample 和未选中项；模型 score 只是 derived data |
 
@@ -290,7 +290,7 @@ reference；模型读取 Audit/Evidence 必须经过 redaction 和
 - Observation/Audit/Evidence 不得直接调用 App、Tool、I/O、Factory 或
   Safety 输出；它们只关联投影和证据。
 
-## 13. 负向测试
+## 12. 负向测试
 
 负向测试至少验证：
 
@@ -307,7 +307,7 @@ reference；模型读取 Audit/Evidence 必须经过 redaction 和
 - `DeliveryJournal` 或 Storage recovery 改写 Broker Receipt terminal state；
 - Audit/Evidence 缺失被返回为 success-shaped empty chain。
 
-## 14. 验收指标
+## 13. 验收指标
 
 - 每个产品 Action 都能从单一 `request_id` 关联 Broker accept、运行、
   Receipt、资源和 effect；关键缺口必须显示为错误而不是空链。
@@ -321,7 +321,7 @@ reference；模型读取 Audit/Evidence 必须经过 redaction 和
 - Observability 改写 Receipt terminal state、授予 Action 权限或把缺失记录
   变成完成的次数为 0。
 
-## 15. 未决项
+## 14. 未决项
 
 1. AIC-3 记录由 host 绑定的主体及父子请求关联；完整跨服务 actor 链与
    受保护签名格式留待后续批次。
@@ -331,7 +331,7 @@ reference；模型读取 Audit/Evidence 必须经过 redaction 和
 5. Memory、Artifact、Audit 各数据域的删除、合并和加密策略。
 6. Full profile 日志外发、PII/媒体脱敏与 Owner 导出工具。
 
-## 16. 开发进度
+## 15. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
@@ -339,5 +339,7 @@ reference；模型读取 Audit/Evidence 必须经过 redaction 和
 | LLD | 设计基线已保留 |
 | 模型关联、评估与诊断投影 | 已获所有者批准；未实现 |
 | 模型替换：预测缺失、步骤失效与评估分账 | 已获所有者批准；未实现 |
+| 独立保护路径命名 | 已获所有者批准；未实现 |
+| 章节编号 | 已获所有者批准；运行语义未改变 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

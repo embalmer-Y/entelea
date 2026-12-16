@@ -229,12 +229,14 @@ Network Delivery:
             -> REJECTED
 
 Local Action Receipt:
+  ACCEPTED -> CANCELLED
   ACCEPTED -> RUNNING -> SUCCEEDED | FAILED | CANCELLED
-  effect = NONE | CONFIRMED | UNKNOWN
 ```
 
 图中的 network state 由 Communication/DeliveryJournal 拥有。下半部分只描述
-本地 `ActionReceiptV1`。AI Core 在[请求评估](ai-core.md#43-goal-形成冲突与外部请求)
+本地 `ActionReceiptV1`。通信层只转述 [Broker 状态机](action-broker.md#6-receipt-状态机)
+记录的 `state`、`result` 和 `effect`，不能根据网络投递或取消通知推算效果。
+AI Core 在[请求评估](ai-core.md#43-goal-形成冲突与外部请求)
 中记录的 `ACCEPTED` 表示采纳目标，不是 Broker 受理动作。收到任务也不
 表示 Receipt `ACCEPTED`，transport ACK 不能代替 Receipt `SUCCEEDED`。
 
@@ -342,7 +344,7 @@ schema 协商只选择已批准的兼容投影；未知必需语义拒绝，转�
 - Communication 不拥有 Receipt ledger、Audit 或 Evidence 权威；它只发布或
   接收关联的投影与引用。
 
-## 14. 负向测试
+## 13. 负向测试
 
 负向测试至少验证：
 
@@ -366,7 +368,7 @@ schema 协商只选择已批准的兼容投影；未知必需语义拒绝，转�
   改写本地 Receipt；
 - network `UNKNOWN` 被误写为 Receipt `state=UNKNOWN`。
 
-## 15. 验收指标
+## 14. 验收指标
 
 - 任何 Tool、I/O 或 Factory 执行路径都必须先经过本地 Broker 判定；旁路
   数为 0。
@@ -381,7 +383,7 @@ schema 协商只选择已批准的兼容投影；未知必需语义拒绝，转�
 - Zenoh/zenoh-pico 版本、TLS/router/profile 兼容矩阵必须经实测后才能宣称
   支持。
 
-## 16. 未决项
+## 15. 未决项
 
 1. Zenoh/zenoh-pico 精确版本、router 部署、TLS/mTLS、ACL 配置和证书轮换。
 2. CDDL schema、Full JSON projection 和 Zephyr CBOR subset 的权威生成链。
@@ -391,7 +393,7 @@ schema 协商只选择已批准的兼容投影；未知必需语义拒绝，转�
    budget。
 6. Artifact 端外传输协议与跨节点 storage locator 生命周期。
 
-## 17. 开发进度
+## 16. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
@@ -400,5 +402,7 @@ schema 协商只选择已批准的兼容投影；未知必需语义拒绝，转�
 | 多模态投影与传输替换 | 已获所有者批准；未实现 |
 | Experiment 开放网段与模型出站证据 | 已获所有者批准；生产路由不继承，未实现 |
 | 普通任务的投递、登记和采纳边界 | 已获所有者批准；未实现 |
+| 本地回执的两条取消路径 | 已获所有者批准；未实现 |
+| 章节编号 | 已获所有者批准；运行语义未改变 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

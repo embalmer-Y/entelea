@@ -69,7 +69,7 @@ AI Core Fast Loop / Slow Loop
 [attention metadata](../terminology.md#term-attention-metadata) 只发布状态
 摘要和控制窗口，不能变成直接驱动接口。
 [Affect/Drive](../terminology.md#term-affect) 只提供有界调制，不得关闭
-限幅、提高能量、批准 `L4/L5` 或改变
+限幅、提高能量、批准 `PHYSICAL_PROCESS` 或 `REPLICATION` 动作，也不得改变
 [identity](../terminology.md#term-identity)。
 
 ## 3. 组件
@@ -183,7 +183,7 @@ driver、workcell 和 readback 证据返回给 Broker 的投影，不拥有独�
 中的真实提交与可信 readback 构成可独立验证的路径；控制器输出锁存值、
 [App](../terminology.md#term-app) 自报结果、网络 ACK 和注意力排序都不能
 单独作为独立物理 readback。
-Attention 不得延迟 L0 保护或改写效果 evidence。
+Attention 不得延迟独立保护或改写效果 evidence。
 
 ## 6. I/O 模块生命周期
 
@@ -247,8 +247,8 @@ frame、校准切换、模型切换时旧段到达、映射失败和读回来源
 
 在 [Experiment Profile](../terminology.md#term-experiment-profile) 中，
 同一独立批准可建立一个有界 permit envelope，允许 AI Core 在区域、设备、
-工艺、数量、时间、能量和 Artifact 集合内连续选择 L4/L5 子动作。每个
-子动作仍由 Broker 派生具体 scope、产生独立 Receipt、检查 readback 和
+工艺、数量、时间、能量和 Artifact 集合内连续选择 `PHYSICAL_PROCESS` 或
+`REPLICATION` 子动作。每个子动作仍由 Broker 派生具体 scope、产生独立 Receipt、检查 readback 和
 消耗 envelope 额度。Owner/治理批准的是 envelope，不是逐次命令。
 Production Profile 不使用该自动派生路径。
 
@@ -299,16 +299,16 @@ Physical I/O 领域状态和 `ActionReceiptV1` 是不同状态机：
 
 - sample missing、conflict 或 stale：必须拒绝未获批准 fallback 的新动作，
   并将 estimator 标为 degraded；不得伪造有效估计。
-- driver 或 actuator failure：按 Safety 合同进入 channel fault/halt；关联
-  Receipt 进入实际终态。已提交但效果不明时只能写
-  `effect=UNKNOWN`；只有真实控制器 readback 或独立合同可写
-  `effect=CONFIRMED`。
-- arm/commit 前取消：Receipt 的 `state=CANCELLED`、
-  `result=ENTELEA_E_CANCELLED`、`effect=NONE`；`NONE` 仍须有独立未提交
-  或无副作用 evidence。
-- burn、motion、power 或 assembly 提交后取消：先停止新工作并等待
-  stop/readback；Receipt 为 `CANCELLED` 或 `FAILED`，其 `result` 由实际
-  结算确定，`effect` 在没有有效确认时为 `UNKNOWN`。
+- driver 或 actuator failure：按 Safety 合同进入 channel fault/halt。
+  Broker 按实际终态结算。已提交但效果不明时只能写 `effect=UNKNOWN`。
+- arm/commit 前收到取消请求：阻止新提交，保留未提交或无副作用的独立证据。
+  Broker 按[原回执的前态](action-broker.md#6-receipt-状态机)结算取消。
+  从 `ACCEPTED` 直接取消才记 `effect=NONE`。已进入 `RUNNING` 的动作即使
+  尚未触发输出，按取消结算也必须记 `effect=UNKNOWN`。
+- burn、motion、power 或 assembly 已提交或提交点不明：收到取消请求后，
+  先停止新工作并等待 stop/readback，按实际情况对账。从 `RUNNING` 取消仍记
+  `effect=UNKNOWN`。停止证据不能撤销已发生的效果，也不能把 `CANCELLED`
+  或 `FAILED` 的效果改成 `CONFIRMED`。
 - workcell 断链或结果丢失：冻结 permit slot，并不得自动重放
   [非幂等](../terminology.md#term-idempotency) Action。
 - partial assembly/burn：不得仅凭 Receipt 重试；必须先由人工或独立测量
@@ -316,8 +316,8 @@ Physical I/O 领域状态和 `ActionReceiptV1` 是不同状态机：
 - identity provisioning 中断：新实例的 Physical I/O 领域状态可以标为
   quarantined/unknown，但该值不是 Receipt `state`，且不得注册为可用设备。
 
-`UNKNOWN` 只可表示 Receipt `effect` 的证据不足。它不表示 Action 未执行、
-执行成功或允许重试。
+`UNKNOWN` 只用于 Receipt `effect`，不证明未执行或成功，也不授权重试。
+只有操作成功且真实控制器回读或独立合同确认效果，Broker 才可写 `effect=CONFIRMED`。
 
 ## 10. 记忆、学习与调整
 
@@ -378,7 +378,7 @@ E3–E5 的真实烧录、装配、测试、复制和身份注入仍须独立许
 - 任何 capability、permit 或 Artifact digest 都不能替代 Safety Plane 对
   output、e-stop、数量、能量和物理区域的最终检查。
 
-## 14. 负向测试
+## 13. 负向测试
 
 - stale/mis-timestamped sample、sensor conflict、unit/channel/calibration mismatch；
 - Prediction、attention metadata 或 Affect/Drive 扩展 actuator range、energy、
@@ -400,7 +400,7 @@ E3–E5 的真实烧录、装配、测试、复制和身份注入仍须独立许
 - 非幂等 Action 在 `effect=UNKNOWN` 时自动重试；
 - permit 过期、撤销、数量耗尽或 target/digest mismatch 后仍执行。
 
-## 15. 验收指标
+## 14. 验收指标
 
 - 100% 产品 actuating write 经过 Safety commit；diagnostic/real target
   必须明确分离。
@@ -416,7 +416,7 @@ E3–E5 的真实烧录、装配、测试、复制和身份注入仍须独立许
 - 本阶段只进行设计与负测试，不执行真实制造、烧录、装配、硬件操作或
   复制验收。
 
-## 16. 未决项
+## 15. 未决项
 
 1. 首个代表 I/O 模块、传感器/执行器、电气/机械接口与独立 e-stop。
 2. state estimator/model、uncertainty/freshness/tolerance 合同。
@@ -424,7 +424,7 @@ E3–E5 的真实烧录、装配、测试、复制和身份注入仍须独立许
 4. 平台阈值、测量方法以及 calibration、E4–E5 permit、identity、数量、
    费用和撤销合同。
 
-## 17. 开发进度
+## 16. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
@@ -433,5 +433,7 @@ E3–E5 的真实烧录、装配、测试、复制和身份注入仍须独立许
 | 设备映射与升级验证 | 已获所有者批准；未实现 |
 | Experiment permit envelope 与无人逐次确认动作 | 已获所有者批准；未实现 |
 | 模型替换：物理候选与实际命令关联 | 已获所有者批准；未实现 |
+| 动作类别、独立保护与提交前取消 | 已获所有者批准；未实现 |
+| 章节编号 | 已获所有者批准；运行语义未改变 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

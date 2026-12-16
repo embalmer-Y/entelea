@@ -146,7 +146,7 @@ V1 的合法 `state` / `result` / `effect` 组合如下：
 | `RUNNING` | `ENTELEA_PENDING` | `NONE` | 已进入调度边界，实际提交点另由证据判定 |
 | `SUCCEEDED` | `ENTELEA_OK` | `NONE` 或 `CONFIRMED` | 动作成功；外部效果按独立证据判定 |
 | `FAILED` | 负值 Action 错误码，但不含 `ENTELEA_E_CANCELLED`、`ENTELEA_E_STATE`、`ENTELEA_E_CONFLICT` | `NONE` 或 `UNKNOWN` | Action 失败；效果由已知 submission point 和反馈判定 |
-| `CANCELLED` | `ENTELEA_E_CANCELLED` | `NONE` 或 `UNKNOWN` | 动作终止并以取消结算，不表示已回滚 |
+| `CANCELLED` | `ENTELEA_E_CANCELLED` | `NONE` 或 `UNKNOWN` | 按[取消前的回执状态](#6-receipt-状态机)确定，不能任选，不表示已回滚 |
 
 除上表外的组合均为非法 Receipt。特别地，`SUCCEEDED` 不允许 `PENDING`、
 错误码或 `UNKNOWN`；`FAILED` 不使用 `ENTELEA_OK`、`ENTELEA_PENDING` 或
@@ -169,8 +169,8 @@ ActionEnvelope
   expected_observation, cancel_policy
 ```
 
-`level` 是 [action level](../terminology.md#term-action-level)，
-`risk_class` 是 [risk class](../terminology.md#term-risk-class)。两者都只是
+`level` 表示[动作类别](../terminology.md#term-action-level)，
+`risk_class` 表示[风险分组](../terminology.md#term-risk-class)。两者都只是
 准入和授权计算的输入，不等同于 `permit`。`idempotency_key` 必须绑定可重放
 语义，不能只作去重字符串。
 
@@ -204,7 +204,11 @@ V1 的 [`source`](../terminology.md#term-source) 是 Receipt 更新的来源归�
 4. 将 capability request 与本机 manifest、policy、运行时
    [scope](../terminology.md#term-scope) 及期望
    [revision](../terminology.md#term-revision) 逐项求交，再生成只在本机
-   可信 IPC 内使用的 capability 授权。
+   可信 IPC 内使用的 capability 授权。对 App 管理请求，按可信部署策略
+   核对实际目标。[受保护系统 App](../terminology.md#term-protected-system-app)
+   是个体无权自行停用或替换的系统应用。必需的策略依据不明，或受保护的
+   变更缺少[独立维护授权](app-manager.md#protected-system-app)时，拒绝该变更。
+   独立停止、撤权和故障隔离不受此限制。
 5. 预留 CPU、内存、进程、网络、模型、输出和 Factory budget；不得超卖。
 6. 核对风险级、approval policy 与
    [`permit`](../terminology.md#term-permit)。若 Experiment Profile 已预批准
@@ -245,10 +249,11 @@ V1 的 [`source`](../terminology.md#term-source) 是 Receipt 更新的来源归�
    Action 错误码，不得使用 `ENTELEA_E_CANCELLED`、`ENTELEA_E_STATE` 或
    `ENTELEA_E_CONFLICT`。`effect=NONE` 只在能证明未提交或合同证明无副作用
    时使用；submission point 或效果不明时使用 `effect=UNKNOWN`。
-5. `CANCELLED`：在执行前取消，或在执行中请求停止后形成取消终态。
-   `result=ENTELEA_E_CANCELLED`；从 `ACCEPTED` 直接取消时 `effect=NONE`，
-   从 `RUNNING` 取消时 `effect=UNKNOWN`。取消不表示已回滚，迟到 readback
-   只能作为关联 evidence 追加。
+5. `CANCELLED`：原动作按取消结算，固定使用 `result=ENTELEA_E_CANCELLED`。
+   发出取消请求不等于原动作已取消。只有从 `ACCEPTED` 直接取消才记
+   `effect=NONE`。从 `RUNNING` 取消一律记 `effect=UNKNOWN`，即使独立证据
+   已证明命令尚未提交。取消不会撤销已发生的效果，迟到 readback 只能作为
+   关联 evidence 追加。
 
 只有下列迁移合法：
 
@@ -265,8 +270,8 @@ ACCEPTED ------> RUNNING ------> SUCCEEDED
                                    (ENTELEA_E_CANCELLED, NONE)
 ```
 
-因此，`ACCEPTED` 不可直接变为 `SUCCEEDED` 或 `FAILED`；进入 `RUNNING`
-后才可能执行成功或失败。[terminal state](../terminology.md#term-terminal-state)
+`ACCEPTED` 不可直接变为 `SUCCEEDED` 或 `FAILED`。进入 `RUNNING` 后才可能
+执行成功或失败。[terminal state](../terminology.md#term-terminal-state)
 （终态）不可迁移到其他终态或回退到非终态。非法迁移返回
 `ENTELEA_E_STATE`，并必须保持原 Receipt 与调用方输出对象不变。重复收到
 与已记录状态、结果和效果完全一致的更新时，按幂等重放处理；字段不一致时
@@ -276,6 +281,10 @@ ACCEPTED ------> RUNNING ------> SUCCEEDED
 `effect` 的取值，不是 Receipt `state`，也不表示可重试。`PENDING` 是
 `result` 的取值，不是 Receipt `state`。V1 的 `UNKNOWN` 只随 `FAILED` 或从
 `RUNNING` 迁移来的 `CANCELLED` 出现。
+
+V1 用原回执的迁移前态校验取消更新，不用实际提交点选择取消的 `effect`。
+提交和停止证据仍须独立留存，供停止、回读和对账使用。派发确实失败时，
+Broker 按 `FAILED` 的证据规则结算，不能为了记录 `NONE` 而把取消改成失败。
 
 ### 6.1 AIC-3 持久化与调度边界
 
@@ -287,15 +296,16 @@ ACCEPTED ------> RUNNING ------> SUCCEEDED
 3. 持久化终态后才通知调用者并确认消费结果槽。终态通知可以合并或补拉；
    [Receipt ledger](../terminology.md#term-receipt-ledger) 记录不得被普通
    [telemetry](../terminology.md#term-telemetry) 淘汰。
-4. 重启时必须先恢复 Receipt ledger 并对账。仍为 `ACCEPTED` 且由上述顺序
-   证明未交付的请求可以记 `CANCELLED / effect=NONE`。`RUNNING` 的请求
-   只有可信 evidence 证明未提交或无副作用时，才可以使用
-   `FAILED / effect=NONE`；可能已提交且 evidence 不足时，按 V1 结算
-   `effect=UNKNOWN`，不得自动重放非幂等请求。
-5. 账本写入失败或 submission evidence 不明时，必须关闭新增有副作用请求的
-   准入，保留已受理请求的恢复责任，不对外发布未持久化的终态。独立 L0
-   继续保护，不等待 [journal](../terminology.md#term-journal)。迟到
-   readback 以请求 ID 追加为 evidence，不回填旧终态。
+4. 重启时先校验账本，再按请求核对执行证据和[资源预留](#91-执行额度与清理)。
+   已持久化的可信终态保持不变。确认仍为 `ACCEPTED` 且上述顺序能证明
+   未交付时，可以直接取消，记 `effect=NONE`。从 `RUNNING` 取消仍记
+   `effect=UNKNOWN`。按失败结算时，只有可信证据证明未提交或无副作用才可记
+   `FAILED / effect=NONE`；可能已提交且效果不明时记 `effect=UNKNOWN`。
+5. 账本损坏、记录冲突、写入失败或提交证据不明时，必须报告故障，关闭新增
+   有副作用请求的准入，保留停止、清理和对账责任。无法确定可信前态时不得
+   推断迁移，也不得用较早的 `ACCEPTED` 记录证明未交付。不得发布未持久化的
+   终态或自动重放效果未知的非幂等请求。独立保护与底层控制不等待
+   [journal](../terminology.md#term-journal)。迟到回读按请求 ID 追加为证据。
 
 账本格式、容量和物理介质由实施合同固定；必须用假后端验证持久化失败、
 边界崩溃、重复及迟到 evidence。
@@ -362,7 +372,7 @@ Adapter/Safety 记录实际提交的映射、限幅、command digest、generatio
 但是否达成原 Action 仍按原合同结算。不能因为“安全地做了别的事”就成功。
 
 延续既有快环异步语义：推理与候选比较不占用停止、回读、终态容量，
-Broker 不在持锁或 L0 路径等待模型。所有权仍分为领域结果、执行证据和
+Broker 不在持锁期间或独立保护路径上等待模型。所有权仍分为领域结果、执行证据和
 Broker Receipt。完整关联可以用 Evidence 引用实现，不必扩张 V1 字段。
 迟到预测、旧代际结果和回读只能按各自合同拒绝或关联追加。
 
@@ -376,13 +386,27 @@ Broker Receipt。完整关联可以用 Evidence 引用实现，不必扩张 V1 �
   `effect=UNKNOWN` 的非幂等动作不得自动重试。
 - idempotency key 必须包含 requester、target、operation、参数 digest、epoch 和
   safety revision；拒绝同键异参数。
-- 进程重启只从已持久化 ACCEPTED/RUNNING/Receipt 重建。若提交点跨越持久
-  边界仍不确定，恢复后的 Receipt 进入实际终态并携带 `effect=UNKNOWN`，
-  先查询真实状态。
-- 取消先阻止新提交，再通知执行器，最后等待停止/资源释放回执；停止超时
-  产生故障并进入未知。
+- 重启按[持久化与调度边界](#61-aic-3-持久化与调度边界)恢复。可信前态为
+  `RUNNING`、提交点不明时先查询真实状态，不能因查询失败而推断未交付。
+- 取消获准后先阻止目标动作继续提交。执行器已接手或交付不明时，通知执行器并等待
+  停止证据。停止超时必须记录故障，按停止状态不明处理。取消接口返回不证明
+  原动作已停止。原回执按[状态机](#6-receipt-状态机)结算，取消请求不得
+  代替[停止 App 实例的授权](app-manager.md#13-停止取消与未知)。
 - 分区副本、日志或网络对账不一致时
   [fail-closed](../terminology.md#term-fail-closed)，不选择更宽松状态。
+
+### 9.1 执行额度与清理
+
+Broker 分别记录回执终态和资源占用。撤权、超时或动作终结时必须关闭相应的
+执行权限。保留清理责任不延长授权，回执结算也不证明资源已回收。
+
+- 只有证据证明预留未被占用且不会再启用时，才可直接归还。受理失败、
+  派发失败或取消本身都不能证明这一点。
+- 对已占用的执行资源，只有可信证据证明对应工作已停止、资源已清理，才能
+  归还该项额度。已经消耗的输出、模型用量等按实结算，不能因取消而退回。
+- 停止、清理或用量不明的部分继续计入占用，重启后也不得重新分配。按请求、
+  资源及适用的[实例代际](../terminology.md#term-generation)核对迟到证据。
+  同一笔预留只能归还一次，不能改写回执终态或释放新实例的额度。
 
 ## 10. 安全与能力边界
 
@@ -405,6 +429,10 @@ Broker Receipt。完整关联可以用 Evidence 引用实现，不必扩张 V1 �
 - 模型 prompt injection 构造 `principal`、修改 `scope` 或伪造
   approval reference；
 - `OWNER_REQUEST`、`SELF` 或 peer goal origin 被当成优先级或 capability；
+- 把[行为映射](../terminology.md#term-behavior-mapping)的触发条件当作执行许可，
+  或用受保护身份代替本次操作及 I/O 子请求的判权；
+- 个体通过委托调用停用必需的巡检实例，或用旧部署策略派发失效的维护请求。
+  对照有独立授权的维护和普通状态查询，均按各自范围判定；
 - profile_ref/epoch 过期、撤销或目标设备不匹配后仍自动批准；
 - 实验 permit envelope 被扩展到 Production Profile、其他设备、区域或
   未声明能量/数量上限；
@@ -444,11 +472,39 @@ Broker Receipt。完整关联可以用 Evidence 引用实现，不必扩张 V1 �
 - 未确认物理动作的 CONFIRMED 比率为 0；`effect=UNKNOWN` 的非幂等
   自动重试数为 0。
 - Safety Path preemption 的逻辑路径不经过模型、网络、磁盘或普通任务队列。
-- 超时、内存、PID、输出和模型额度均在动作开始前预留并在终态释放。
-- 时钟回退、崩溃、取消、伪造 peer 等负向用例均返回可审计终态。
+- 动作开始前预留时间、内存、PID、输出和模型额度，按[清理证据](#91-执行额度与清理)
+  逐项结算。用最后一个执行槽验证：超时终结但清理未确认时，重启前后都不能
+  复用。补交匹配的清理证据后可归还一次，重复或错代证据不得增加可用额度。
+- 对时钟回退、崩溃、取消和伪造 peer 分别核对拒绝、终态或受限恢复记录。
+  受理前拒绝不建回执。让同一请求的 `ACCEPTED` 记录与执行证据冲突，不得
+  直接取消并记 `NONE`。终态写入失败时，终态通知和结果确认消费次数均为 0。
 - 停止、排队和吞吐阈值按目标平台定标并由所有者确认后，再写入性能断言。
 - Experiment Profile 的自动准入必须只在有效 profile/permit envelope 内，
   profile 过期、撤销或环境不匹配时自动准入次数为 0。
+
+### 12.1 AIC-1 取消迁移的宿主用例
+
+按 [§6](#6-receipt-状态机)验证原动作的回执。以下场景只说明测试前提，
+不向 `ActionReceiptV1` 添加提交标志，也不要求接入执行器。
+
+| 迁移前 `state` | 场景 | 目标 `state` | `result` | `effect` |
+| --- | --- | --- | --- | --- |
+| `ACCEPTED` | 未交出执行权，直接取消 | `CANCELLED` | `ENTELEA_E_CANCELLED` | `NONE` |
+| `RUNNING` | 已证明尚未提交，按取消结算 | `CANCELLED` | `ENTELEA_E_CANCELLED` | `UNKNOWN` |
+| `RUNNING` | 已提交或提交点不明，按取消结算 | `CANCELLED` | `ENTELEA_E_CANCELLED` | `UNKNOWN` |
+| `RUNNING` | 派发失败，独立证据证明未发送，未按取消结算 | `FAILED` | `ENTELEA_E_NOT_SENT` | `NONE` |
+
+宿主还必须分别验证：
+
+- **前态与效果不符**：首次尝试取消时，从 `ACCEPTED` 填 `UNKNOWN` 或从
+  `RUNNING` 填 `NONE`，包括已证明尚未提交的情况。两组目标字段单独看都
+  合法，但迁移非法。与从 `ACCEPTED` 直接转为 `SUCCEEDED` 或 `FAILED`
+  一样，必须返回 `ENTELEA_E_STATE`，原回执和调用方输出对象均保持不变。
+- **字段组合非法**：拒绝 `CANCELLED` 搭配 `CONFIRMED` 或非取消结果码，
+  也拒绝 `FAILED` 搭配 `ENTELEA_E_CANCELLED`。拒绝时不得改写原回执和输出对象。
+- **终态重放**：取消已结算后，重复相同更新必须幂等。对同一取消终态改填
+  另一种 `effect` 必须返回 `ENTELEA_E_CONFLICT`，不得覆盖原回执。
+  迟到回读只能按原 `request_id` 追加证据，不得改变终态。
 
 ## 13. 未决项
 
@@ -467,5 +523,8 @@ Broker Receipt。完整关联可以用 Evidence 引用实现，不必扩张 V1 �
 | 模型提案与实际提交关联 | 已获所有者批准；V1 不变，未实现 |
 | Goal 来源、Experiment profile 与 permit envelope 准入 | 已获所有者批准；V1 不变，未实现 |
 | 模型替换：预测前提与已受理请求复查 | 已获所有者批准；未实现 |
+| 控制时钟命名与取消迁移的宿主验收 | 已获所有者批准；V1 不变，未实现 |
+| 回执恢复、执行额度与清理 | 已获所有者批准；V1 不变，未实现 |
+| 自动响应与系统 App 管理判权 | 已获所有者批准；V1 不变，未实现 |
 | 实现 | 未开始 |
 | 实现验证与验收 | 未开始 |

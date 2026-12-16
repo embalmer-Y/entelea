@@ -25,7 +25,7 @@ Storage/Memory 由多个独立数据域组成。每个域必须有独立 writer�
 - 为 [Fast Loop](../terminology.md#term-fast-loop) 和
   [Slow Loop](../terminology.md#term-slow-loop) 提供有界 Working state、
   Sensor Buffer 和检索面；
-- 保存经过 consent 的 Episodic、Semantic、Procedural 和
+- 保存经过 consent 的 Episodic、Semantic、[Procedural Memory](../terminology.md#term-procedural-memory)（保存可复用步骤的程序记忆）和
   [World Model](../terminology.md#term-world-model) 数据；
 - 保存 App、Action、Factory 产物引用与关联 evidence；
 - 将 Secret、Identity/Policy、Audit 与普通记忆彻底隔离；
@@ -212,10 +212,18 @@ revocation。模型自由文本不得直接写成 semantic truth；需要独立 
 
 ## 8. Procedural Memory
 
-Procedural Memory 保存版本化步骤、前置条件、规则版本、参数引用和相关
-evidence。步骤可以引用 App Operation，但执行前必须重新解析当前版本资格
-和 Operation interface；Broker 必须逐次判权。App 版本资格仍由
-Update/Delivery 管理，实例 lifecycle 仍由 App Manager 管理。
+程序记忆保存版本化步骤、前置条件、规则版本、参数引用和相关证据。
+步骤可以引用 App Operation。执行前必须重新解析当前版本资格和操作接口。
+Broker 必须逐次判权。Update/Delivery 管理版本资格，App Manager 管理实例。
+
+从经历提取[行为映射](../terminology.md#term-behavior-mapping)（按情境提出动作的规则）时，
+按 [AI Core 的映射条件](ai-core.md#behavior-mapping)关联来源、适用条件和
+验证记录。保留影响选择的外部协助，例如当时由实验人员提供了托盘。
+记住步骤不等于启用技能，记录中不得保存可复用的执行许可。
+
+快环只能读取当前有效的有界投影。源经历被删除、同意被撤回或依赖版本
+失效时，按 §16 阻断不再合格的派生记录及缓存，通知使用方重新评估。
+已经交付的产物按 §16.1 核对影响，不能由记忆服务自行更改版本资格。
 
 ## 9. World Model Store
 
@@ -406,7 +414,7 @@ Broker 和相应审批流程执行，不由 Storage 自行修改 stable 资格�
 - Audit/Secret 仍必须是独立权限域；
 - full DB 可用不证明 recovery、delete propagation、redaction 或安全已通过。
 
-## 20. 安全与权限
+## 19. 安全与权限
 
 - 每个 domain、path、index 和 export 必须经过 capability/scope/policy；
 - source、consent 和 delete authority 不得由 App 自填；
@@ -417,7 +425,7 @@ Broker 和相应审批流程执行，不由 Storage 自行修改 stable 资格�
 - Storage 不得把数据存在解释为 verified truth、stable Artifact 或
   execution permission。
 
-## 21. 验收与负向测试
+## 20. 验收与负向测试
 
 负向测试至少验证：
 
@@ -428,6 +436,9 @@ Broker 和相应审批流程执行，不由 Storage 自行修改 stable 资格�
 - 本轮未选中、工作区换代或模型超时导致正式请求记录丢失；
 - 把未执行候选、外部干预或未知效果当成真实成功，迟到回读重复计奖；
 - 删除源经历后仍从缓存或汇总指标恢复已失效的学习进展；
+- 仅保存候选就触发操作，或用旧映射复用已撤销的许可。对调有无外部
+  协助的经历，核对提取的步骤没有丢失适用条件。删除后再恢复备份，
+  失效投影不得重新进入快环；
 - consolidation crash before/after commit；
 - vector/raw projection、model context 或 export leakage；
 - backup/tombstone、policy 和 consent conflict；
@@ -450,7 +461,7 @@ Broker 和相应审批流程执行，不由 Storage 自行修改 stable 资格�
   Update qualification 的次数为 0；
 - corruption/full/readonly 时 success-shaped empty result 数为 0。
 
-## 22. 未决项
+## 21. 未决项
 
 1. 最低记忆类型与保留规则。
 2. MCU log/summary/index 的真实容量。
@@ -460,7 +471,7 @@ Broker 和相应审批流程执行，不由 Storage 自行修改 stable 资格�
 6. AffectTag 持久化。
 7. SecretStore/rotation backend。
 
-## 23. 研究依据
+## 22. 研究依据
 
 - ACT-R 的 declarative/procedural separation：
   [ACT-R](https://act-r.psy.cmu.edu/book/Chapter1/index.html)
@@ -477,7 +488,7 @@ Broker 和相应审批流程执行，不由 Storage 自行修改 stable 资格�
   低维时序、媒体和 episode 元数据的训练组织；采用哪一投影须固定版本，
   不宣称对其他训练框架自动无损兼容。
 
-## 24. 开发进度
+## 23. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
@@ -486,5 +497,7 @@ Broker 和相应审批流程执行，不由 Storage 自行修改 stable 资格�
 | 经历导出、索引替换与训练派生 | 已获所有者批准；未实现 |
 | 个体 Goal/承诺、实验经历与生产数据隔离 | 已获所有者批准；未实现 |
 | 请求记录寿命、选择依据与学习反馈关联 | 已获所有者批准；未实现 |
+| 章节编号 | 已获所有者批准；运行语义未改变 |
+| 程序记忆的适用条件与失效传播 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

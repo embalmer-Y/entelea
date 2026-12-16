@@ -72,6 +72,21 @@ Slow Loop:          goal -> World Model / plan -> Action candidate
   [attention metadata](../terminology.md#term-attention-metadata) 只能读取
   safety state 的有限摘要，不得修改。
 
+<a id="fixed-control"></a>
+### 2.1 固定功能的责任边界
+
+判断一项功能是否属于底层控制，先看 AI Core 或 App 管理服务失效时，
+设备仍须维持什么状态。必须持续调节的功能属于[自主维持](../terminology.md#term-autonomic-maintenance)，
+例如必要的热管理。指定输入触发的局部响应属于[固定反射](../terminology.md#term-fixed-reflex)，
+例如在既定范围内纠正姿态扰动。两者都不能等待普通 App 启动或模型判定。
+可以推迟的健康巡检不承担这两类职责。
+
+平台负责实现，Safety Plane 约束实际输出。每项功能必须在设备合同中
+明确输入来源与时效、周期或触发条件、输出范围、响应时限和失效处理。
+受控程序按 §2 取得执行资格，只在批准范围内闭环。输入失效或前提
+丧失时，按设备和负载验证过的策略转入安全状态。独立停止与互锁不等
+普通请求获准。个体不能停用或改写这些机制，变更须经独立授权和验证。
+
 ## 3. 组件
 
 | 组件 | 责任 |
@@ -206,9 +221,11 @@ SYSTEM_FAIL -> HALT (terminal)
 8. 采集 fresh readback。Safety Plane 把 submission、driver、stop 和 readback
    证据返回 Broker；只有 Broker 才记录
    [`ActionReceiptV1.effect`](../terminology.md#term-receipt-effect)。
-9. 根据独立证据，动作未提交或合同证明无副作用时可由 Broker 写
-   `effect=NONE`；已提交但缺少有效确认时写 `effect=UNKNOWN`；符合
-   readback 或独立合同确认时写 `effect=CONFIRMED`。
+9. Broker 按[回执状态机](action-broker.md#6-receipt-状态机)结算。取消时以
+   原回执的前态为准，不能凭未提交证据把从 `RUNNING` 取消的效果改成 `NONE`。
+   其他终态仅在独立证据证明未提交或合同证明无副作用时可写 `effect=NONE`。
+   已提交但缺少有效确认时写 `effect=UNKNOWN`。只有成功且经合格回读或独立
+   合同确认效果，才可写 `effect=CONFIRMED`。
 10. 提交最小 Audit/Evidence 记录；审计失败不得撤销已经发生的物理效果。
 
 除 Safety/Platform 的唯一提交边界外，其他源码不得直接调用产品 GPIO/PWM
@@ -246,9 +263,11 @@ Safety command 和 Broker 路径。
 
 ### 8.1 学习控制的独立保障
 
-非安全状态估计或世界模型不能替换独立安全输入；关键传感、互锁、停止与限幅仍有
-不依赖模型、普通队列和远端服务的路径。学习策略属于提案或经验证的
-受限控制实现，不因运行频率高而自动成为 L0。
+非安全状态估计或世界模型不能替换独立安全输入。关键传感、互锁、停止与限幅
+必须有不依赖模型、普通队列和远端服务的路径。学习策略可以提出动作，
+或作为经验证的受限控制实现。运行频率再高、成功次数再多，也不能取得
+[固定功能](#fixed-control)的职责。保护介入的事实单独记录，不能算作
+个体自己预见并避开了风险。
 
 模型预测的范围、操作的成功容差、Safety 的硬限值是三个不同合同。
 模型只能建议更保守的候选；不能改硬限值、扩大包络或把高 confidence
@@ -276,8 +295,9 @@ Safety command 和 Broker 路径。
 
 [Experiment Profile](../terminology.md#term-experiment-profile) 可以让 AI
 Core 在预批准的区域、设备、I/O、工作单、速度/力/能量/数量和时段内
-自主选择 L3–L5 Action，但不能把宽权限写入 Safety 本身。Broker/Platform
-只向 Safety 提交每次具体命令；Safety 不信任 profile、模型或 WorkPermit 的
+自主选择以下[动作类别](../terminology.md#term-action-level)中的动作：`DEVICE_IO`、
+`PHYSICAL_PROCESS` 和 `REPLICATION`。实验权限不得写入 Safety 本身。
+Broker/Platform 只向 Safety 提交每次具体命令；Safety 不信任 profile、模型或 WorkPermit 的
 自报值，仍在输出边界复核当前设备 envelope、互锁、e-stop 和停止条件。
 
 实验 envelope 由独立部署/治理过程建立，profile_epoch 与目标物理配置绑定。
@@ -287,8 +307,8 @@ Core 在预批准的区域、设备、I/O、工作单、速度/力/能量/数量
 效果仍按既有停止和 evidence/Receipt 对账。
 
 开放实验网络、模型崩溃或自动 App 演化均不进入 Safety Path 的时钟和
-调度。Safety 不因模型不可用而放宽，也不因 L4/L5 实验获准而依赖人类或
-网络逐次确认。
+调度。模型不可用时，Safety 不放宽限制。即使 `PHYSICAL_PROCESS` 或
+`REPLICATION` 实验获准，Safety 也不依赖人类或网络逐次确认。
 
 ## 9. 时序与优先级
 
@@ -344,7 +364,7 @@ SecretStore、TLS credential、
 signer、Owner approval token 和 device private key 必须分域。Memory、Plan、
 Workspace 和普通日志只能记录非敏感 key ID、digest、request ID 和操作结果。
 
-## 13. 负向测试
+## 12. 负向测试
 
 负向测试至少验证：
 
@@ -359,6 +379,9 @@ Workspace 和普通日志只能记录非敏感 key ID、digest、request ID 和�
 - e-stop ISR 与 commit 同时发生、latched clear、`SYSTEM_FAIL`、WDT 重入；
 - Affect/Drive 或 attention metadata 扩大 range、修改安全参数、延长 budget
   或延迟 force path；
+- 分别使 AI Core、App 管理服务和感受更新不可用，核对必要调节与固定反射
+  仍按设备合同工作或进入指定安全状态。再使控制输入过期，核对失效路径、
+  实际输出与独立停止时限，不得等待应用重启；
 - peer、Factory、Artifact 或模型文本把 signed/approved/attested 变成
   output authority；
 - commit 后取消被自动重试、报告 rolled back，或直接覆盖 Receipt 终态；
@@ -368,7 +391,7 @@ Workspace 和普通日志只能记录非敏感 key ID、digest、request ID 和�
 - Experiment profile 过期、撤销、越区、缺校准或失去独立 e-stop 后仍提交；
   模型生成 App、开放网络或 Goal `SELF` 修改 Safety envelope。
 
-## 14. 验收指标
+## 13. 验收指标
 
 - 全部产品保护输出必须只有 Safety driver/commit 路径；静态与运行检查发现
   的旁路数量为 0。
@@ -384,7 +407,7 @@ Workspace 和普通日志只能记录非敏感 key ID、digest、request ID 和�
   诊断数据定标，并由 [Owner](../terminology.md#term-owner) 确认；本文不
   预先声明数值。
 
-## 15. 未决项
+## 14. 未决项
 
 1. Secure Boot/MCUboot、生产 root/provisioning 和平台 key storage 等级。
 2. Full profile 的 signer/attestation 服务、key rotation 和 revocation。
@@ -393,7 +416,7 @@ Workspace 和普通日志只能记录非敏感 key ID、digest、request ID 和�
 5. C native 在何时需要独立进程或 VM 隔离，不能长期依赖同址可信边界。
 6. 复制设备 identity issuance、onboarding、数量和撤销流程。
 
-## 16. 开发进度
+## 15. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
@@ -402,5 +425,8 @@ Workspace 和普通日志只能记录非敏感 key ID、digest、request ID 和�
 | 学习控制与独立保障边界 | 已获所有者批准；未实现 |
 | Experiment Safety Envelope 与自主物理试验 | 已获所有者批准；未实现 |
 | 模型替换：预测投影与提交前复核 | 已获所有者批准；未实现 |
+| 独立保护、实验动作类别与取消效果 | 已获所有者批准；未实现 |
+| 章节编号 | 已获所有者批准；运行语义未改变 |
+| 自主维持、固定反射与独立保护 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |

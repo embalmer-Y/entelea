@@ -28,7 +28,7 @@ Core-Lite 运行 [Fast Loop](../terminology.md#term-fast-loop)（快环）、
 [Action Broker](../terminology.md#term-action-broker)（受控动作准入器），
 真实输出仍由 [Safety Plane](../terminology.md#term-safety-plane)（独立安全
 平面）保留否决权。[AI Core](../terminology.md#term-ai-core)（认知与编排
-模块）不得把 L0 Safety/Platform 路径作为内部函数直接调用。模型失效时，
+模块）不得把独立保护与底层控制当作内部函数直接调用。模型失效时，
 已批准的固定功能应按自身依赖继续运行。
 
 ## 2. 能力分级
@@ -39,10 +39,9 @@ Core-Lite 运行 [Fast Loop](../terminology.md#term-fast-loop)（快环）、
 | `CL-1` | 本地快环、有限工具、自发维护/学习 Goal | 有界 [`ActionRequest`](../terminology.md#term-action-request)（版本化动作请求）、Receipt 和 working memory |
 | `CL-2` | 远端慢环、有限 Development/App 演化协调、更多预测 | 远端请求有界，结果由本地校验和选用；资源、停止和实验 profile 实测后开放 |
 
-这里的 `CL-0/CL-1/CL-2` 是 Core-Lite 产品能力分级，不是
-[action level](../terminology.md#term-action-level)（动作风险级别），也不是 AI Core 的
-L1–L4 认知时钟。列出能力不表示已经实现；正式 Lua、Zenoh-Pico 和多 App
-支持仍须通过对应验收。
+`CL-0/CL-1/CL-2` 只表示 Core-Lite 的产品能力分级，不指代
+[动作类别](../terminology.md#term-action-level)或[控制时钟](../terminology.md#term-control-clock)。
+列出能力不表示已经实现。正式支持 Lua、Zenoh-Pico 和多 App 仍须通过对应验收。
 
 ## 3. 控制环与实时调度
 
@@ -182,7 +181,7 @@ API、行为、资源与停止检查，再由 Update/Delivery 决定自动 trial
 active instance 不被原地写入；切换只发生在已批准调用边界并可回滚。
 
 `LOADED` 是后端内部事实。初始化和 host binding 完成后才能发布 `READY`。
-运行时超时或 trap 必须进入相应的失败或对账流程；独立 L0 仍按安全合同
+运行时超时或 trap 必须进入相应的失败或对账流程；独立保护与底层控制仍按安全合同
 维持、限幅或切断输出。
 
 [Architecture Increment](../terminology.md#term-aic) 3（AIC-3）中，WAMR
@@ -253,17 +252,20 @@ tensor 不进入共享工作状态。处理器或设备绑定变化时失效旧�
 
 | 故障 | Core-Lite 行为 |
 | --- | --- |
-| cloud/model `DOWN` | 关闭 Slow Loop；固定功能继续 |
+| cloud/model `DOWN` | 按[慢环依赖](ai-core.md#56-未知与降级)停用失去后端的能力。仅有远端慢环且无可用路径时，慢环不可用。固定功能继续 |
 | Zenoh partition | 本地 Action 和安全路径继续；[peer](../terminology.md#term-peer)（对端）task 标为 unavailable |
 | storage/audit error | 按数据域 fail-closed 或 degraded；不得伪造空状态 |
 | Wasm/Lua timeout/trap | 终止实例，Receipt `state=FAILED`；`effect` 按证据判定 |
-| cancel before `RUNNING` | `state=CANCELLED`、`result=ENTELEA_E_CANCELLED`、`effect=NONE` |
-| cancel after I/O commit | `state=CANCELLED`、`result=ENTELEA_E_CANCELLED`、`effect=UNKNOWN`；等待 readback/stop evidence |
+| 从 `ACCEPTED` 直接取消 | 未交出执行权，`effect=NONE` |
+| 从 `RUNNING` 取消，尚未提交 I/O | 阻止提交，保留未提交证据，`effect=UNKNOWN` |
+| 从 `RUNNING` 取消，I/O 已提交或提交点不明 | 停止新工作，等待 readback/stop evidence 并对账，`effect=UNKNOWN` |
 | clock/WDT blind | 拒绝未证明时序动作；达到阈值时进入 `system_fail` |
 | heap/stack/queue exhaustion | bounded failure；不得停止 Safety Path |
 | experiment profile expired/revoked | 关闭模型开放网络、自动 promotion 和新实验物理动作；已提交动作按原 Receipt/evidence 对账 |
 
-取消不证明请求未提交，也不撤销已经发生的效果。
+表中取消指原动作按 [Broker V1](action-broker.md#6-receipt-状态机)结算为
+`state=CANCELLED`、`result=ENTELEA_E_CANCELLED`。发出取消请求不证明未提交，
+也不撤销已经发生的效果。
 [非幂等](../terminology.md#term-idempotency) Action 的
 `effect=UNKNOWN` 时不得自动重试。
 
@@ -297,15 +299,15 @@ Flash、Zenoh、日志、
 - Affect/Drive 和 attention metadata 不参与 output limit、trial grant、
   approval 或 e-stop。
 - Experiment Profile 可以预批准 Lua/App 自动试用、实验网络和低风险 I/O；
-  L4/L5 实验则必须绑定独立 work/[permit envelope](../terminology.md#term-permit-envelope)、
-  区域、能量/数量和停止
-  面。Profile 生效期间每个动作仍由 Broker 产生独立 Receipt，不要求
+  `PHYSICAL_PROCESS` 和 `REPLICATION` 实验则必须绑定独立
+  work/[permit envelope](../terminology.md#term-permit-envelope)、区域、能量/数量和停止面。
+  Profile 生效期间每个动作仍由 Broker 产生独立 Receipt，不要求
   Owner 逐次命令或批准。Profile 一旦过期或撤销，开放网络、自动 promotion
   和新物理动作立即失效。
 - 生成的 Lua/App 可以调用的 host import、I/O 和网络类别由 candidate
   manifest 固定；远端模型、App self-report 或活跃 instance 不得临时扩大。
 
-## 13. 负向测试与验收指标
+## 12. 负向测试与验收指标
 
 负向测试至少验证：
 
@@ -340,7 +342,7 @@ Flash、Zenoh、日志、
 VM 指令执行、宿主调用和真实输出。产品运行时按同板数据和已确认的资源与
 停止约束裁决。
 
-## 14. 未决项
+## 13. 未决项
 
 1. 按 [App Manager](app-manager.md#6-平台兼容层) 实现首批 host binding；
    板级开发前核对 ESP32-S31 的具体板型、Zephyr 支持状态和工具链。
@@ -354,7 +356,7 @@ VM 指令执行、宿主调用和真实输出。产品运行时按同板数据�
 5. 模型生成 Lua 自动 trial/promotion 的静态检查、行为测试、段间冷切换、
    rollback anchor 和实验 stable 资格。
 
-## 15. 开发进度
+## 14. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
@@ -364,5 +366,7 @@ VM 指令执行、宿主调用和真实输出。产品运行时按同板数据�
 | 自发 Goal、远端模型与 Lua 自演化 | 已获所有者批准；AIC-3 基线不变，未实现 |
 | 本地目标选择、普通请求容量与断连处理 | 已获所有者批准；未实现 |
 | 模型替换：Core-Lite 预测与回读投影 | 已获所有者批准；未实现 |
+| Core-Lite 分级、控制时钟与取消回执 | 已获所有者批准；未实现 |
+| 远端模型断链时的慢环降级 | 已获所有者批准；未实现 |
 | 新实现 | 未开始 |
 | 验证与所有者评审 | 未开始 |
