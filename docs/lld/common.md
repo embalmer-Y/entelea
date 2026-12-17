@@ -1,7 +1,5 @@
 # 低层设计（LLD）：Common 公共基础合同
 
-> 本文遵循[术语与文档写作规范](../terminology.md)。术语首次出现时链接
-> 全局定义；API 标识和稳定枚举值保持不变。
 > [Common](../terminology.md#term-common) 定义跨模块复用的底层语义，不是
 > 运行时服务，也不拥有设备权限。
 > Common 不能依赖 [Action Broker](../terminology.md#term-action-broker)、
@@ -39,7 +37,7 @@ Common 不定义：
   领域数据对象；
 - 存储介质、[journal](../terminology.md#term-journal)（顺序日志实现）
   原子性、保留、删除、恢复或平台资源预算；
-- OS/RTOS、Wasm、Lua、网络或硬件适配行为。
+- 操作系统、进程、网络或硬件适配行为。
 
 这些领域语义分别由 [Action Broker](action-broker.md)、[安全与身份](safety-identity.md)、
 [通信](communication.md)、[App Manager](app-manager.md)、[存储与记忆](storage-memory.md)
@@ -52,7 +50,7 @@ AI / Control / Services / Domain capabilities
                     |
                     +----> Common 基础合同
 
-Linux / Windows / Zephyr adapters
+Linux / Windows adapters
                     +----> Common + 所实现模块的公共端口
 ```
 
@@ -109,6 +107,8 @@ V1 使用显式的有符号 32 位映射：
 
 ### 3.1 表示与兼容
 
+- C11 调用方通过 [`<entelea/result.h>`](../../framework/common/include/entelea/result.h)
+  引用结果码。`entelea_result_t` 使用 `int32_t`，匿名枚举只定义常量。
 - C 侧源级类型至少能无损表示上述有符号 32 位值；公开头文件必须显式
   定义每个符号并用编译期断言核对，不能依赖 C `enum` 的底层大小。
 - 跨语言、进程、网络和持久记录必须直接编码上述整数映射，不能重排为
@@ -122,6 +122,17 @@ V1 使用显式的有符号 32 位映射：
 每个领域 API 必须声明其允许的结果子集。Common 不允许任意模块把
 [`PENDING`](../terminology.md#term-pending) 当作统一的 Receipt
 `state`，也不允许从 `TIMEOUT` 或 `IO` 自动推导 `NOT_SENT`。
+
+### 3.2 公共结果码校验
+
+`bool entelea_result_is_valid(int64_t value)` 只对 §3 表中的 18 个值返回
+`true`，包括 `ENTELEA_PENDING` 和全部错误码。其他值返回 `false`。
+函数没有输出参数。各领域仍须检查自己的结果子集。
+
+调用方必须保留原始整数，校验通过后才能转为 `entelea_result_t`。
+例如，`4294967296` 的低 32 位与 `ENTELEA_OK` 相同，原值必须被拒绝。
+解码方负责检查输入字节是否完整、原值能否无损表示为 `int64_t`。
+已经丢失的高位无法通过数值校验恢复。
 
 ## 4. 标识、版本与 revision
 
@@ -183,6 +194,25 @@ tick 单位、起点 epoch、跨重启语义和有效性；这些装配事实不
 [C ABI](../terminology.md#term-c-abi)、字段编号和 tick 单位由首次实现该时钟
 的批次冻结。
 
+### 5.1 最小时间表示合同
+
+C11 调用方通过 [`<entelea/time.h>`](../../framework/common/include/entelea/time.h)
+使用 `entelea_instant_t`。字段 `clock_id` 为 `uint32_t`，`ticks` 为
+`uint64_t`。以下函数按值接收时点，返回 `bool`。
+`entelea_instant_is_zero` 检查两个字段是否都为零。
+`entelea_instant_has_clock_id` 只检查 `clock_id` 是否非零。
+
+| `{ clock_id, ticks }` | `entelea_instant_is_zero` | `entelea_instant_has_clock_id` | 调用方如何解释 |
+| --- | --- | --- | --- |
+| `{ 0, 0 }` | `true` | `false` | 仅在字段允许缺省时使用，例如无截止时间 |
+| `{ 0, 1 }` | `false` | `false` | 非零刻度缺少时钟域标识，必须拒绝 |
+| `{ 1, 0 }` | `false` | `true` | 有时钟域标识，零刻度可以表示该域的起点 |
+| `{ 1, 7 }` | `false` | `true` | 刻度值为 7，单位由时钟域确定 |
+
+`entelea_instant_same_clock_id(a, b)` 只在两个标识相同且非零时返回
+`true`，不比较刻度。调用方在比较刻度前仍须核实标识对应的可信时基
+及其有效性。三个函数均不读取时钟，也不判断截止时间是否已过。
+
 ## 6. Digest 与不透明字节串
 
 [digest](../terminology.md#term-digest) 至少必须显式包含：
@@ -224,8 +254,7 @@ Common 不决定：
 - JSON、CBOR（Concise Binary Object Representation）或其他
   [serialization](../terminology.md#term-serialization)（序列化）投影只定义
   表示，不改变领域含义；
-- C `struct` 不能作为线协议、[guest ABI](../terminology.md#term-guest-abi)
-  或持久记录直接复制；
+- C `struct` 不能作为线协议、进程间消息或持久记录直接复制；
 - 字段编号、整数宽度、数组/字符串长度、字节序、UTF-8 合法性和
   digest 字段由 schema 明确约束；
 - 重复控制字段、截断、尾随未定义数据、未知必选字段/版本均拒绝；
@@ -298,10 +327,10 @@ Common 只给出 [可替换端口的检查词汇](../hld.md#modular-upgrade)；
 
 ## 10. 未决项
 
-1. AIC 实现时固定 Common 源级头文件布局和各字段编号。
-2. 首批允许的 digest 算法和算法 ID 由验证依赖合同确定。
-3. `clock_id` 到具体 tick 单位、epoch 和平台时钟的装配表随 AIC-2/AIC-3 固定。
-4. Common C ABI 与跨语言生成工具不在本批实现。
+1. 其余 Common 头文件布局和各字段编号随对应实现批次确定。
+2. 允许的 digest 算法和算法 ID 由验证依赖合同确定。
+3. 接入实际时钟时确定 `clock_id` 到具体 tick 单位、epoch 和平台时钟的装配表。
+4. Common C ABI 与跨语言生成工具未实现。
 5. 是否增加预定义 duration、bounded span 或其他基础类型，按实际两个以上
    模块的共同需求评审，不预先扩张 Common。
 
@@ -309,8 +338,12 @@ Common 只给出 [可替换端口的检查词汇](../hld.md#modular-upgrade)；
 
 | 项目 | 状态 |
 | --- | --- |
-| LLD 术语与基础合同 | T1 已获所有者批准；未实现 |
+| LLD 术语与基础合同 | T1 已获所有者批准 |
 | 可替换端口与兼容检查 | 已获所有者批准；未实现 |
-| 结果码、时间、digest、编码与所有权归属 | 已文档化；未实现 |
-| 实现 | 未开始 |
-| 实现验证与验收 | 未开始 |
+| 公共结果码定义 | 类型、18 个常量和编译期断言已获所有者批准 |
+| [公共结果码校验](#32-公共结果码校验) | 整数校验已获所有者批准 |
+| [结果码宿主测试](../../tests/contract/common/result.c) | UCRT64 下 18 项数值映射正确。校验函数接受全部 18 个合法值，拒绝 11 个非法值，覆盖未知正负数、整数边界和截断风险。另测位宽、符号和各常量误改，均触发对应断言 |
+| [最小时间表示合同](#51-最小时间表示合同) | 时点类型和三个判断函数已获所有者批准 |
+| [时点宿主测试](../../tests/contract/common/time.c) | UCRT64 下两项字段类型检查通过。5 个时点和 7 对时点覆盖全零、非法组合、零刻度、整数边界和时钟域标识匹配 |
+| 其余实现与验收 | 未开始，含字节截断检查、跨语言投影、时钟读取与时基验证、digest、编码和缓冲所有权 |
+| 平台与进程间表示 | 本版设计已获所有者批准；公共结果码与时点合同不变 |

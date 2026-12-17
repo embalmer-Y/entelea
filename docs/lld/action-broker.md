@@ -1,8 +1,5 @@
 # 低层设计（LLD）：Action Broker
 
-> 本文遵循[术语与文档写作规范](../terminology.md)。术语首次出现时说明中文
-> 含义并链接全局定义；API 类型、字段和枚举值保留稳定英文写法。
-
 ## 1. 责任、范围与权威
 
 [Action Broker](../terminology.md#term-action-broker) 是本机所有
@@ -38,18 +35,10 @@ approval/policy/permit reference，但不生成 Owner 同意，也不接受模�
 ## 2. 控制路径与不可绕过边界
 
 ```text
-Fast Loop / reactive control       Slow Loop / deliberative control
-  本地规则、局部估计                 模型、世界模型、计划与搜索
-        \                              /
-         \--- Global Cognitive Workspace + attention metadata
-                         v
-                   Action Broker
-                         v
-              capability + budget + policy
-                         v
-                 Adapter / gateway
-                         v
-                  Safety Plane / Stop
+快环或慢环的提案 → AI Core 选择与复核 ─┐
+受管服务与 App 的宿主请求 ────────────┴→ Broker 判权、预留、调度 → 执行适配器
+                                                              ↓ 如需实际输出
+独立保护与停止 ──────────────────────────────────────────→ 安全网关
 ```
 
 - [Fast Loop](../terminology.md#term-fast-loop)（快环）和
@@ -67,20 +56,13 @@ Fast Loop / reactive control       Slow Loop / deliberative control
 - 只有 Safety Plane 能提交、限幅或关闭真实输出；即使 Broker 处于已接受
   或运行态，Safety 仍可撤销执行资格。
 
-## 3. 组件
+## 3. 准入与执行的分工
 
-| 组件 | 责任 | 禁止事项 |
-| --- | --- | --- |
-| `RequestDecoder` | 版本、字段、大小和 canonical schema | 从自由文本解析权限 |
-| `IdentityResolver` | 验证可信宿主注入的 `principal` | 接受 C 结构体或网络自称身份 |
-| `CapabilityGate` | manifest ∩ policy ∩ runtime [scope](../terminology.md#term-scope) | 以 Operation 类型推导权限 |
-| `BudgetArbiter` | CPU、内存、输出、网络、模型和物理额度预留 | 超限后“尽力执行” |
-| `RiskPolicy` | [action level](../terminology.md#term-action-level)、profile、审批和 [permit](../terminology.md#term-permit) | 生成用户确认或把实验包络扩为生产权限 |
-| `ExecutorRegistry` | 只映射已注册 [Adapter](../terminology.md#term-adapter) | 泛化为万能 shell |
-| `ReceiptLedger` | 单调状态迁移与结果归属 | 用模型文本补写效果 |
-| `Cancellation` | 传播取消并收集停止 [evidence](../terminology.md#term-evidence) | 声称撤销已发效果 |
-| `SensorimotorVerifier` | 预测约束、[readback](../terminology.md#term-readback) 和确认匹配 | 把驱动返回视为物理成功 |
-| `AuditSink` | 写入拒绝、受理、终态和资源账单 | 保存 Secret 或模型原文 |
+以[放杯](../../README.md#action-trace)为例，先准入夹爪 App 调用。它要操作设备，
+宿主再按[委托范围](app-manager.md#delegation)申请子动作。每次只派给已注册的
+[适配器](../terminology.md#term-adapter)。两个请求分别保留授权依据、资源账单、
+执行与停止[证据](../terminology.md#term-evidence)，各有自己的回执。
+子动作已经改变了输出，父调用仍可能失败。不能把父调用失败理解为设备没动过。
 
 ## 4. 公共与扩展数据类型
 
@@ -174,10 +156,8 @@ ActionEnvelope
 准入和授权计算的输入，不等同于 `permit`。`idempotency_key` 必须绑定可重放
 语义，不能只作去重字符串。
 
-未来消息不得直接序列化 C `enum`、`sizeof` 或指针。
-[Full profile](../terminology.md#term-full-profile) 可以采用 JSON 投影，
-跨设备或 Zephyr 采用 CBOR（Concise Binary Object Representation）和 CDDL
-（Concise Data Definition Language）。未知必选字段必须拒绝，已知可选字段
+消息按[公共编码规则](common.md#7-schema序列化与版本投影)独立版本化，
+不得直接序列化 C `enum`、`sizeof` 或指针。未知必选字段必须拒绝，已知可选字段
 只按版本兼容规则处理。`requester_identity` 和 `auth_context_digest`
 是可验证身份声明，不是 `entelea_principal_t`；本地主体 handle 只在可信
 Broker/Adapter [IPC](../terminology.md#term-ipc) 内创建，不可跨网络序列化
@@ -189,6 +169,38 @@ V1 的 [`source`](../terminology.md#term-source) 是 Receipt 更新的来源归�
 [`kind`](../terminology.md#term-source-kind) 是该归属的类型标识；两者都不是
 `principal` 或 capability。`source-id + kind` 的字段编号、命名域、允许值和
 序列化仍是 AIC-1 未决合同。
+
+### 4.1 动作请求的表示与校验
+
+C11 调用方通过 [`<entelea/action_request.h>`](../../framework/action-broker/include/entelea/action_request.h)
+使用 `struct entelea_action_request_v1`。它表示已经解码的请求。
+
+| 字段 | C 类型 | V1 规则 |
+| --- | --- | --- |
+| `request_id` | `uint64_t` | 必须非零。请求与回执通过该标识关联 |
+| `level` | `uint32_t` | 必须是下表中的动作类别。零保留 |
+| `deadline` | [`entelea_instant_t`](common.md#51-最小时间表示合同) | 两字段全零表示无截止时间。指定截止时间时，`clock_id` 必须非零，`ticks` 可以为零 |
+| `idempotent` | `bool` | `true` 和 `false` 都是合法的[幂等声明](../terminology.md#term-idempotency)。重试条件见 [§9](#9-失败取消幂等与恢复) |
+
+动作类别的管理边界见 [HLD 动作类别](../hld.md#action-classes)。
+数值只用于区分类别，不表示权限大小或审批顺序。
+
+| `level` | 动作类别 | C 符号 |
+| --- | --- | --- |
+| 1 | `OBSERVE` | `ENTELEA_ACTION_OBSERVE` |
+| 2 | `WORKSPACE` | `ENTELEA_ACTION_WORKSPACE` |
+| 3 | `MANAGED_SYSTEM` | `ENTELEA_ACTION_MANAGED_SYSTEM` |
+| 4 | `DEVICE_IO` | `ENTELEA_ACTION_DEVICE_IO` |
+| 5 | `PHYSICAL_PROCESS` | `ENTELEA_ACTION_PHYSICAL_PROCESS` |
+| 6 | `REPLICATION` | `ENTELEA_ACTION_REPLICATION` |
+
+`entelea_action_request_validate()` 在调用期间只读借用请求，返回后不保留
+引用。空指针、零请求 ID、未知类别或非零刻度缺少时钟域标识时，返回
+`ENTELEA_E_INVALID`。其余情况返回 `ENTELEA_OK`。所有路径均保留输入。
+
+解码方必须在类型转换前检查整数范围和布尔编码。校验成功仅表示字段
+符合上表。函数不读取时钟，不判权，不创建回执，也不执行动作。
+Broker 仍须按 [§5](#5-受理顺序)核实时基、请求标识的绑定和执行资格。
 
 ## 5. 受理顺序
 
@@ -218,7 +230,7 @@ V1 的 [`source`](../terminology.md#term-source) 是 Receipt 更新的来源归�
 7. 解析 Adapter；不存在时返回 `ENTELEA_E_UNSUPPORTED`，不能退到 shell
    或泛化 I/O。
 8. 对有物理效果的动作按操作合同建立观察窗口，预填安全约束，按 §8 核对预测要求。
-9. 登记 `ACCEPTED`；AIC-3 对可能有副作用的请求必须按 §6.1 持久化后
+9. 登记 `ACCEPTED`；对可能有副作用的请求必须按 §6.1 持久化后
    才对外确认受理。
 10. 写入 [audit](../terminology.md#term-audit)；审计后端失败必须按模块
     合同降级或拒绝，不能伪造写入。audit 和
@@ -236,7 +248,7 @@ V1 的 [`source`](../terminology.md#term-source) 是 Receipt 更新的来源归�
 
 1. `ACCEPTED`：Broker 已通过 [identity](../terminology.md#term-identity)
    （可信身份）、目标、schema、budget、policy 和
-   资源预留检查，并建立请求记录，但尚未签发执行权。AIC-3 对可能有
+   资源预留检查，并建立请求记录，但尚未签发执行权。对可能有
    副作用的请求还要求先持久化该状态，才可以对外确认受理。此状态的
    `result=ENTELEA_PENDING`、`effect=NONE`。
 2. `RUNNING`：Broker 已复查资格、时限和撤销状态，并将请求交入调度边界。
@@ -286,7 +298,7 @@ V1 用原回执的迁移前态校验取消更新，不用实际提交点选择�
 提交和停止证据仍须独立留存，供停止、回读和对账使用。派发确实失败时，
 Broker 按 `FAILED` 的证据规则结算，不能为了记录 `NONE` 而把取消改成失败。
 
-### 6.1 AIC-3 持久化与调度边界
+### 6.1 持久化与调度边界
 
 1. 对可能产生副作用的请求，先预留调度、Receipt 和必要 evidence 容量；
    持久化 `ACCEPTED` 后才确认受理。
@@ -317,10 +329,10 @@ Broker 按 `FAILED` 的证据规则结算，不能为了记录 `NONE` 而把取�
 | Fast Loop | 有界异步提交；周期内仅做本地校验和排队，不等待账本、App 或 I/O；持久化后的受理与终态可查询 | 周期 budget、step/call deadline |
 | Slow Loop | 异步 Plan/Tool 调度，可以分段等待 | 总 deadline、取消、budget 耗尽 |
 | Safety Path | 独立中断、保护线程或硬件互锁 | 安全输出或系统停机 |
-| 审计 | 快路径最小记录、可持久化后台补全 | 有界环，丢失可计数 |
+| 审计 | 快路径保留最小记录，后台补全。与普通遥测分开预留 | 容量不足或写入失败显式报告，按[证据要求](observability.md#满载与恢复)处理 |
 
 注意力标签不抢占 Safety Path，也不能使长时间排队请求跳过已预留 budget。
-队列必须区分 `OBSERVE`、`WORKSPACE`、`MANAGED_SYSTEM` 和物理级，防止
+队列按动作类别和实际资源需求隔离或预留容量，防止
 高吞吐 telemetry 饿死回执。
 公共状态合同只验证 deadline 的表示，不读取时钟，也不执行过期检查。
 Broker 和执行适配器注入时钟：时钟读取失败或时基
@@ -330,7 +342,7 @@ effect，必须显式停止并等待状态。
 ## 8. 预测控制、确认与闭环
 
 I/O 类 Action 按操作合同固定观测时窗和确认判据。Broker 另按
-[Sensorimotor 的预测用途](sensorimotor.md#81-预测角色与用途)核对适用的
+[Sensorimotor 的预测用途](sensorimotor.md#prediction)核对适用的
 预测引用或缺失原因。只有前者才关联 `prediction_id`、预期范围和不确定性。
 必需预测在受理前必须通过校验。即使有获准基线，也须取得符合本次要求
 的结果才能受理，否则拒绝。可选预测缺失不妨碍独立确认。Broker 只提交
@@ -345,16 +357,16 @@ Matching active prediction + feedback -> Sensorimotor prediction error
 ```
 
 写函数成功不能证明物理效果。要求回读时，缺失、过期或目标不符的读数
-都不能支持 `CONFIRMED`。[正式闭环的预测误差](sensorimotor.md#11-prediction-error)
+都不能支持 `CONFIRMED`。[正式闭环的预测误差](sensorimotor.md#error)
 可供 Global Cognitive Workspace 和 Planner 使用，不能自动扩大权限。
 
 规则、模型、外部工具或动作段产生的请求都使用同一准入与结果规则，不增加
 “模型成功”或“预测成功”的 Receipt 状态，§4–§6 的 Action/Receipt V1 保持不变。
 
 候选预测可以在物理 Action 准入前计算，不能作为执行资格。Broker 准入时
-固定请求参数与当前依赖。对已采纳的[认知步骤](ai-core.md#63-异步失配)，
+固定请求参数与当前依赖。对已采纳的[认知步骤](ai-core.md#decision-checks)，
 可信宿主把依赖的有效性绑定到请求，失效时走现有撤销路径。Broker 在
-派发前复查。对[委托的子动作](app-manager.md#10-权限与数据)还须复核父调用
+派发前复查。对[委托的子动作](app-manager.md#delegation)还须复核父调用
 的有效上下文。Adapter 在实际提交边界核对本地版本、有效期与撤销状态，
 不解释模型。失效与提交必须能判定先后，不得只依赖异步取消消息。
 
@@ -386,12 +398,12 @@ Broker Receipt。完整关联可以用 Evidence 引用实现，不必扩张 V1 �
   `effect=UNKNOWN` 的非幂等动作不得自动重试。
 - idempotency key 必须包含 requester、target、operation、参数 digest、epoch 和
   safety revision；拒绝同键异参数。
-- 重启按[持久化与调度边界](#61-aic-3-持久化与调度边界)恢复。可信前态为
+- 重启按[持久化与调度边界](#61-持久化与调度边界)恢复。可信前态为
   `RUNNING`、提交点不明时先查询真实状态，不能因查询失败而推断未交付。
 - 取消获准后先阻止目标动作继续提交。执行器已接手或交付不明时，通知执行器并等待
   停止证据。停止超时必须记录故障，按停止状态不明处理。取消接口返回不证明
   原动作已停止。原回执按[状态机](#6-receipt-状态机)结算，取消请求不得
-  代替[停止 App 实例的授权](app-manager.md#13-停止取消与未知)。
+  代替[停止 App 实例的授权](app-manager.md#cancel)。
 - 分区副本、日志或网络对账不一致时
   [fail-closed](../terminology.md#term-fail-closed)，不选择更宽松状态。
 
@@ -410,14 +422,15 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 
 ## 10. 安全与能力边界
 
-- 分布式 peer 必须先送到本地 Broker；Zenoh、Factory 或 App 不能调用内部
-  Adapter 函数，也不能调用 Safety Plane 的执行或停止入口。
+- 对端的[普通请求](ai-core.md#普通请求)由本机决定是否采纳。由此产生的动作
+  必须经本地 Broker。Zenoh、Factory 或 App 不能调用内部 Adapter 函数，
+  也不能调用 Safety Plane 的执行或停止入口。
 - 曾来自模型、peer 或 [Artifact](../terminology.md#term-artifact) 的数据永不
   转换为 `principal`。
-- 同地址空间 C `principal` 现阶段只适用于可信 native；不可信 App 使用
-  Wasm、Lua 或进程隔离，并由可信 host 注入主体。
-- [Affect/Drive](../terminology.md#term-affect) 值只能影响建议排序、采样
-  频率或有界重试等待；不能授予、确认、修改审批级或延长物理 budget。
+- 同地址空间的主体引用只供可信宿主代码使用。App 使用受管隔离进程，
+  由宿主从已绑定的通道确定主体。
+- [Affect/Drive](../terminology.md#term-affect) 可以影响目标和选择，
+  不能授予权限、代替确认、修改审批级或延长物理预算。
 - Secret、生产密钥和 workcell 全局令牌不得出现在请求、日志、plan 或
   Global Cognitive Workspace。
 - Safety Plane、设备 identity 和显式
@@ -508,23 +521,21 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 
 ## 13. 未决项
 
-1. Full profile 的 IPC/API 绑定及跨语言生成工具。
-2. 单进程与多实例 Broker 的一致性、锁粒度和持久 journal 格式。
-3. 审批引用、双确认、Owner/治理 policy 与 Experiment envelope 的数据模型。
-4. Fast Loop 排队、Slow Loop 并发、物理截止与资源余量的目标平台参数。
-5. Zephyr 是否只使用编译期完整 schema 子集或引入运行期 CBOR 结构。
-6. AIC-3 由 Broker 对账并查询适配器/网关证据；跨服务、跨设备对账的复用机制留待后续批次。
+执行接口与账本格式、跨设备对账、审批与实验授权的具体表示，以及目标平台的
+并发和时限参数，在对应实现前确定。
 
 ## 14. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
-| LLD 术语与领域合同 | T1 已获所有者批准；Common/Broker 边界已确认，未实现 |
+| LLD 术语与领域合同 | T1 已获所有者批准，Common/Broker 边界已确认 |
 | 模型提案与实际提交关联 | 已获所有者批准；V1 不变，未实现 |
 | Goal 来源、Experiment profile 与 permit envelope 准入 | 已获所有者批准；V1 不变，未实现 |
 | 模型替换：预测前提与已受理请求复查 | 已获所有者批准；未实现 |
 | 控制时钟命名与取消迁移的宿主验收 | 已获所有者批准；V1 不变，未实现 |
 | 回执恢复、执行额度与清理 | 已获所有者批准；V1 不变，未实现 |
 | 自动响应与系统 App 管理判权 | 已获所有者批准；V1 不变，未实现 |
-| 实现 | 未开始 |
-| 实现验证与验收 | 未开始 |
+| 受管进程、动态操作及关联复核 | 本版设计已获所有者批准；V1 字段、数值、校验和迁移不变 |
+| [动作请求的表示与校验](#41-动作请求的表示与校验) | 已实现四个字段、六个类别的数值映射和只读校验，待所有者评审 |
+| [请求宿主测试](../../tests/contract/action-broker/request.c) | UCRT64 下类别映射和字段类型检查通过。六个类别各测 `idempotent=false` 和 `true`，共 12 个合法请求。另测 8 个非法请求和空指针。校验后逐字段核对输入不变 |
+| 其余实现与验收 | 未开始，含各类别准入规则、回执合同与状态迁移 |

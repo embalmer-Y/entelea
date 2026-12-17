@@ -10,7 +10,6 @@
 | Python 开发工具环境 | `.venv/` | 否。每个工作树独立创建；环境可由已提交的依赖声明重建 |
 | 其他开发工具的项目专用安装与缓存 | `.deps/tooling/<tool>/<version>/` | 否。共享宿主工具或容器镜像可由系统管理；项目仅提交版本约束和配置 |
 | 下载的第三方源码 | `.deps/<name>/<revision>/` | 否。`revision` 是锁定版本对应的目录标识，不用浮动分支作为构建输入 |
-| Zephyr west 工作区（如使用） | `.deps/west/<manifest-id>/` | 否。Zephyr 源码、`.west/` 和模块放在该工作区内，模块相对路径由已提交的 manifest 声明 |
 | 经批准入库的第三方源码 | `third_party/<name>/` | 是。保留上游许可、归属和来源记录，不与项目自有代码混放 |
 | 项目维护的第三方补丁 | `build-support/patches/<name>/` | 是。声明适用的上游版本、应用顺序和变更理由 |
 | 编译产物、固件、测试生成数据、日志及覆盖率 | `build/<target>/<preset>/` | 否。目标包含足以区分平台、架构或板卡的标识，预设区分配置和运行时 |
@@ -21,7 +20,26 @@
 
 SDK、交叉编译器、sysroot 和完整的厂商工具链安装在仓库外。开发者或构建环境显式提供 SDK 位置，仓库内只记录所需版本、来源、目标架构及选择方式。统一用 `ENTELEA_SDK_ROOT` 表示外置 SDK 根目录；项目管理的多版本安装按 `<sdk>/<version>/<host>/` 分隔。系统或厂商管理的安装可由版本化构建预设映射到显式传入的路径，不需要复制到项目目录。
 
-配置或构建时，须输出实际选中的工具版本和目标，并核对架构及 SDK 是否匹配。所需工具不可用或版本不匹配时直接报错，不静默切换到 `PATH` 上其他 SDK、不从另一个工作树借用产物，也不在构建过程中隐式联网安装。原生宿主工具也应通过受支持的版本约束和构建预设确定。Zephyr 源码与 west 模块属于源码依赖；Zephyr SDK 属于外置工具链，二者分别锁定。ESP32-S31 对应的 Zephyr 版本、板级目标和工具链在适配批次确认，本规范不预设其可用性。
+配置或构建时，须输出实际选中的工具版本和目标，并核对架构及 SDK 是否匹配。所需工具不可用或版本不匹配时直接报错，不静默切换到 `PATH` 上其他 SDK、不从另一个工作树借用产物，也不在构建过程中隐式联网安装。原生宿主工具也应通过受支持的版本约束和构建预设确定。
+
+### 2.1 Windows 宿主测试
+
+在 MSYS2 UCRT64 终端的仓库根目录运行
+[`bash build-support/test-result-ucrt64.sh`](../build-support/test-result-ucrt64.sh)，
+依次编译并运行公共结果码、时点表示和动作请求的合同测试。
+脚本使用当前 MSYS2 安装的 `/ucrt64/bin/gcc`，要求 GCC 16.2.0 和
+`x86_64-w64-mingw32` 目标。测试程序写入 `build/windows-x86_64/ucrt64/`。
+
+本次使用本机已有的工具。下表按 MSYS2 包元数据记录来源、版本和许可证。
+GCC、Binutils、MinGW-w64 的包名前缀均为 `mingw-w64-ucrt-x86_64-`。
+
+| 工具 | 包版本 | 许可证 |
+| --- | --- | --- |
+| [GCC](https://gcc.gnu.org/) 的 `gcc`、`libgcc` | `16.2.0-7` | GPL-3.0-or-later WITH GCC-exception-3.1 AND GFDL-1.3-or-later |
+| [Binutils](https://www.gnu.org/software/binutils/) | `2.47-5` | GPL-3.0-or-later AND GPL-2.0-or-later AND LGPL-3.0-or-later AND LGPL-2.0-or-later |
+| [MinGW-w64](https://www.mingw-w64.org/) 的 `crt`、`headers` | `14.0.0.r777.g38da246f8-2` | `crt` 为 ZPL-2.1，`headers` 为 ZPL-2.1 AND LGPL-2.1-or-later |
+| [Bash](https://www.gnu.org/software/bash/bash.html) | `5.3.20-3` | GPL-3.0-or-later |
+| [Coreutils](https://www.gnu.org/software/coreutils) | `9.0-1` | GPL-3.0-or-later |
 
 ## 3. 测试源码
 
@@ -30,7 +48,7 @@ SDK、交叉编译器、sysroot 和完整的厂商工具链安装在仓库外。
 | 单元测试 | `tests/unit/<module>/` | 测试模块行为与错误路径，默认不依赖网络和硬件 |
 | 公共合同与跨平台对照用例 | `tests/contract/<contract>/` | 共享状态机断言、协议向量和测试 App 行为；平台提供各自测试入口 |
 | 模块集成测试 | `tests/integration/<scenario>/` | 使用假后端或受控本机资源验证完整路径 |
-| 平台与仿真测试 | `tests/platform/<platform>/<suite>/` | 放平台入口和适配器测试配置；Zephyr `native_sim` 用例属于此类 |
+| 平台与仿真测试 | `tests/platform/<platform>/<suite>/` | 放平台入口、仿真和适配器测试配置 |
 | 真机测试 | `tests/hardware/<board>/<suite>/` | 放板级配置、夹具说明、测量方法和断言；刷写及操作须显式授权 |
 | 测试专用公共辅助代码、固定数据 | `tests/support/`、`tests/fixtures/` | 提交必要且无敏感数据的最小样本；运行生成的数据留在 `build/` |
 
@@ -58,7 +76,7 @@ Storage/Memory 的数据域和 consent 管理，不默认入库。训练、评�
 
 实验设备使用开放实验网段不代表开发主机、构建脚本或包下载自动获得开放
 egress。模型服务、数据类别、token/费用和端点类别仍由
-[Experiment Profile](hld.md#84-experiment-profile) 固定；生产构建/数据域
+[Experiment Profile](hld.md#experiment) 固定；生产构建/数据域
 不得复用实验 credential、缓存或网络策略。
 
 ## 5. 开发进度
@@ -68,4 +86,5 @@ egress。模型服务、数据类别、token/费用和端点类别仍由
 | 目录、隔离与依赖准入规范 | 已记录 |
 | 模型与评估资产归类 | 已获所有者批准；未引入依赖 |
 | Experiment 网络、数据与生产隔离 | 已获所有者批准；未实现 |
-| 构建预设、依赖锁、忽略规则和自动检查 | 尚未实现；由首次使用这些机制的批次交付 |
+| 构建预设、依赖锁、忽略规则和自动检查 | 公共结果码、时点表示和动作请求共用 UCRT64 测试入口，构建产物由 `/build/` 忽略，其余按需引入 |
+| 运行平台范围 | 本版设计已获所有者批准；未增减实际工具或依赖 |
