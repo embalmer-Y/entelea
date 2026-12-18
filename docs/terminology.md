@@ -15,6 +15,7 @@
 | <a id="term-app"></a>**App** | 有版本、声明和生命周期的受管软件单元。可提供多项操作或发布事件。[用途标签](hld.md#capability-facets)方便浏览；包版本、运行实例与调用由 [App Manager](lld/app-manager.md) 分别管理 |
 | <a id="term-manifest"></a>**manifest** | 声明版本、入口、接口、依赖、资源需求和限制。只是授权依据之一 |
 | <a id="term-operation"></a>**Operation** | App 或领域适配器提供的[可调用操作](lld/app-manager.md#operations)，有版本、用途、输入输出和副作用说明。它是动作的目标之一 |
+| <a id="term-app-dependency"></a>**App 依赖** | 实例或某项操作在特定条件下[需要的操作、数据或运行环境](lld/app-manager.md#app-dependencies)。可以有多个合格提供者；满足依赖不授予调用权限 |
 | <a id="term-semantic-binding"></a>**语义绑定** | 把输入输出关联到具体对象、量、时间、来源及适用条件。按需核对单位、坐标和证据性质。字段同名不证明含义相同 |
 | <a id="term-affordance"></a>**可供性（Affordance）** | 个体在具体条件下能借助某项操作获得什么信息或产生什么改变。例如，播放语音可以提醒附近的人。是否有效要看[实际经历](lld/storage-memory.md#7-语义记忆)，不由 App 标签或权限决定 |
 | <a id="term-operation-knowledge"></a>**能力知识** | 在可比条件下使用某项操作的结果、信息价值、代价、失败模式和适用范围。见[语义记忆](lld/storage-memory.md#7-语义记忆) |
@@ -50,6 +51,7 @@
 | <a id="term-value-evaluation"></a>**价值评估** | 结合需要、目标和承诺[比较后果](lld/ai-core.md#比较与仲裁)，包括信息价值和代价。与预测准确性分开 |
 | <a id="term-learning-feedback"></a>**学习反馈** | 依[实际结果](lld/ai-core.md#学习与适应)分项记录的奖惩与归因依据，不等于回执、预测误差或训练损失 |
 | <a id="term-learning-progress"></a>**学习进展** | 可比条件下相对基线的能力变化。新奇、尝试次数和自报成功不证明进步 |
+| <a id="term-generalization"></a>**泛化** | 将学到的关系或方法用于未练习过的情况。按[新情境的首次表现](hld.md#growth-tests)与获得新反馈后的适应速度分别评价 |
 
 ## 感知与预测
 
@@ -68,6 +70,7 @@
 | <a id="term-freshness"></a>**freshness** | 在相应时钟域和版本下对指定用途仍有效。过期不代表原记录损坏 |
 | <a id="term-state-estimate"></a>**`StateEstimate`** | 由观察推得的当前状态，保留依据、适用时间和不确定性 |
 | <a id="term-device-frame"></a>**`DeviceFrame`** | 设备、传感器与执行器的坐标和变换关系，与认知帧不同 |
+| <a id="term-body-schema"></a>**身体模型** | 从[动作与感知的关系](lld/sensorimotor.md#body-schema)估计当前身体能做什么、动作会带来哪些变化。它与设备标定和安全限值分开 |
 | <a id="term-world-model"></a>**世界模型** | 根据当前状态及适用条件预测未来状态或观察。可以由多个实现提供，不决定目标或确认效果 |
 | <a id="term-jepa"></a>**JEPA** | 联合嵌入预测架构（Joint-Embedding Predictive Architecture）。从上下文预测目标特征，[表征与动作条件预测](lld/sensorimotor.md#表征与-jepa)分别验证。不是操作语义格式 |
 | <a id="term-prediction"></a>**`Prediction`** | 对指定目标及时距的预期。[候选预测与提交关联预测](lld/sensorimotor.md#prediction)分开，不代替反馈 |
@@ -161,7 +164,7 @@
 | <a id="term-plane"></a>**平面** | 按职责划分认知、控制、系统服务、平台、独立安全，不等于五个进程 |
 | <a id="term-semantic-owner"></a>**语义所有者** | 唯一定义某项事实、合法取值及变更规则的模块，见[合同归属](hld.md#41-合同归属) |
 | <a id="term-system-service"></a>**系统服务** | 管理运行实例、存储、交付及可观测性等共享职能。[通信协议收发](lld/communication.md)由受管 App 提供 |
-| <a id="term-domain-capability"></a>**领域能力** | 数字设计或具身 I/O 等工作能力，不是一揽子授权 |
+| <a id="term-domain-capability"></a>**领域能力** | 例如分析触觉、构建程序或操作夹爪的能力。使用时按具体操作判权 |
 | <a id="term-platform-adapter"></a>**平台适配器** | 把进程、设备和操作系统的实际行为映射到领域接口，不重新定义状态机 |
 | <a id="term-adapter"></a>**Adapter** | 只实现已声明操作的受限适配器，不提供任意命令执行权 |
 | <a id="term-executor"></a>**执行器（软件）** | 接手获准任务并收集结果，不决定授权或确认物理效果 |

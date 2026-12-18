@@ -1,6 +1,8 @@
 # Entelea 系统高层设计（HLD）
 
-> **总体架构已获所有者批准，设备运行系统尚未实现。**
+> **既有总体架构已获所有者批准，设备运行系统尚未实现。**
+> [自主学习与泛化](#development-loop)、[App 互调与依赖](#app-composition)的设计修订已获所有者批准。
+> [完整性评估](#growth-baseline)保留本轮修订前的判断。
 > 公共结果码与最小时间表示已获批准，
 > [动作请求的表示与校验](lld/action-broker.md#41-动作请求的表示与校验)待所有者评审。
 > [开发进度](#总开发进度)区分设计、实现与验证。
@@ -25,6 +27,9 @@ Entelea 是一个能持续生活在同一身体和环境中的自主设备个体
   感受描述可检验的软件状态，不假定主观体验。
 - **扩展能力。** 接入一种工具或感官后，个体可以观察、练习、比较结果，
   逐渐掌握其用法。不要求为每个外设写一套行为规则或训练一个完整模型。
+- **持续成长。** 即使没人布置任务，个体也能从偶然发现和他人的示范中
+  找到值得练习的事。遇到陌生情况，尝试[迁移所学](terminology.md#term-generalization)，
+  也能发现旧办法何时不适用。学会新本领后，还要检查以前会的事是否退步。
 
 ## 2. 一次选择怎样成为经验
 
@@ -76,6 +81,29 @@ Entelea 是一个能持续生活在同一身体和环境中的自主设备个体
 技能或简单算法，不要求先命中人工规则。慢环也可以只靠本地检索与规划。
 大语言模型（LLM）可解释语言、提出软件或抽象任务方案，具身行为无需等它返回。
 
+<a id="development-loop"></a>
+### 从第一次尝试到自己找到下一件事
+
+第一次启动时，设备已有感官、基础操作和保护机制。它可以还不知道怎样搬杯子。
+下面用积木和纸杯说明一种可能的成长经历，不把这个顺序编成课程。
+
+1. **认识身体。** 夹爪动了，积木也动了。对比自己没动、别人移动托盘以及
+   自己碰到积木时的变化，逐渐弄清[哪些变化受自己控制](lld/sensorimotor.md#body-schema)。
+2. **主动练习。** 它想再让积木移动一次。起初只看能否重现，后来想把积木
+   移到不同位置。它根据进展、代价和疑问[选择下一次尝试](lld/ai-core.md#practice)。
+3. **向别人学。** 人用手托住杯底。设备没有手掌，可以试着借托盘得到类似
+   的支撑。要[分清示范与代劳](lld/ai-core.md#demonstration)，撤去帮助后再看自己会了什么。
+4. **找出可复用的关系。** 比较不同颜色、位置和承重结果，找出何时能借助
+   别的物体支撑手里的东西。再用[反例](lld/storage-memory.md#从个例中找出关系)
+   检查自己是否只记住了托盘的样子。
+5. **把本领用在新地方。** 会移动积木，又认识了支撑关系，它可能想到用
+   积木支起一块小板。新本领让过去做不到的事值得重试，失败也会暴露新的疑问。
+
+改变下一次选择可以只靠检索经历。多次有效的做法可以提炼成[技能](lld/ai-core.md#behavior-mapping)。
+现有办法仍不足时，个体还能[组合已有工具](lld/ai-core.md#例比较两种滑动判断)改进模型、算法或 App。
+长期改动需独立验证、按范围启用并[复查旧能力](lld/update-delivery.md#retention)。
+成长不要求每次都训练模型或改写程序，也不增加执行权限。
+
 ## 3. 怎样学会使用新的 App
 
 **系统按 [App](terminology.md#term-app) 管理软件，个体按[操作](terminology.md#term-operation)
@@ -112,6 +140,19 @@ Entelea 是一个能持续生活在同一身体和环境中的自主设备个体
 观察员不一定改变杯子，要比较有无该结果时的判断质量、延迟和成本。调用前
 不能偷看这次返回值；返回时还要核对当前是否仍在握同一个物体。
 
+<a id="app-composition"></a>
+### App 也可以使用其他 App
+
+设备选择在本机朗读维护提醒。播报 App 可以先调用离线语音合成 App，
+再把音频交给播放 App。AI Core 负责选择怎样提醒人，播报 App 负责完成
+已选的朗读操作。扬声器不可用时，改发私人消息涉及新的接收方和数据去向，
+要把选择交还个体。
+
+通常声明[需要什么操作或数据](lld/app-manager.md#app-dependencies)，不写死软件名。
+离线合成不可用，只影响需要合成的功能，已有录音仍可播放。App Manager
+核对依赖和实际提供者，宿主为[每次子调用](lld/app-manager.md#app-calls)向
+Broker 另行申请。依赖关系本身不授予调用、外发或访问设备的权限。
+
 ### 模型的取舍
 
 先用短时统计和相似经历作对照，再试小型时序模型。把操作和参数作为输入，
@@ -143,6 +184,8 @@ Entelea 是一个能持续生活在同一身体和环境中的自主设备个体
 
 [通信 App](lld/communication.md) 和夹爪 App 一样，提供操作、发布事件。
 协议可以换，宿主仍负责核验消息、保留投递关联并约束网络出口。
+图中的受管 App 代表多个实例。一个 App 调用另一个时，经宿主回到 Broker，
+获准后再由 App Manager 派发给目标实例。
 下图以 Linux 为例。实线表示动作申请与执行，虚线表示信息流。Broker 准入的
 设备输出仍须交给安全网关复核。粗线是独立保护路径，互锁与停止无需等待 AI Core 或 App。
 
@@ -163,7 +206,7 @@ flowchart TB
     end
     subgraph services["系统服务平面"]
         info["存储与记忆<br/>更新与交付<br/>可观测性"]
-        manager["App Manager<br/>操作与实例"]
+        manager["App Manager<br/>操作与实例<br/>依赖解析"]
     end
     subgraph control["控制平面"]
         broker["Action Broker<br/>准入与调度"]
@@ -182,7 +225,7 @@ flowchart TB
     broker -. 可用操作与回执 .-> core
     broker -->|派发调用| manager
     manager --> app
-    app -->|"宿主另行申请<br/>外发或设备输出"| broker
+    app -->|"宿主另行申请<br/>子调用、外发或输出"| broker
     broker -->|外发获准| net
     net <-.->|消息| peer(["人和其他设备"])
     net -. 受控接收 .-> app
@@ -233,19 +276,18 @@ flowchart TB
 | 动作请求要写什么？回执何时能更新？ | **Action Broker** 定义[动作请求](terminology.md#term-action-request)（`ActionRequest`），规定回执的状态（`state`）如何变化、各状态允许记录哪些效果。 | Common 只提供结果码，平台只返回执行证据。通信只能转发回执，可观测性只能记录和查询回执。 |
 | 这次操作以谁的身份执行？ | **安全与身份** 规定如何核实[身份](terminology.md#term-identity)、确认[可信执行主体](terminology.md#term-principal)（`principal`），并管理[信任根](terminology.md#term-trust-root)和[安全版本](terminology.md#term-revision)。 | Broker 依据已核实的主体和安全版本判权。AI Core、App 或[对端](terminology.md#term-peer)自报的 ID 不得直接用作 `principal`。 |
 | 这次允许做什么？最多能用多少资源？ | **Action Broker** 在[声明](terminology.md#term-manifest)、本次申请、策略和设备[权限](terminology.md#term-capability)共同允许的范围内授权，并核定[资源预算](terminology.md#term-budget)。 | 平台报告实际资源限制。App 和交付服务只能声明需求，声明本身不授予权限。 |
-| App 提供哪些操作？实例和调用处于什么状态？ | **App Manager** 管理 App 声明和[可调用操作](terminology.md#term-operation)（Operation），规定实例和调用从开始到结束的状态变化。 | 交付服务确认版本资格，Broker 判断是否允许调用。运行时适配器报告状态并提供证据。 |
+| App 提供哪些操作？依赖谁？实例和调用处于什么状态？ | **App Manager** 管理声明、[可调用操作](terminology.md#term-operation)（Operation）和[依赖关系](terminology.md#term-app-dependency)，规定实例和调用从开始到结束的状态变化。 | 交付服务确认版本资格，Broker 判断是否允许调用。运行时适配器报告状态并提供证据。 |
 | 哪些读数能用来确认这次动作的效果？ | **Sensorimotor** 定义[传感样本](terminology.md#term-sensor-sample)、[状态估计](terminology.md#term-state-estimate)和[预测](terminology.md#term-prediction)，规定如何将独立回读与实际提交的动作对应起来。 | [Safety Plane](terminology.md#term-safety-plane)（独立安全平面）提供实际输出状态。可观测性记录证据，Broker 按回执状态机和适用证据记录效果。 |
 | 设备感受到什么，想改变什么？ | **[Affect/Drive](terminology.md#term-affect)** 维护内部感受、驱力和[冲动](terminology.md#term-impulse)（期望发生的变化）。它只发布范围受限的状态快照，不提交动作。 | 模型不得直接写入感受。AI Core 权衡冲动，决定是否行动。 |
 | 要不要接下这个普通请求？接下来做什么？ | **[AI Core](terminology.md#term-ai-core)**（认知与编排模块）决定如何处理请求，确定目标和行为，跟进已对外作出的[承诺](terminology.md#term-commitment)。 | 宿主记录投递，模型提供候选方案，记忆服务保存获准的经历。三者都不得替设备采纳目标。 |
-| 这个软件包可以试用或转为稳定版吗？ | **更新/交付服务** 管理候选包（`candidate`），判定版本是否具备试用（`trial`）或稳定版（`stable`）资格。 | Factory 只生成候选，存储服务保存数据。App Manager 不得自行认定软件包已通过验证。 |
+| 这个软件包可以试用或转为稳定版吗？ | **[更新/交付服务](lld/update-delivery.md#资格绑定)** 管理候选包（`candidate`），判定版本是否具备试用（`trial`）或稳定版（`stable`）资格。 | [构建工具](lld/app-manager.md#在隔离工作区使用工具)生成候选包，存储服务保存[产物和来源](lld/storage-memory.md#5-产物与模型)。构建工具和 App Manager 都不能自行认定软件包已通过验证。 |
 | 怎样查到一条回执背后的事件和证据？ | **可观测性** 规定如何记录[审计事件](terminology.md#term-audit)（Audit）和[证据](terminology.md#term-evidence)（Evidence），以及如何关联原回执。 | 回执以 Broker 的[账本](terminology.md#term-receipt-ledger)为准。存储服务保存和恢复[日志](terminology.md#term-journal)等记录，不得改写回执终态。通信只能向远端转述已有记录。 |
 | 收到的任务或回执是重复消息吗？ | **可信宿主** 按[通信合同](lld/communication.md#消息与信任)核对签名、来源和序号，识别重放。 | 通信 App 适配协议。Zenoh 或路由器的[传输确认](terminology.md#term-transport-ack)（ACK）不授予本地权限，也不能改变本机 Broker 记录的动作状态。 |
 | 资源占用多少？隔离是否生效？ | **各平台适配器** 报告操作系统（含实时系统）、虚拟机和进程的实际资源与隔离情况，不得实现业务状态机。 | 上层服务通过公共接口读取平台证据，按各自的合同解释这些证据。 |
 
-[Factory](lld/factory.md) 只能通过受控工具和领域操作生成候选产物。
-[Physical I/O](lld/physical-io.md)（具身 I/O）只规定受控输入输出、制造工作单元
-（workcell）和复制过程的规则。两者都不得接管 Action Broker、Safety Plane、
-更新/交付服务或 App Manager 的职责。
+例如，设备用设计工具画出了新夹爪的图纸。即使图纸通过验证，也没有因此获得
+制造许可。制造工作单元（workcell）加工夹爪时，仍须按[具身 I/O 的规则](lld/physical-io.md#work-permit)
+核对物理许可，经过 Action Broker 准入和 Safety Plane 的输出复核。
 
 <a id="modular-upgrade"></a>
 ### 4.2 模块化实现与升级边界
@@ -317,6 +359,40 @@ flowchart TB
   产物与其他来源的候选走同一条验证和交付路径。设计工具、跨设备协作和
   受控物理扩展只在需要时接入，不是启动本地认知的前提。
 
+<a id="growth-baseline"></a>
+## 当前设计的完整性评估
+
+前两列保留 2026-12-18 本轮修订前的 24 项评估，第三列链接到相应的设计或验收。
+本轮补充的内容不改变当时的评价。“较完整”只说设计覆盖程度，
+实际实现和验证见[总开发进度](#总开发进度)。
+
+| 能力 | 修订前的设计覆盖情况 | 核对入口 |
+| --- | --- | --- |
+| 多模态感知 | 🟢 较完整 | [异构数据](lld/sensorimotor.md#inputs) |
+| 本体感受与内部状态 | 🟢 较完整 | [本体感受](terminology.md#term-proprioception)与[内感受](terminology.md#term-interoception) |
+| 感受、冲动、奖惩 | 🟢 较完整 | [从需要到选择](lld/affect.md#从需要到选择) |
+| 自主目标与行为选择 | 🟢 较完整 | [目标与承诺](lld/ai-core.md#目标与承诺) |
+| 独立保护与固定反射 | 🟢 较完整 | [固定功能](lld/safety-identity.md#fixed-control) |
+| 行为执行与实际反馈 | 🟢 较完整 | [从操作到输出](lld/physical-io.md#从操作到输出) |
+| 情景记忆与经验记录 | 🟢 较完整 | [可学习经历](lld/storage-memory.md#61-可学习经历与导出) |
+| App 能力描述与发现 | 🟢 较完整 | [操作声明](lld/app-manager.md#operations) |
+| 候选验证与版本回滚 | 🟢 较完整 | [更新与交付](lld/update-delivery.md) |
+| App 相互调用与依赖 | 🟡 待完善 | [依赖解析](lld/app-manager.md#app-dependencies)与[逐层判权](lld/action-broker.md#delegated-calls) |
+| 世界模型学习 | 🟡 待完善 | [表征与动作条件预测](lld/sensorimotor.md#表征与-jepa) |
+| 动作参数学习 | 🟡 待完善 | [提出与比较参数](lld/ai-core.md#behavior-mapping) |
+| 技能提取与组合 | 🟡 待完善 | [技能形成](lld/ai-core.md#behavior-mapping)与[程序记忆](lld/storage-memory.md#8-procedural-memory) |
+| 多步行为的因果归因 | 🟡 待完善 | [哪一步值得保留](lld/ai-core.md#credit) |
+| 软件与模型自主改进 | 🟡 待完善 | [比较两种滑动判断](lld/ai-core.md#例比较两种滑动判断) |
+| 初始状态与学习冷启动 | 🔴 缺少明确机制 | [首次练习](lld/ai-core.md#practice) |
+| 身体模型自主建立 | 🔴 缺少明确机制 | [认识自己的身体](lld/sensorimotor.md#body-schema) |
+| 自主探索与学习内容选择 | 🔴 缺少明确机制 | [探索动机](lld/affect.md#探索)与[选练习](lld/ai-core.md#practice) |
+| 概念形成与抽象 | 🔴 缺少明确机制 | [从个例中找出关系](lld/storage-memory.md#从个例中找出关系) |
+| 模仿与社会学习 | 🔴 缺少明确机制 | [从示范中学习](lld/ai-core.md#demonstration) |
+| 个体能力评估 | 🔴 缺少明确机制 | [怎样知道自己会什么](lld/storage-memory.md#competence) |
+| 持续学习与抗遗忘 | 🔴 缺少明确机制 | [复测旧技能](lld/update-delivery.md#retention) |
+| 跨领域泛化能力验证 | 🔴 缺少系统性验收 | [成长与泛化对照](#growth-tests) |
+| 新能力产生新的探索机会 | 🔴 缺少明确机制 | [从新本领找下一件事](#development-loop) |
+
 ## 验证路线
 
 先证明观察、选择和实际反馈能连起来，再比较学习带来的增益。下表是验证问题，
@@ -327,9 +403,49 @@ flowchart TB
 | 能否独立运行 | 断开网络和 LLM，已掌握的本地技能仍可提案。停掉认知和 App，独立保护仍可用 |
 | 能否正确执行 | 先在宿主检查请求与回执，再用隔离进程和假后端验证准入、取消、满载及重启对账。获准后用真实夹具验证拒绝无输出、独立回读和停止 |
 | 是否学会使用工具 | [留出整个 App](lld/ai-core.md#验收)，检验同义替换、同字段异义和跨 App 组合。比较始终调用、从不调用和按需调用的收益与成本 |
+| App 能否相互调用 | [替换或移除依赖](lld/app-manager.md#验收)，检查局部降级、循环等待、并发预算、越权和撤销。调用失败不能掩盖已发生的子动作 |
 | 换通信 App 会怎样 | [重投和断线对账](lld/communication.md#验收)不重复登记，不丢已收请求或承诺。未经许可不得外发，传输确认不能证明目标达成 |
 | 预测是否有用 | 留出整段经历、物体和工况。在相同误报约束下比较提前量、漏报、延迟和内存。变换动作仍分不清已知不同的后果，不能用于该选择 |
 | 行为是否改善 | 移走托盘、加入外部协助、断开观测。分别检查目标、承诺和身体结果。[痛觉对照](lld/affect.md#pain-evaluation)看实际受损与正常活动，不看信号是否消失 |
+
+<a id="growth-tests"></a>
+### 怎样分辨是学会了，还是程序原本就会
+
+若程序一开始就会在搬杯前找托盘，移走托盘后它也可能找到替代位置。
+要证明个体从经验中学到了什么，先在后果随动作变化的闭环仿真里比较四组。
+各组从相同的基础操作和空的个人经历起步，不预装解题步骤，断开网络和 LLM。
+保持初始场景、保护、可用工具、任务机会和练习预算可比。
+
+| 组别 | 本轮允许怎样改变后续行为 | 相邻组比较什么 |
+| --- | --- | --- |
+| A | 保留当前状态估计，不跨次学习 | 基础控制和预置能力本身能做到什么 |
+| B | 增加对以往经历的检索 | 记住具体经历有多少帮助 |
+| C | 再允许提炼知识、验证并启用技能 | 换一个情况还能否利用原来的经验 |
+| D | 在 C 的基础上自主选择练习内容和顺序 | 相同预算下，自己选练习能否学得更好 |
+
+前三组接受同一组练习机会。另设无人布置任务的自由探索场景，观察能否从
+偶然结果提出目标、重现效果、放弃无用噪声，并在掌握新方法后主动尝试新问题。
+
+- **首次迁移与重新学习分开测。** 按完整经历留出物体、布局、参数范围、传感器、
+  夹爪、工具和目标，先分别改变，再测试未见的组合。测试前不让训练、记忆检索
+  或换名的 App 泄漏试题。先记没有新反馈时的表现。再用单独的样本练习，
+  在同类但未见的场景中复测，记录达到同一水平需要多少次尝试。
+- **既看复用，也看误用。** 从搬杯换到用积木支起小板，另给外观相似却不能
+  支撑的物体。看能否迁移关系、调整参数、补充观察或求助。缺少必要校准时
+  拒绝相应操作；把所有任务都拒绝也不能算学会了。
+- **学新再测旧。** 先学搬纸杯，再学搬金属件，重测纸杯并交换学习顺序。
+  隔一段时间和重启后复测，比较保持、退步和恢复所需的练习。与从未学过
+  相关技能的同起点对照，区分旧经验是帮了忙还是添了乱。
+
+比较前固定样本要求、达标条件、风险上限和可接受的旧能力退步范围。按任务
+机会报告成功、失败、未尝试、误用、代价、人工协助和保护介入。只有在留出
+场景达到约定改善且没有突破限制时，才报告对应能力的进步。样本不足或无法
+分清代劳时结论为未知。仿真结论不代替真机验证。
+
+练习选择参考 [自主目标探索](https://jmlr.org/papers/volume23/21-0808/21-0808.pdf)，
+技能提取参考[从玩耍经历中学习](https://proceedings.mlr.press/v100/lynch20a.html)，
+跨任务对照参考 [LIBERO](https://proceedings.neurips.cc/paper_files/paper/2023/file/8c3c666820ea055a77726d66fc7d447f-Paper-Datasets_and_Benchmarks.pdf)。
+这些研究提供实验思路，不指定必须使用的模型。
 
 <a id="27-首批实施接续"></a>
 ## 评审与实施
@@ -345,7 +461,9 @@ flowchart TB
 
 | 范围 | 当前事实 |
 | --- | --- |
-| 架构主线与关联低层设计 | 本版设计（含[能力分类](#capability-facets)、[通信分工](lld/communication.md)、总图及相应合同修订）已获所有者批准；未实现、未实测 |
+| 架构主线与关联低层设计 | 既有设计（含[能力分类](#capability-facets)、[通信分工](lld/communication.md)和原总图）已获所有者批准；未实现、未实测 |
+| [自主学习与泛化](#development-loop)、[App 互调与依赖](#app-composition) | 含总图、[工具组合](lld/ai-core.md#例比较两种滑动判断)与产物归属、相关低层设计和[成长对照](#growth-tests)的修订已获所有者批准；未实现、未实测 |
+| [试用期能力退步的判据](lld/update-delivery.md#retention)、[版本晋升中断后的恢复步骤](lld/update-delivery.md#中断撤销与回滚) | 以实验为准，待定 |
 | 当前公共控制合同（[Architecture Increment](terminology.md#term-aic) 1，AIC-1） | 进行中。[Common](lld/common.md#11-开发进度) 结果码与时点表示已获所有者批准。[动作请求](lld/action-broker.md#14-开发进度)通过 UCRT64 宿主测试，覆盖六个类别的两种幂等声明。请求表示与校验待所有者评审。回执状态合同尚未实现 |
 | 认知、感知、App 与实际 I/O | 未实现。优先验证本地闭环、能力迁移与学习对照，不将模型选型或真机性能视为已确认 |
 | 其他平台、协作与物理扩展 | 未实现。按具体需求单独评审 |

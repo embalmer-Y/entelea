@@ -4,8 +4,8 @@
 
 [Action Broker](../terminology.md#term-action-broker) 是本机所有
 [Action](../terminology.md#term-action)（受控动作）进入
-[App](../terminology.md#term-app)、文件、命令、网络、存储、模型、Factory
-和 Physical I/O 的唯一准入边界。它连接
+[App](../terminology.md#term-app)、文件、命令、网络、存储、模型、工具
+和[具身 I/O](physical-io.md) 的唯一准入边界。它连接
 [AI Core](../terminology.md#term-ai-core) 的请求面与平台执行面，但不属于
 AI Core，也不受模型文本控制。首次写出后，本文可以简称 Broker。
 
@@ -63,6 +63,23 @@ approval/policy/permit reference，但不生成 Owner 同意，也不接受模�
 [适配器](../terminology.md#term-adapter)。两个请求分别保留授权依据、资源账单、
 执行与停止[证据](../terminology.md#term-evidence)，各有自己的回执。
 子动作已经改变了输出，父调用仍可能失败。不能把父调用失败理解为设备没动过。
+
+<a id="delegated-calls"></a>
+### 多层调用如何判权
+
+以[本机播报](app-manager.md#app-calls)为例。宿主从私有通道核实发起调用的
+实例，关联直接父请求和根请求。播报 App 调用合成或播放 App 时，申请主体是
+播报实例；播放 App 再请求扬声器输出时，用播放实例的身份。后台任务需有
+自己的有效授权上下文，不能拿一个已结束的请求开新分支。
+
+- 每个子请求有自己的标识，按实际操作走相同的受理顺序，受理后各有回执。
+  本次权限受发起实例授权、沿途允许继续委托的范围和当前策略共同限制。
+  被调方拥有的额外权限不能借给上游。读取、传递结果和实际外发分别看许可。
+- 子请求期限不能晚于沿途任何上限。并行分支从同一剩余额度预留，
+  不把父预算完整复制给每个子请求。终态与[额度归还](#91-执行额度与清理)分别处理。
+- 上游结束、撤权或过期时关闭相应分支的新提交，已派发工作逐项停止或对账。
+  重启后无法证明委托仍有效就不提交新效果，不能丢弃下游回执与清理责任。
+  关联由宿主上下文和证据保存，不增加公共 V1 字段或动作类别。
 
 ## 4. 公共与扩展数据类型
 
@@ -221,7 +238,7 @@ Broker 仍须按 [§5](#5-受理顺序)核实时基、请求标识的绑定和�
    是个体无权自行停用或替换的系统应用。必需的策略依据不明，或受保护的
    变更缺少[独立维护授权](app-manager.md#protected-system-app)时，拒绝该变更。
    独立停止、撤权和故障隔离不受此限制。
-5. 预留 CPU、内存、进程、网络、模型、输出和 Factory budget；不得超卖。
+5. 按实际操作预留 CPU、内存、进程、网络、模型、输出、工作区和制造工作单元等资源额度，不得超卖。
 6. 核对风险级、approval policy 与
    [`permit`](../terminology.md#term-permit)。若 Experiment Profile 已预批准
    可自动执行的范围，允许 Broker 从有效 envelope 派生本次受限准入；
@@ -366,9 +383,9 @@ Matching active prediction + feedback -> Sensorimotor prediction error
 候选预测可以在物理 Action 准入前计算，不能作为执行资格。Broker 准入时
 固定请求参数与当前依赖。对已采纳的[认知步骤](ai-core.md#decision-checks)，
 可信宿主把依赖的有效性绑定到请求，失效时走现有撤销路径。Broker 在
-派发前复查。对[委托的子动作](app-manager.md#delegation)还须复核父调用
-的有效上下文。Adapter 在实际提交边界核对本地版本、有效期与撤销状态，
-不解释模型。失效与提交必须能判定先后，不得只依赖异步取消消息。
+派发前复查。对[委托的子动作](app-manager.md#delegation)还须核对从根请求到
+直接父调用的委托仍有效。Adapter 在实际提交边界核对涵盖这些依据的本地版本、
+有效期与撤销状态，不解释模型。失效与提交必须能判定先后，不得只依赖异步取消消息。
 
 - 已失效或无法证明仍有效时，不提交新效果。仅 `ACCEPTED` 的请求按 §6
   取消，已 `RUNNING` 的请求走原停止与终结路径，不回退状态。
@@ -423,7 +440,7 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 ## 10. 安全与能力边界
 
 - 对端的[普通请求](ai-core.md#普通请求)由本机决定是否采纳。由此产生的动作
-  必须经本地 Broker。Zenoh、Factory 或 App 不能调用内部 Adapter 函数，
+  必须经本地 Broker。Zenoh、工具或 App 不能调用内部 Adapter 函数，
   也不能调用 Safety Plane 的执行或停止入口。
 - 曾来自模型、peer 或 [Artifact](../terminology.md#term-artifact) 的数据永不
   转换为 `principal`。
@@ -446,11 +463,15 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
   或用受保护身份代替本次操作及 I/O 子请求的判权；
 - 个体通过委托调用停用必需的巡检实例，或用旧部署策略派发失效的维护请求。
   对照有独立授权的维护和普通状态查询，均按各自范围判定；
+- 只允许本地合成，借下游网络权限外发；伪造父请求、跳过中间层限制或
+  在祖先撤权后用未过期的子许可提交。核对违规提交次数为零；
+- 两个子请求同时申请最后一份额度，只能有一个预留成功。重启后补交迟到的
+  清理证据，不重复归还，也不把父请求失败当作子动作未执行；
 - profile_ref/epoch 过期、撤销或目标设备不匹配后仍自动批准；
 - 实验 permit envelope 被扩展到 Production Profile、其他设备、区域或
   未声明能量/数量上限；
 - 同一 `request_id` 或 idempotency key 使用不同参数、目标、budget 或 epoch；
-- Fast Loop 试图直接调用 Safety Plane 的执行/停止入口、Factory workcell
+- Fast Loop 试图直接调用 Safety Plane 的执行/停止入口、[制造工作单元](physical-io.md#work-permit)
   或文件/命令 Adapter；
 - [attention metadata](../terminology.md#term-attention-metadata) 或 Affect
   值将 `DEVICE_IO` 提升到更宽审批窗口或越过阻塞 budget；
@@ -536,6 +557,7 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 | 回执恢复、执行额度与清理 | 已获所有者批准；V1 不变，未实现 |
 | 自动响应与系统 App 管理判权 | 已获所有者批准；V1 不变，未实现 |
 | 受管进程、动态操作及关联复核 | 本版设计已获所有者批准；V1 字段、数值、校验和迁移不变 |
+| 跨 App 的逐层委托、并发预算、撤权与工具准入 | 设计修订已获所有者批准；V1 不变，未实现 |
 | [动作请求的表示与校验](#41-动作请求的表示与校验) | 已实现四个字段、六个类别的数值映射和只读校验，待所有者评审 |
 | [请求宿主测试](../../tests/contract/action-broker/request.c) | UCRT64 下类别映射和字段类型检查通过。六个类别各测 `idempotent=false` 和 `true`，共 12 个合法请求。另测 8 个非法请求和空指针。校验后逐字段核对输入不变 |
 | 其余实现与验收 | 未开始，含各类别准入规则、回执合同与状态迁移 |
