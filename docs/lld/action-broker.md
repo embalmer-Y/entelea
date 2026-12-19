@@ -2,12 +2,18 @@
 
 ## 1. 责任、范围与权威
 
-[Action Broker](../terminology.md#term-action-broker) 是本机所有
-[Action](../terminology.md#term-action)（受控动作）进入
-[App](../terminology.md#term-app)、文件、命令、网络、存储、模型、工具
-和[具身 I/O](physical-io.md) 的唯一准入边界。它连接
-[AI Core](../terminology.md#term-ai-core) 的请求面与平台执行面，但不属于
-AI Core，也不受模型文本控制。首次写出后，本文可以简称 Broker。
+[Action Broker](../terminology.md#term-action-broker) 统一负责本机[受控动作](../terminology.md#term-action)
+的准入，覆盖受管 App 调用、系统变更，以及对文件、命令、网络、存储、模型、
+工具和[具身 I/O](physical-io.md) 发起的独立操作。Broker 独立于 AI Core，
+模型文本不能改变准入规则。以下判断顺序也适用于系统服务发起的工作。
+
+1. 必要维持、互锁与独立停止走[独立保护路径](safety-identity.md#fixed-control)。
+2. 可信模块在已有职责、授权和额度内维护自身状态，按领域合同检查。
+   例如[保存获准的经历](storage-memory.md#internal-access)、写审计、追加回执账本。
+   不递归创建动作，也不能借此代 App 读写任意文件或调用工具。
+3. 在已有[持续操作](#bounded-operation)内，可信执行端逐项核验后推进。
+4. 新调用、独立业务效果、改变目标或扩大范围均须重新准入。没有可核实的
+   操作合同或不能证明在已有范围内时，拒绝执行。
 
 Broker 拥有以下权威：
 
@@ -23,8 +29,8 @@ Broker 拥有以下权威：
   Production Profile、profile epoch、[permit envelope](../terminology.md#term-permit-envelope)
   与请求是否匹配；profile 过期、撤销或目标环境不符时立即拒绝；
 - 建立平台执行任务、取消令牌和结果归属；
-- 让 [Safety Plane](../terminology.md#term-safety-plane) 对
-  `DEVICE_IO`、`PHYSICAL_PROCESS`、`REPLICATION` 做最终否决。
+- 依据真实通道和预期效果识别物理操作，核对适用的[工作许可](physical-io.md#work-permit)。
+  所有普通设备输出都由 [Safety Plane](../terminology.md#term-safety-plane) 最终复核。
 
 Broker 不拥有且不可推导以下权威：生产私钥、安全策略根、
 [Artifact](../terminology.md#term-artifact) 验签结果、物理效果完成判定。
@@ -79,22 +85,22 @@ approval/policy/permit reference，但不生成 Owner 同意，也不接受模�
   不把父预算完整复制给每个子请求。终态与[额度归还](#91-执行额度与清理)分别处理。
 - 上游结束、撤权或过期时关闭相应分支的新提交，已派发工作逐项停止或对账。
   重启后无法证明委托仍有效就不提交新效果，不能丢弃下游回执与清理责任。
-  关联由宿主上下文和证据保存，不增加公共 V1 字段或动作类别。
+  关联由宿主上下文和证据保存，App 不能自行更换父调用或根请求。
 
 ## 4. 公共与扩展数据类型
 
-[Architecture Increment](../terminology.md#term-aic) 1（AIC-1）公共合同定义
-请求与回执的最小逻辑类型：
+Broker 内部各使用一种请求和回执表示。按[命名规则](../coding-style.md#versioning)
+使用 `ActionRequest` 和 `ActionReceipt`。两者都不存放自身的格式版本。
+现有代码与下列目标合同的差异见[开发进度](#14-开发进度)。
 
 ```text
-ActionRequestV1
+ActionRequest
   request_id: nonzero-u64
-  level: OBSERVE | WORKSPACE | MANAGED_SYSTEM |
-         DEVICE_IO | PHYSICAL_PROCESS | REPLICATION
+  target_kind: APP_OPERATION | PLATFORM_OPERATION | SYSTEM_OPERATION
   deadline: zero or valid instant
   idempotent: bool
 
-ActionReceiptV1
+ActionReceipt
   request_id
   state: ACCEPTED | RUNNING | SUCCEEDED | FAILED | CANCELLED
   result: entelea_result_t
@@ -102,7 +108,7 @@ ActionReceiptV1
   source: source-id + kind
 ```
 
-`ActionReceiptV1` 中的 [`state`](../terminology.md#term-receipt-state)、
+`ActionReceipt` 中的 [`state`](../terminology.md#term-receipt-state)、
 [`result`](../terminology.md#term-receipt-result) 和
 [`effect`](../terminology.md#term-receipt-effect) 分别表示 Receipt 的
 生命周期、结果码和已知外部效果。`entelea_result_t` 的类型、稳定数值、
@@ -113,13 +119,13 @@ ActionReceiptV1
 
 `ENTELEA_E_STATE` 和 `ENTELEA_E_CONFLICT` 是对状态迁移 API 的调用错误，
 只表示请求的迁移未被接受并保持 Receipt 不变，不得写入
-`ActionReceiptV1.result`。
+`ActionReceipt.result`。
 
 [`PENDING`](../terminology.md#term-pending) 只表示“已有非终态 Receipt，
 Action 尚未终结”，不是 Receipt `state`。它不表示请求已经交给 Adapter，
 也不表示已有物理效果；实际
 [submission point](../terminology.md#term-submission-point) 由 Adapter 或
-[gateway](../terminology.md#term-gateway) 的 evidence 单独记录。V1 的
+[gateway](../terminology.md#term-gateway) 的 evidence 单独记录。回执的
 `state` 枚举只有五项：
 `ACCEPTED`、`RUNNING`、`SUCCEEDED`、`FAILED`、`CANCELLED`。
 
@@ -137,7 +143,7 @@ Receipt 状态和效果使用以下显式映射；值 0 不代表未设置的公
 | `effect` | 1 | `CONFIRMED` |
 | `effect` | 2 | `UNKNOWN` |
 
-V1 的合法 `state` / `result` / `effect` 组合如下：
+以下是回执允许的 `state` / `result` / `effect` 组合。
 
 | state | result | effect | 语义 |
 | --- | --- | --- | --- |
@@ -153,27 +159,34 @@ V1 的合法 `state` / `result` / `effect` 组合如下：
 `PENDING` 不得出现于 `state`，`UNKNOWN` 不得出现于 `ACCEPTED` 或
 `RUNNING`。
 
-完整 Broker 保持 V1 逻辑语义，并使用独立版本化消息：
+完整请求还须绑定执行目标与依据。以下为逻辑字段，跨边界编码单独版本化。
 
 ```text
 ActionEnvelope
-  schema_version, parent_goal_id, goal_origin
+  schema_version, request: ActionRequest
+  parent_goal_id, goal_origin
   execution_profile, profile_epoch, requester_identity, requester_key_id
   auth_context_digest, target_device
-  service, operation
-  capability_request: class, operation, resource, constraints, expected_revision
+  service, operation, operation_version
+  resource_requests[]: resource, access, constraints, expected_revision
   scope_digest
   arguments_digest, argument_bytes, budget, risk_class
-  deadline, idempotency_key, effect_class, approval_ref, permit_envelope_ref
+  idempotency_key, effect_class, approval_ref, permit_envelope_ref, work_permit_ref
   expected_observation, cancel_policy
 ```
 
-`level` 表示[动作类别](../terminology.md#term-action-level)，
-`risk_class` 表示[风险分组](../terminology.md#term-risk-class)。两者都只是
-准入和授权计算的输入，不等同于 `permit`。`idempotency_key` 必须绑定可重放
-语义，不能只作去重字符串。
+一次请求只绑定一个已注册操作。`target_kind` 标识接手方，`resource_requests`
+列出所需资源、访问方式和限制。持续时间、用途、数据来源与去向等按操作
+合同纳入约束。`risk_class` 由可信策略复核。审批及许可引用按适用条件核验，
+缺必需项拒绝。`idempotency_key` 须绑定[可重放的操作语义](#9-失败取消幂等与恢复)，
+不能只作去重字符串。
 
-消息按[公共编码规则](common.md#7-schema序列化与版本投影)独立版本化，
+`schema_version` 定义整份 [`ActionEnvelope`](../terminology.md#term-action-envelope)
+的编码，包括嵌入的请求。请求不另设版本字段。`operation_version` 指定调用的
+操作接口版本，宿主仍须按注册信息核对。回执写入账本或跨进程传递时，
+由对应的记录格式或消息格式声明版本。
+
+消息按[公共编码规则](common.md#7-schema序列化与版本投影)处理，
 不得直接序列化 C `enum`、`sizeof` 或指针。未知必选字段必须拒绝，已知可选字段
 只按版本兼容规则处理。`requester_identity` 和 `auth_context_digest`
 是可验证身份声明，不是 `entelea_principal_t`；本地主体 handle 只在可信
@@ -182,42 +195,62 @@ Broker/Adapter [IPC](../terminology.md#term-ipc) 内创建，不可跨网络序�
 和约束；目标设备在本机 manifest、policy 和 scope 的交集后生成不可跨网络
 复用的能力票据。
 
-V1 的 [`source`](../terminology.md#term-source) 是 Receipt 更新的来源归属，
+[`source`](../terminology.md#term-source) 是 Receipt 更新的来源归属，
 [`kind`](../terminology.md#term-source-kind) 是该归属的类型标识；两者都不是
 `principal` 或 capability。`source-id + kind` 的字段编号、命名域、允许值和
 序列化仍是 AIC-1 未决合同。
 
 ### 4.1 动作请求的表示与校验
 
-C11 调用方通过 [`<entelea/action_request.h>`](../../framework/action-broker/include/entelea/action_request.h)
-使用 `struct entelea_action_request_v1`。它表示已经解码的请求。
+C11 接口在 [`<entelea/action_request.h>`](../../framework/action-broker/include/entelea/action_request.h)
+中使用 `struct entelea_action_request` 表示已经解码的请求。此次修订直接替换
+尚未发布的六类请求，不保留旧类型别名、第二套校验函数或隐式转换路径。
 
-| 字段 | C 类型 | V1 规则 |
+| 字段 | C 类型 | 规则 |
 | --- | --- | --- |
 | `request_id` | `uint64_t` | 必须非零。请求与回执通过该标识关联 |
-| `level` | `uint32_t` | 必须是下表中的动作类别。零保留 |
-| `deadline` | [`entelea_instant_t`](common.md#51-最小时间表示合同) | 两字段全零表示无截止时间。指定截止时间时，`clock_id` 必须非零，`ticks` 可以为零 |
+| `target_kind` | `uint32_t` | 仅允许 [§4.2](#target-kind) 列出的三个执行入口。零保留 |
+| `deadline` | [`entelea_instant_t`](common.md#51-最小时间表示合同) | 两字段全零表示本请求未指定截止时间。指定截止时间时，`clock_id` 必须非零，`ticks` 可以为零 |
 | `idempotent` | `bool` | `true` 和 `false` 都是合法的[幂等声明](../terminology.md#term-idempotency)。重试条件见 [§9](#9-失败取消幂等与恢复) |
 
-动作类别的管理边界见 [HLD 动作类别](../hld.md#action-classes)。
-数值只用于区分类别，不表示权限大小或审批顺序。
-
-| `level` | 动作类别 | C 符号 |
-| --- | --- | --- |
-| 1 | `OBSERVE` | `ENTELEA_ACTION_OBSERVE` |
-| 2 | `WORKSPACE` | `ENTELEA_ACTION_WORKSPACE` |
-| 3 | `MANAGED_SYSTEM` | `ENTELEA_ACTION_MANAGED_SYSTEM` |
-| 4 | `DEVICE_IO` | `ENTELEA_ACTION_DEVICE_IO` |
-| 5 | `PHYSICAL_PROCESS` | `ENTELEA_ACTION_PHYSICAL_PROCESS` |
-| 6 | `REPLICATION` | `ENTELEA_ACTION_REPLICATION` |
-
-`entelea_action_request_validate()` 在调用期间只读借用请求，返回后不保留
-引用。空指针、零请求 ID、未知类别或非零刻度缺少时钟域标识时，返回
+`entelea_action_request_validate(const struct entelea_action_request *request)`
+返回 `entelea_result_t`。函数只在调用期间只读借用请求，返回后不保留
+引用。空指针、零请求 ID、未知入口或非零刻度缺少时钟域标识时，返回
 `ENTELEA_E_INVALID`。其余情况返回 `ENTELEA_OK`。所有路径均保留输入。
 
-解码方必须在类型转换前检查整数范围和布尔编码。校验成功仅表示字段
-符合上表。函数不读取时钟，不判权，不创建回执，也不执行动作。
-Broker 仍须按 [§5](#5-受理顺序)核实时基、请求标识的绑定和执行资格。
+解码方须在整数收窄或转换为 `bool` 前检查原值，失败保持输出不变。
+字段校验不读取时钟、不判权、不创建回执、不执行动作。校验通过后仍须按
+[§5](#5-受理顺序)核实目标、时基与执行资格。
+
+<a id="target-kind"></a>
+### 4.2 执行入口与消息版本
+
+`target_kind` 只标识接手方。三个入口使用以下显式映射。
+任何未列出的值均拒绝。入口值不表示权限、风险或审批顺序。
+
+| 值 | 执行入口 | C 符号 | 判定依据 |
+| --- | --- | --- | --- |
+| 1 | `APP_OPERATION` | `ENTELEA_ACTION_APP_OPERATION` | 调用特定代际的受管 App 所发布的操作，包括只读分析 |
+| 2 | `PLATFORM_OPERATION` | `ENTELEA_ACTION_PLATFORM_OPERATION` | 由平台适配器直接执行受限资源操作，如编译、开通网络通道、设备输出 |
+| 3 | `SYSTEM_OPERATION` | `ENTELEA_ACTION_SYSTEM_OPERATION` | 由管理服务执行受控变更，如启动、停止实例或切换版本 |
+
+旧字段 `level` 与新字段即使数值相同也不能互换。例如旧值 1 代表观察，
+可能通过 App 分析或平台采集完成。调用方须按实际操作重新构造请求。
+禁止把旧结构体强转、复制或按数字重解释为新请求。
+
+宿主用可信注册信息解析目标、服务、操作及版本，确定唯一入口并核对声明。
+例如请求播放是调用 App，停用播放实例是管理操作，播放实例申请扬声器输出
+是新的平台操作。即使子请求未指定期限，仍受[沿途的委托范围和期限](#delegated-calls)约束。
+绑定中途失效就拒绝继续派发，不更换入口重试。
+
+跨边界先核对 `schema_version`，再按对应格式解码。未知格式版本返回
+`ENTELEA_E_UNSUPPORTED`。缺失或重复版本、缺少 `target_kind`、带有旧控制字段
+`level`、入口值未知或与真实入口不符均返回 `ENTELEA_E_INVALID`。
+不支持的操作或操作版本返回 `ENTELEA_E_UNSUPPORTED`，缺少权限返回
+`ENTELEA_E_PERM`。受理前拒绝均不建回执、不派发。
+同一主体用原请求标识换绑操作版本、目标、参数或范围时
+返回 `ENTELEA_E_CONFLICT`。仅有权查看原记录的主体可查询结果。
+相同请求的合法重投不重复预留或派发。
 
 ## 5. 受理顺序
 
@@ -225,12 +258,13 @@ Broker 仍须按 [§5](#5-受理顺序)核实时基、请求标识的绑定和�
 
 1. 限制输入大小并解码 schema/version；必须拒绝截断、重复控制字段和
    unknown version。
-2. 验证 `request_id`、目标设备、[deadline](../terminology.md#term-deadline)
+2. 核对[执行入口和操作绑定](#target-kind)、`request_id`、目标设备、[deadline](../terminology.md#term-deadline)
    时基、[idempotency key](../terminology.md#term-idempotency)、parent goal、
    goal origin、execution profile 和 profile epoch。
 3. 只从可信 IPC 或可信 [host](../terminology.md#term-host) 上下文取得
    `principal`；网络 sender 不得替代本地主体。
-4. 将 capability request 与本机 manifest、policy、运行时
+4. 从可信操作合同、实际目标和参数核对所需资源，漏报必需资源时拒绝。
+   将每项资源申请与本机 manifest、policy、运行时
    [scope](../terminology.md#term-scope) 及期望
    [revision](../terminology.md#term-revision) 逐项求交，再生成只在本机
    可信 IPC 内使用的 capability 授权。对 App 管理请求，按可信部署策略
@@ -253,6 +287,38 @@ Broker 仍须按 [§5](#5-受理顺序)核实时基、请求标识的绑定和�
     合同降级或拒绝，不能伪造写入。audit 和
     [telemetry](../terminology.md#term-telemetry) 都不替代
     [Receipt ledger](../terminology.md#term-receipt-ledger)。
+
+<a id="bounded-operation"></a>
+### 5.1 单次派发与持续执行
+
+一次调度许可只能消费一次。默认按单次操作准入。只有操作合同明确允许持续执行，
+且能验证每项输入、期限、累计用量、正常结束条件和停止方法时，才允许在同一
+请求下持续工作。例如向指定组发布一段温度数据，或执行一段已批准的设备程序。
+每个独立指令、付费任务或新子调用仍须单独准入。
+
+1. **定范围。** Broker 按 §5 核准主体与实例代际、操作版本、目标、用途、
+   数据来源、资源和访问方式，绑定委托链、策略与撤销版本、可信期限、总额度
+   及适用许可。每项访问必须完整匹配各级允许的组合，拒绝项优先。
+   允许向甲发温度、向乙发电量，不能拼成向甲发电量。
+2. **交接。** 按 [§6.1](#61-持久化与调度边界) 持久化并派发。由可信执行端
+   持有绑定本次请求的本地授权，App 不能导出、转移或续期。通道就绪、进度、
+   已提交数量按执行证据记录。整个持续操作共用一份回执，运行期间保持
+   `RUNNING / ENTELEA_PENDING / NONE`，不能据此推断从未提交。
+3. **逐项检查。** 在实际交付或提交边界核对当前绑定、来源、内容、期限与额度。
+   撤权、额度扣减与实际提交必须能判定先后。可以本地检查，
+   不必逐项往返 Broker。无法证明版本仍有效、时钟失效或额度不足时停止新提交。
+   多个执行端共用总额度时须统一扣减或事先分配互不重叠的份额。
+4. **结束。** 正常结束按约定结果和独立证据结算。取消、撤权或故障先关闭
+   新提交，再按 [§6](#6-receipt-状态机) 和 [§9](#9-失败取消幂等与恢复)
+   停止、结算与清理。部分已提交而整项失败时，回执记 `FAILED / UNKNOWN`，
+   逐项保留已确认和未明的证据。从 `RUNNING` 取消仍记 `CANCELLED / UNKNOWN`。
+   重启后旧授权失效，先对账在途工作和用量，续开需新请求。
+   普通操作的限额不得阻塞独立停止。
+
+设计参考 [NIST 的属性访问控制](https://csrc.nist.gov/pubs/sp/800/162/upd2/final)
+与[策略执行点](https://csrc.nist.gov/glossary/term/policy_enforcement_point)。
+[RFC 9396 §2.2](https://www.rfc-editor.org/rfc/rfc9396.html#section-2.2)
+说明多值字段组合会产生哪些权限。这里按完整条件分别核对，不引入 OAuth 依赖。
 
 ## 6. Receipt 状态机
 
@@ -308,10 +374,10 @@ ACCEPTED ------> RUNNING ------> SUCCEEDED
 
 非零截止时间必须携带有效时基；无截止时间采用全零表示。`UNKNOWN` 是
 `effect` 的取值，不是 Receipt `state`，也不表示可重试。`PENDING` 是
-`result` 的取值，不是 Receipt `state`。V1 的 `UNKNOWN` 只随 `FAILED` 或从
+`result` 的取值，不是 Receipt `state`。`UNKNOWN` 只随 `FAILED` 或从
 `RUNNING` 迁移来的 `CANCELLED` 出现。
 
-V1 用原回执的迁移前态校验取消更新，不用实际提交点选择取消的 `effect`。
+用原回执的迁移前态校验取消更新，不用实际提交点选择取消的 `effect`。
 提交和停止证据仍须独立留存，供停止、回读和对账使用。派发确实失败时，
 Broker 按 `FAILED` 的证据规则结算，不能为了记录 `NONE` 而把取消改成失败。
 
@@ -349,7 +415,7 @@ Broker 按 `FAILED` 的证据规则结算，不能为了记录 `NONE` 而把取�
 | 审计 | 快路径保留最小记录，后台补全。与普通遥测分开预留 | 容量不足或写入失败显式报告，按[证据要求](observability.md#满载与恢复)处理 |
 
 注意力标签不抢占 Safety Path，也不能使长时间排队请求跳过已预留 budget。
-队列按动作类别和实际资源需求隔离或预留容量，防止
+队列按执行入口和实际资源需求隔离或预留容量，防止
 高吞吐 telemetry 饿死回执。
 公共状态合同只验证 deadline 的表示，不读取时钟，也不执行过期检查。
 Broker 和执行适配器注入时钟：时钟读取失败或时基
@@ -358,7 +424,7 @@ effect，必须显式停止并等待状态。
 
 ## 8. 预测控制、确认与闭环
 
-I/O 类 Action 按操作合同固定观测时窗和确认判据。Broker 另按
+设备操作按实际效果和操作合同固定观测时窗和确认判据。Broker 另按
 [Sensorimotor 的预测用途](sensorimotor.md#prediction)核对适用的
 预测引用或缺失原因。只有前者才关联 `prediction_id`、预期范围和不确定性。
 必需预测在受理前必须通过校验。即使有获准基线，也须取得符合本次要求
@@ -378,7 +444,7 @@ Matching active prediction + feedback -> Sensorimotor prediction error
 可供 Global Cognitive Workspace 和 Planner 使用，不能自动扩大权限。
 
 规则、模型、外部工具或动作段产生的请求都使用同一准入与结果规则，不增加
-“模型成功”或“预测成功”的 Receipt 状态，§4–§6 的 Action/Receipt V1 保持不变。
+“模型成功”或“预测成功”的 Receipt 状态，沿用 §4–§6 的回执语义。
 
 候选预测可以在物理 Action 准入前计算，不能作为执行资格。Broker 准入时
 固定请求参数与当前依赖。对已采纳的[认知步骤](ai-core.md#decision-checks)，
@@ -402,7 +468,7 @@ Adapter/Safety 记录实际提交的映射、限幅、command digest、generatio
 
 延续既有快环异步语义：推理与候选比较不占用停止、回读、终态容量，
 Broker 不在持锁期间或独立保护路径上等待模型。所有权仍分为领域结果、执行证据和
-Broker Receipt。完整关联可以用 Evidence 引用实现，不必扩张 V1 字段。
+Broker Receipt。完整关联可以用 Evidence 引用实现，不必扩张回执字段。
 迟到预测、旧代际结果和回读只能按各自合同拒绝或关联追加。
 
 ## 9. 失败、取消、幂等与恢复
@@ -413,8 +479,8 @@ Broker Receipt。完整关联可以用 Evidence 引用实现，不必扩张 V1 �
 - 只有请求显式 `idempotent=true` 且 Adapter 提供
   [idempotent](../terminology.md#term-idempotency) 实现时才可以重试。
   `effect=UNKNOWN` 的非幂等动作不得自动重试。
-- idempotency key 必须包含 requester、target、operation、参数 digest、epoch 和
-  safety revision；拒绝同键异参数。
+- idempotency key 绑定请求主体、目标、操作与版本、参数摘要、授权范围摘要、
+  epoch 和安全版本。同键变更任一绑定均拒绝。
 - 重启按[持久化与调度边界](#61-持久化与调度边界)恢复。可信前态为
   `RUNNING`、提交点不明时先查询真实状态，不能因查询失败而推断未交付。
 - 取消获准后先阻止目标动作继续提交。执行器已接手或交付不明时，通知执行器并等待
@@ -456,6 +522,14 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 
 ## 11. 负向测试
 
+- 按名称核对三种入口及数值，每种覆盖两种幂等声明，拒绝 0、4～9、257、65537 和
+  `UINT32_MAX`。分别检查零请求 ID、非法时点、空指针及成功与失败时输入不变。
+- 解码拒绝负入口、截断后才落入 1～3 的宽整数、非法布尔、缺失或重复的版本、
+  未知版本以及携带旧控制字段的消息。用相同数值分别构造旧字段、混合字段和
+  合法请求。另测真实入口错配和不支持的操作版本。受理前拒绝均不建回执、
+  不派发，保留原记录。
+- 同一入口换操作、实例或用途，交叉组合两份授权，篡改父请求或复用已消费的
+  调度许可。用并发写入争抢最后一份额度，核对最多一次提交，计量不重复；
 - 模型 prompt injection 构造 `principal`、修改 `scope` 或伪造
   approval reference；
 - `OWNER_REQUEST`、`SELF` 或 peer goal origin 被当成优先级或 capability；
@@ -474,7 +548,7 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 - Fast Loop 试图直接调用 Safety Plane 的执行/停止入口、[制造工作单元](physical-io.md#work-permit)
   或文件/命令 Adapter；
 - [attention metadata](../terminology.md#term-attention-metadata) 或 Affect
-  值将 `DEVICE_IO` 提升到更宽审批窗口或越过阻塞 budget；
+  值将设备输出提升到更宽审批窗口或越过阻塞 budget；
 - `ACCEPTED`、`RUNNING` 和终态上的全部非法迁移；
 - 以 `PENDING` 作为 `state`、以 `UNKNOWN` 作为 Receipt 状态；
 - `SUCCEEDED + error`、`SUCCEEDED + UNKNOWN`、
@@ -519,7 +593,7 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 ### 12.1 AIC-1 取消迁移的宿主用例
 
 按 [§6](#6-receipt-状态机)验证原动作的回执。以下场景只说明测试前提，
-不向 `ActionReceiptV1` 添加提交标志，也不要求接入执行器。
+不向 `ActionReceipt` 添加提交标志，也不要求接入执行器。
 
 | 迁移前 `state` | 场景 | 目标 `state` | `result` | `effect` |
 | --- | --- | --- | --- | --- |
@@ -550,14 +624,17 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 | 项目 | 状态 |
 | --- | --- |
 | LLD 术语与领域合同 | T1 已获所有者批准，Common/Broker 边界已确认 |
-| 模型提案与实际提交关联 | 已获所有者批准；V1 不变，未实现 |
-| Goal 来源、Experiment profile 与 permit envelope 准入 | 已获所有者批准；V1 不变，未实现 |
+| 模型提案与实际提交关联 | 已获所有者批准，未实现 |
+| Goal 来源、Experiment profile 与 permit envelope 准入 | 已获所有者批准，未实现 |
 | 模型替换：预测前提与已受理请求复查 | 已获所有者批准；未实现 |
-| 控制时钟命名与取消迁移的宿主验收 | 已获所有者批准；V1 不变，未实现 |
-| 回执恢复、执行额度与清理 | 已获所有者批准；V1 不变，未实现 |
-| 自动响应与系统 App 管理判权 | 已获所有者批准；V1 不变，未实现 |
-| 受管进程、动态操作及关联复核 | 本版设计已获所有者批准；V1 字段、数值、校验和迁移不变 |
-| 跨 App 的逐层委托、并发预算、撤权与工具准入 | 设计修订已获所有者批准；V1 不变，未实现 |
-| [动作请求的表示与校验](#41-动作请求的表示与校验) | 已实现四个字段、六个类别的数值映射和只读校验，待所有者评审 |
-| [请求宿主测试](../../tests/contract/action-broker/request.c) | UCRT64 下类别映射和字段类型检查通过。六个类别各测 `idempotent=false` 和 `true`，共 12 个合法请求。另测 8 个非法请求和空指针。校验后逐字段核对输入不变 |
-| 其余实现与验收 | 未开始，含各类别准入规则、回执合同与状态迁移 |
+| 控制时钟命名与取消迁移的宿主验收 | 已获所有者批准，未实现 |
+| 回执恢复、执行额度与清理 | 已获所有者批准，未实现 |
+| 自动响应与系统 App 管理判权 | 已获所有者批准，未实现 |
+| 受管进程、动态操作及关联复核 | 既有设计已获所有者批准，未实现 |
+| 跨 App 的逐层委托、并发预算、撤权与工具准入 | 设计修订已获所有者批准，未实现 |
+| [动作请求的表示与校验](#41-动作请求的表示与校验) | `struct entelea_action_request` 使用 `uint32_t target_kind`。三个入口的映射与只读字段校验已获所有者批准 |
+| [请求宿主测试](../../tests/contract/action-broker/request.c) | UCRT64 下映射和字段类型检查通过。每个模板分别测试两种幂等声明，共 12 个合法请求、26 个非法请求，另测空指针。逐字段检查非空输入不变 |
+| [执行入口与消息版本](#target-kind)、[持续执行与撤权](#bounded-operation) | [总架构图](../hld.md#architecture)已标明调用结果、提交证据和独立保护路径。设计修订待所有者评审。消息解码、操作绑定与持续授权尚未实现，回执状态机语义不变 |
+| [回执状态与效果的数值校验](../../framework/action-broker/include/entelea/action_receipt.h) | 5 个状态和 3 个效果的单字段校验已获所有者批准。[UCRT64 宿主测试](../../tests/contract/action-broker/receipt_values.c)覆盖编号映射、零值差异、越界与整数截断 |
+| [回执字段组合校验](#4-公共与扩展数据类型) | `entelea_receipt_combination_is_valid()` 只检查同一条回执的三个字段。[UCRT64 宿主测试](../../tests/contract/action-broker/receipt_combinations.c)逐项核对 270 种组合，允许 32 种，拒绝 238 种，另拒绝 10 个含未知值的输入。待所有者评审 |
+| 其余实现与验收 | 未开始，含各入口准入规则、完整回执与状态迁移 |

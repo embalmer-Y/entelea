@@ -3,8 +3,9 @@
 > **既有总体架构已获所有者批准，设备运行系统尚未实现。**
 > [自主学习与泛化](#development-loop)、[App 互调与依赖](#app-composition)的设计修订已获所有者批准。
 > [完整性评估](#growth-baseline)保留本轮修订前的判断。
-> 公共结果码与最小时间表示已获批准，
-> [动作请求的表示与校验](lld/action-broker.md#41-动作请求的表示与校验)待所有者评审。
+> 公共结果码、最小时间表示、[动作请求校验与回执单字段校验](lld/action-broker.md#14-开发进度)已通过评审。
+> 回执状态、结果码与效果的组合校验待评审。
+> [执行入口与持续授权](#action-classes)的设计修订待评审，实际准入和持续授权尚未实现。
 > [开发进度](#总开发进度)区分设计、实现与验证。
 
 ## 1. 我们要做出怎样的设备
@@ -175,6 +176,7 @@ Broker 另行申请。依赖关系本身不授予调用、外发或访问设备�
 [主动测量](https://arxiv.org/abs/2303.08271)。这些研究分别支持局部试验，
 没有证明任意新操作能直接使用。取舍看[对照实验](#验证路线)，不按模型名验收。
 
+<a id="architecture"></a>
 ## 4. 总架构
 
 [五个平面](terminology.md#term-plane)划分责任：认知提出并选择行为，控制负责
@@ -184,10 +186,22 @@ Broker 另行申请。依赖关系本身不授予调用、外发或访问设备�
 
 [通信 App](lld/communication.md) 和夹爪 App 一样，提供操作、发布事件。
 协议可以换，宿主仍负责核验消息、保留投递关联并约束网络出口。
-图中的受管 App 代表多个实例。一个 App 调用另一个时，经宿主回到 Broker，
-获准后再由 App Manager 派发给目标实例。
-下图以 Linux 为例。实线表示动作申请与执行，虚线表示信息流。Broker 准入的
-设备输出仍须交给安全网关复核。粗线是独立保护路径，互锁与停止无需等待 AI Core 或 App。
+图中的受管 App 代表多个实例。跨 App 调用经宿主回到 Broker，获准后再派发。
+下图以 Linux 为例，展示主要路径。实线表示申请、授权与执行，虚线表示信息流，
+粗线表示独立保护。箭头表示职责之间的关系，不授予 App 直连权限。
+
+[![Entelea 五个平面的调用、信息与独立保护路径](architecture.svg)](architecture.svg)
+
+[放大查看矢量图](architecture.svg) · [何时向 Broker 申请](#action-classes) · [谁负责确认结果](#41-合同归属)
+
+以夹爪调用为例，宿主为设备输出另行申请。安全网关在提交前复核实际命令，
+互锁和独立停止无需等待 AI Core 或 App。宿主核验 App 返回的结果，
+App Manager 记录调用状态。Broker 结合提交记录与独立回读结算设备输出的回执。
+通信 App 同样要为外发取得许可，[可信出口](lld/communication.md#network-channel)
+逐条核验并报告实际用量。
+
+<details>
+<summary>展开同一组关系的 Mermaid 图源</summary>
 
 ```mermaid
 ---
@@ -199,40 +213,49 @@ flowchart TB
     subgraph cognition["认知平面 · 快环与慢环"]
         sense["感知与运动<br/>估计与预测"]
         affect["感受与驱力"]
-        core["AI Core<br/>目标与承诺<br/>选择与学习"]
+        core["AI Core<br/>目标与承诺、选择与学习"]
         sense -. 身体状态 .-> affect
         affect -. 冲动 .-> core
         sense -. 状态与反馈 .-> core
     end
     subgraph services["系统服务平面"]
-        info["存储与记忆<br/>更新与交付<br/>可观测性"]
-        manager["App Manager<br/>操作与实例<br/>依赖解析"]
+        memory["存储与记忆<br/>经历与索引"]
+        delivery["更新与交付<br/>版本资格与切换"]
+        audit["可观测性<br/>审计与证据关联"]
+        manager["App Manager<br/>操作、实例与依赖"]
     end
     subgraph control["控制平面"]
-        broker["Action Broker<br/>准入与调度"]
+        broker["Action Broker<br/>准入、预算、调度与回执<br/>调用受管 App<br/>使用平台资源<br/>管理实例与版本"]
     end
     subgraph safety["独立安全平面"]
-        guard["互锁与独立停止"] ==> gate["安全网关<br/>提交前复核"]
+        guard["独立保护<br/>必要调节、互锁与停止"] == 干预或停止 ==> gate["安全网关<br/>提交前复核命令与许可"]
     end
     subgraph platform["平台平面"]
-        app["受管 App<br/>通信、夹爪等<br/>Linux 隔离进程"]
-        net["受控网络接口"]
-        io["设备驱动与采集"]
+        app["受管 App<br/>通信、夹爪等隔离进程"]
+        net["可信网络出口<br/>逐条核验与计量"]
+        io["设备驱动与采集<br/>提交记录与测量"]
     end
 
-    info <-.->|按许可存取经历| core
+    memory <-.->|按许可存取经历| core
     core -->|动作请求| broker
-    broker -. 可用操作与回执 .-> core
-    broker -->|派发调用| manager
-    manager --> app
-    app -->|"宿主另行申请<br/>子调用、外发或输出"| broker
-    broker -->|外发获准| net
-    net <-.->|消息| peer(["人和其他设备"])
-    net -. 受控接收 .-> app
+    broker -. 可见操作与回执 .-> core
+    broker -->|派发调用或管理实例| manager
+    manager -. 目录与调用结果 .-> broker
+    broker -->|核准的版本变更| delivery
+    broker -. 审计与回执引用 .-> audit
+    manager -->|派发| app
+    app -. 操作结果 .-> manager
+    app -->|宿主另行申请子调用、外发或输出| broker
+    broker -->|单次外发或通道授权| net
+    net -. 提交与用量 .-> broker
+    app -->|经本地端点发送| net
+    net <-.->|获准的消息| peer(["人和其他设备"])
+    net -. 按许可交付 .-> app
     app -. 宿主核验的请求 .-> core
-    app -. 观测与事件 .-> sense
-    broker -->|设备输出请求| safety
+    app -. 宿主核验的观测与事件 .-> sense
+    broker -->|经适配器转换的命令| gate
     gate -->|复核通过| io
+    io -. 提交与停止证据 .-> broker
     io -->|实际输出| world(["身体与环境"])
     world -. 观测与独立回读 .-> io
     io -. 样本与提交记录 .-> sense
@@ -245,6 +268,8 @@ flowchart TB
     style safety stroke:#c86a46,stroke-width:2px
     style platform stroke:#78869f,stroke-width:2px
 ```
+
+</details>
 
 ### 4.1 合同归属
 
@@ -292,6 +317,12 @@ flowchart TB
 <a id="modular-upgrade"></a>
 ### 4.2 模块化实现与升级边界
 
+项目自有代码按[职责命名](coding-style.md#versioning)，不以版本后缀区分实现。
+例如 Broker 内部使用一种 `ActionRequest` 和一种 `ActionReceipt`。
+跨进程消息、持久记录和可独立升级的操作接口分别声明兼容规则。
+解码时先核对格式版本，调用时再核对[操作版本与真实入口](lld/action-broker.md#target-kind)。
+无法保证语义一致时拒绝转换。
+
 一个滑动观察员可以换成另一段程序，估计器也可以从统计方法换成模型。
 调用方关心的是结果表示什么、在什么条件下可用、失败时怎样处理，不需要
 知道实现语言、模型维度或进程布局。
@@ -324,14 +355,39 @@ flowchart TB
 分别处理。字段、迁移和恢复只由 [Broker 合同](lld/action-broker.md)定义。
 
 <a id="action-classes"></a>
-### 动作类别
+<a id="动作类别"></a>
+### 什么时候要向 Broker 申请
 
-[请求类别](lld/action-broker.md#41-动作请求的表示与校验)按要管理的对象划分：
-`OBSERVE` 观察、`WORKSPACE` 隔离工作区计算、`MANAGED_SYSTEM` 受管软件变更、
-`DEVICE_IO` 设备输入输出、`PHYSICAL_PROCESS` 物理工艺、`REPLICATION` 复制。
-这些类别管理执行，不从[能力描述](#capability-facets)的作用标签推导。
-同一操作不会因为提案来自快环或慢环而换类别。策略另按目标、参数和预期效果
-判断[风险分组](terminology.md#term-risk-class)。类别和风险分组都不授予权限。
+先看本次工作会不会启动一项独立操作。再按[实际执行入口](lld/action-broker.md#target-kind)
+确定谁接手。快慢环、系统定时任务和 App 发起同一操作时遵守相同规则。
+
+| 路径 | 例子 | 谁负责 |
+| --- | --- | --- |
+| 内部处理 | 估计状态、更新感受、[按许可保存经历](lld/storage-memory.md#internal-access)、追加账本 | 所属模块在已有职责和额度内检查读写条件，报告失败，无需逐次建立动作回执 |
+| 调用受管 App | 请求观察员分析滑动、调用 CAD 工具 | `APP_OPERATION`，Broker 准入，App Manager 派发给指定实例 |
+| 使用平台资源 | 在隔离工作区执行编译、开通遥测流、提交设备命令 | `PLATFORM_OPERATION`，受限适配器执行，真实输出仍过安全网关 |
+| 系统管理 | 停用 App、试用新模型、切换正式版本 | `SYSTEM_OPERATION`，相应管理服务复核资格并执行 |
+| 独立保护 | 必要维持、互锁、急停 | [独立安全路径](lld/safety-identity.md#fixed-control)直接响应，不等 Broker |
+
+一个请求只对应一个入口。一次操作可以使用多种资源，涉及多个独立操作时，
+宿主为每次子调用另行申请。调用观察员与停用观察员走不同入口。观察是用途，
+隔离工作区是执行环境。风险、资源权限和特殊许可分别核对，不能从入口、
+[能力标签](#capability-facets)或模型描述推导。
+
+Broker 准入不要求人逐次确认。已有授权覆盖的操作可以按策略自动受理。
+需要独立批准时，Broker 核对批准依据，不能代替批准方作决定。
+
+**为什么不设 `NETWORK_IO` 入口。** 同一条连接可以传递温度，也可以下达任务。
+网络是被访问的资源。调用通信 App 和获准向外发布数据要分别判断。
+对一次有界的温度发布，Broker 核定来源、接收范围、时限和总额度。
+[可信出口](lld/communication.md#network-channel)逐条检查，传输分片和保活
+不创建新动作。改发原始图像或下达任务要重新申请。撤权阻止新提交，
+已提交的部分继续对账。
+
+**为什么不沿用 `PHYSICAL_PROCESS` 入口。** 给自己加装传感器会用到设计工具、
+制造设备和版本管理服务。每一步都有明确的执行入口。
+[工作单](lld/physical-io.md#work-permit)串联产物和实际作业。制造、复制的
+许可随受约束的步骤核对，不能通过拆成普通设备写入来规避。
 
 <a id="experiment"></a>
 ### 实验与生产
@@ -402,6 +458,7 @@ flowchart TB
 | --- | --- |
 | 能否独立运行 | 断开网络和 LLM，已掌握的本地技能仍可提案。停掉认知和 App，独立保护仍可用 |
 | 能否正确执行 | 先在宿主检查请求与回执，再用隔离进程和假后端验证准入、取消、满载及重启对账。获准后用真实夹具验证拒绝无输出、独立回读和停止 |
+| 操作边界是否清楚 | 对照内部记忆写入、调用 App、开通数据流与一次独立发送。检查回执数量、撤权后新提交次数及[无工作许可时的拒绝](lld/physical-io.md#验收) |
 | 是否学会使用工具 | [留出整个 App](lld/ai-core.md#验收)，检验同义替换、同字段异义和跨 App 组合。比较始终调用、从不调用和按需调用的收益与成本 |
 | App 能否相互调用 | [替换或移除依赖](lld/app-manager.md#验收)，检查局部降级、循环等待、并发预算、越权和撤销。调用失败不能掩盖已发生的子动作 |
 | 换通信 App 会怎样 | [重投和断线对账](lld/communication.md#验收)不重复登记，不丢已收请求或承诺。未经许可不得外发，传输确认不能证明目标达成 |
@@ -464,7 +521,9 @@ flowchart TB
 | 架构主线与关联低层设计 | 既有设计（含[能力分类](#capability-facets)、[通信分工](lld/communication.md)和原总图）已获所有者批准；未实现、未实测 |
 | [自主学习与泛化](#development-loop)、[App 互调与依赖](#app-composition) | 含总图、[工具组合](lld/ai-core.md#例比较两种滑动判断)与产物归属、相关低层设计和[成长对照](#growth-tests)的修订已获所有者批准；未实现、未实测 |
 | [试用期能力退步的判据](lld/update-delivery.md#retention)、[版本晋升中断后的恢复步骤](lld/update-delivery.md#中断撤销与回滚) | 以实验为准，待定 |
-| 当前公共控制合同（[Architecture Increment](terminology.md#term-aic) 1，AIC-1） | 进行中。[Common](lld/common.md#11-开发进度) 结果码与时点表示已获所有者批准。[动作请求](lld/action-broker.md#14-开发进度)通过 UCRT64 宿主测试，覆盖六个类别的两种幂等声明。请求表示与校验待所有者评审。回执状态合同尚未实现 |
+| 当前公共控制合同（[Architecture Increment](terminology.md#term-aic) 1，AIC-1） | 进行中。[Common](lld/common.md#11-开发进度) 结果码、时点表示、[动作请求校验和回执单字段校验](lld/action-broker.md#14-开发进度)已获所有者批准。[回执字段组合校验](lld/action-broker.md#4-公共与扩展数据类型)通过 UCRT64 宿主测试，待所有者评审。完整回执、状态迁移与逐层判权尚未实现 |
+| [命名与版本边界](#modular-upgrade) | 请求类型、Common 注释与测试诊断的修订已通过评审。消息格式和操作版本核验尚未实现，回执状态和迁移规则不变 |
+| [总架构图](#architecture)与[执行入口](#action-classes)、[持续授权](lld/action-broker.md#bounded-operation)、[网络通道](lld/communication.md#network-channel)与[物理作业](lld/physical-io.md#work-permit) | 设计修订待所有者评审。[入口映射](lld/action-broker.md#target-kind)已在宿主验证。实际目标绑定、持续执行、网络与设备行为未验收 |
 | 认知、感知、App 与实际 I/O | 未实现。优先验证本地闭环、能力迁移与学习对照，不将模型选型或真机性能视为已确认 |
 | 其他平台、协作与物理扩展 | 未实现。按具体需求单独评审 |
 

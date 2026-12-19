@@ -1,0 +1,299 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1552 1270" width="1552" height="1270" role="img" aria-labelledby="title desc" lang="zh-CN">
+  <title id="title">Entelea 总架构 · Linux</title>
+  <desc id="desc">认知可按许可直接存取经历。受控操作由 Action Broker 准入，应用通过宿主申请子操作。可信网络出口逐条核验消息。设备命令由安全网关复核，必要调节、互锁和独立停止无需等待 Broker。调用结果、实际提交和独立回读分别返回。</desc>
+  <defs>
+    <marker id="command" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 12 6 0 12Z" fill="#24334c"/>
+    </marker>
+    <marker id="data" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M0 0 12 6 0 12Z" fill="#227391"/>
+    </marker>
+    <marker id="protection" markerWidth="15" markerHeight="14" refX="14" refY="7" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 15 7 0 14Z" fill="#b64322"/>
+    </marker>
+    <style>
+      text { font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; text-anchor: middle; fill: #192e49; font-size: 18px }
+      .heading { font-size: 22px; font-weight: 700; text-anchor: start }
+      .name { font-size: 22px; font-weight: 700 }
+      .detail { fill: #374e65 }
+      .box { stroke-width: 1.8; fill: white }
+      .route path { fill: none; stroke-width: 2.6; stroke-linejoin: round }
+      .call path { stroke: #24334c; marker-end: url(#command) }
+      .fact path { stroke: #227391; stroke-dasharray: 7 5; marker-end: url(#data) }
+      .two path { marker-start: url(#data) }
+      .stop path { stroke: #b64322; stroke-width: 5; marker-end: url(#protection) }
+      .route text { font-size: 17px; font-weight: 500; paint-order: stroke; stroke-width: 6; stroke: white; stroke-linejoin: round }
+      .fact text { fill: #135e7c }
+      .stop text { fill: #a43a1c; font-weight: 700 }
+    </style>
+  </defs>
+  <rect width="1552" height="1270" fill="white"/>
+  <text x="98" y="43" class="heading">Entelea  /  总架构</text>
+  <text x="1448" y="43" class="detail" style="text-anchor:end">Linux · 主要调用与信息流</text>
+  <!-- 与 hld.md §4 共用节点名。每条路径的 id 按起点和终点命名。 -->
+  <g id="services">
+    <rect x="94" y="158" width="342" height="666" rx="18" fill="#effaf7" stroke="#0d766a" stroke-opacity=".56" stroke-width="1.5"/>
+    <text class="heading" x="120" y="198" style="fill:#0d766a">系统服务平面</text>
+    <g id="memory">
+      <rect class="box" x="126" y="226" width="276" height="88" rx="12" stroke="#0d766a"/>
+      <text class="name" x="264" y="266">存储与记忆</text>
+      <text class="detail" x="264" y="294">经历与索引</text>
+    </g>
+    <g id="delivery">
+      <rect class="box" x="126" y="470" width="276" height="88" rx="12" stroke="#0d766a"/>
+      <text class="name" x="264" y="510">更新与交付</text>
+      <text class="detail" x="264" y="538">版本资格与切换</text>
+    </g>
+    <g id="audit">
+      <rect class="box" x="126" y="582" width="276" height="82" rx="12" stroke="#0d766a"/>
+      <text class="name" x="264" y="619">可观测性</text>
+      <text class="detail" x="264" y="647">审计与证据关联</text>
+    </g>
+    <g id="manager">
+      <rect class="box" x="126" y="690" width="276" height="96" rx="12" stroke="#0d766a"/>
+      <text class="name" x="264" y="734">App Manager</text>
+      <text class="detail" x="264" y="762">操作、实例与依赖</text>
+    </g>
+    <text class="detail" x="264" y="375">按既有职责维护状态</text>
+    <text class="detail" x="264" y="404">发起独立操作仍须申请</text>
+  </g>
+  <g id="cognition">
+    <rect x="548" y="158" width="902" height="214" rx="18" fill="#eff6ff" stroke="#225ca0" stroke-opacity=".56" stroke-width="1.5"/>
+    <text class="heading" x="999" y="198" style="fill:#225ca0;text-anchor:middle">认知平面 · 快环与慢环</text>
+    <g id="core">
+      <rect class="box" x="580" y="226" width="238" height="88" rx="12" stroke="#225ca0"/>
+      <text class="name" x="699" y="266">AI Core</text>
+      <text class="detail" x="699" y="294">目标与承诺、选择与学习</text>
+    </g>
+    <g id="affect">
+      <rect class="box" x="925" y="226" width="178" height="88" rx="12" stroke="#225ca0"/>
+      <text class="name" x="1014" y="278">感受与驱力</text>
+    </g>
+    <g id="sense">
+      <rect class="box" x="1238" y="226" width="178" height="88" rx="12" stroke="#225ca0"/>
+      <text class="name" x="1327" y="266">感知与运动</text>
+      <text class="detail" x="1327" y="294">估计与预测</text>
+    </g>
+  </g>
+  <g id="control">
+    <rect x="548" y="454" width="440" height="370" rx="18" fill="#f5f1ff" stroke="#6344a4" stroke-opacity=".56" stroke-width="1.5"/>
+    <text class="heading" x="574" y="494" style="fill:#6344a4">控制平面</text>
+    <g id="broker">
+      <rect class="box" x="580" y="522" width="378" height="264" rx="12" stroke="#6344a4"/>
+      <text class="name" x="769" y="564">Action Broker</text>
+      <text class="detail" x="769" y="594">准入、预算、调度与回执</text>
+      <rect x="605" y="616" width="328" height="41" rx="7" fill="#f1edfb"/>
+      <text x="769" y="643" style="fill:#543690;font-weight:600">调用受管 App</text>
+      <rect x="605" y="669" width="328" height="41" rx="7" fill="#f1edfb"/>
+      <text x="769" y="696" style="fill:#543690;font-weight:600">使用平台资源</text>
+      <rect x="605" y="722" width="328" height="41" rx="7" fill="#f1edfb"/>
+      <text x="769" y="749" style="fill:#543690;font-weight:600">管理实例与版本</text>
+    </g>
+  </g>
+  <g id="safety">
+    <rect x="1124" y="454" width="326" height="370" rx="18" fill="#fff5ed" stroke="#ad4223" stroke-opacity=".56" stroke-width="1.5"/>
+    <text class="heading" x="1150" y="494" style="fill:#ad4223">独立安全平面</text>
+    <g id="guard">
+      <rect class="box" x="1158" y="522" width="258" height="90" rx="12" stroke="#ad4223"/>
+      <text class="name" x="1287" y="563">独立保护</text>
+      <text class="detail" x="1287" y="591">必要调节、互锁与停止</text>
+    </g>
+    <g id="gate">
+      <rect class="box" x="1158" y="696" width="258" height="90" rx="12" stroke="#ad4223"/>
+      <text class="name" x="1287" y="737">安全网关</text>
+      <text class="detail" x="1287" y="765">提交前复核命令与许可</text>
+    </g>
+  </g>
+  <g id="platform">
+    <rect x="94" y="890" width="1356" height="196" rx="18" fill="#f2f6fa" stroke="#41576f" stroke-opacity=".56" stroke-width="1.5"/>
+    <text class="heading" x="120" y="930" style="fill:#41576f">平台平面</text>
+    <g id="app">
+      <rect class="box" x="126" y="954" width="276" height="96" rx="12" stroke="#41576f"/>
+      <text class="name" x="264" y="998">受管 App</text>
+      <text class="detail" x="264" y="1026">通信、夹爪等隔离进程</text>
+    </g>
+    <g id="net">
+      <rect class="box" x="605" y="954" width="343" height="96" rx="12" stroke="#41576f"/>
+      <text class="name" x="776.5" y="998">可信网络出口</text>
+      <text class="detail" x="776.5" y="1026">逐条核验与计量</text>
+    </g>
+    <g id="io">
+      <rect class="box" x="1158" y="954" width="258" height="96" rx="12" stroke="#41576f"/>
+      <text class="name" x="1287" y="998">设备驱动与采集</text>
+      <text class="detail" x="1287" y="1026">提交记录与测量</text>
+    </g>
+  </g>
+  <g id="outside">
+    <g id="peer">
+      <rect class="box" x="605" y="1170" width="343" height="66" rx="33" stroke="#72849a"/>
+      <text class="name" x="776.5" y="1211">人和其他设备</text>
+    </g>
+    <g id="world">
+      <rect class="box" x="1158" y="1170" width="258" height="66" rx="33" stroke="#72849a"/>
+      <text class="name" x="1287" y="1211">身体与环境</text>
+    </g>
+  </g>
+  <g class="route">
+    <g id="app-sense" class="fact">
+      <path d="M126 1021 H45 Q26 1021 26 1002 V95 Q26 76 45 76 H1306 Q1325 76 1325 95 V226"/>
+      <text x="948" y="67">宿主核验的观测与事件</text>
+    </g>
+    <g id="app-core" class="fact">
+      <path d="M126 978 H80 Q64 978 64 962 V136 Q64 120 80 120 H752 Q768 120 768 136 V226"/>
+      <text x="416" y="110">宿主核验的请求</text>
+    </g>
+    <g id="memory-core" class="fact two">
+      <path d="M402 270 H580"/>
+      <text x="491" y="259">按许可存取经历</text>
+    </g>
+    <g id="sense-affect" class="fact">
+      <path d="M1238 270 H1103"/>
+      <text x="1170" y="260">身体状态</text>
+    </g>
+    <g id="affect-core" class="fact">
+      <path d="M925 270 H818"/>
+      <text x="872" y="260">冲动</text>
+    </g>
+    <g id="sense-core" class="fact">
+      <path d="M1270 314 V330 Q1270 345 1255 345 H869 Q854 345 854 330 V310 Q854 295 839 295 H818"/>
+      <text x="1044" y="335">状态与反馈</text>
+    </g>
+    <g id="core-broker" class="call">
+      <path d="M688 314 V522"/>
+      <g transform="translate(688 417)">
+        <rect x="-42" y="-14" width="84" height="28" rx="5" fill="white"/>
+        <text y="6">动作请求</text>
+      </g>
+    </g>
+    <g id="broker-core" class="fact">
+      <path d="M796 522 V314"/>
+      <g transform="translate(796 454)">
+        <rect x="-69" y="-14" width="138" height="28" rx="5" fill="white"/>
+        <text y="6">可见操作与回执</text>
+      </g>
+    </g>
+    <g id="sense-broker" class="fact">
+      <path d="M1358 314 V395 Q1358 412 1341 412 H923 Q906 412 906 429 V522"/>
+      <text x="1110" y="401">回读证据</text>
+    </g>
+    <g id="broker-delivery" class="call">
+      <path d="M580 538 H402"/>
+      <text x="491" y="527">核准的版本变更</text>
+    </g>
+    <g id="broker-audit" class="fact">
+      <path d="M580 624 H402"/>
+      <text x="491" y="613">审计与回执引用</text>
+    </g>
+    <g id="broker-manager" class="call">
+      <path d="M580 715 H402"/>
+      <text x="491" y="705">派发调用或管理实例</text>
+    </g>
+    <g id="manager-broker" class="fact">
+      <path d="M402 763 H580"/>
+      <text x="491" y="753">目录与调用结果</text>
+    </g>
+    <g id="manager-app" class="call">
+      <path d="M242 786 V954"/>
+      <g transform="translate(242 865)">
+        <rect x="-24" y="-14" width="48" height="28" rx="5" fill="white"/>
+        <text y="6">派发</text>
+      </g>
+    </g>
+    <g id="app-manager" class="fact">
+      <path d="M340 954 V786"/>
+      <g transform="translate(340 865)">
+        <rect x="-42" y="-14" width="84" height="28" rx="5" fill="white"/>
+        <text y="6">操作结果</text>
+      </g>
+    </g>
+    <g id="app-broker" class="call">
+      <path d="M386 954 V877 Q386 862 401 862 H634 Q650 862 650 846 V786"/>
+      <text x="514" y="853">宿主另行申请子调用、外发或输出</text>
+    </g>
+    <g id="broker-net" class="call">
+      <path d="M731 786 V954"/>
+      <g transform="translate(731 862)">
+        <rect x="-87" y="-14" width="174" height="28" rx="5" fill="white"/>
+        <text y="6">单次外发或通道授权</text>
+      </g>
+    </g>
+    <g id="net-broker" class="fact">
+      <path d="M889 954 V786"/>
+      <g transform="translate(889 915)">
+        <rect x="-51" y="-14" width="102" height="28" rx="5" fill="white"/>
+        <text y="6">提交与用量</text>
+      </g>
+    </g>
+    <g id="io-broker" class="fact">
+      <path d="M1182 954 V878 Q1182 862 1166 862 H964 Q948 862 948 846 V786"/>
+      <text x="1068" y="851">提交与停止证据</text>
+    </g>
+    <g id="broker-gate" class="call">
+      <path d="M958 741 H1158"/>
+      <text x="1058" y="730">经适配器转换的命令</text>
+    </g>
+    <g id="guard-gate" class="stop">
+      <path d="M1287 612 V696"/>
+      <g transform="translate(1287 655)">
+        <rect x="-51" y="-14" width="102" height="28" rx="5" fill="white"/>
+        <text y="6">干预或停止</text>
+      </g>
+    </g>
+    <g id="gate-io" class="call">
+      <path d="M1287 786 V954"/>
+      <g transform="translate(1287 864)">
+        <rect x="-42" y="-14" width="84" height="28" rx="5" fill="white"/>
+        <text y="6">复核通过</text>
+      </g>
+    </g>
+    <g id="app-net" class="call">
+      <path d="M402 984 H605"/>
+      <text x="504" y="973">经本地端点发送</text>
+    </g>
+    <g id="net-app" class="fact">
+      <path d="M605 1032 H402"/>
+      <text x="504" y="1021">按许可交付</text>
+    </g>
+    <g id="net-peer" class="fact two">
+      <path d="M776 1050 V1170"/>
+      <g transform="translate(776 1126)">
+        <rect x="-51" y="-14" width="102" height="28" rx="5" fill="white"/>
+        <text y="6">获准的消息</text>
+      </g>
+    </g>
+    <g id="io-world" class="call">
+      <path d="M1216 1050 V1170"/>
+      <g transform="translate(1216 1126)">
+        <rect x="-42" y="-14" width="84" height="28" rx="5" fill="white"/>
+        <text y="6">实际输出</text>
+      </g>
+    </g>
+    <g id="world-io" class="fact">
+      <path d="M1370 1170 V1050"/>
+      <g transform="translate(1370 1126)">
+        <rect x="-69" y="-14" width="138" height="28" rx="5" fill="white"/>
+        <text y="6">观测与独立回读</text>
+      </g>
+    </g>
+    <g id="io-sense" class="fact">
+      <path d="M1416 984 H1507 Q1524 984 1524 967 V286 Q1524 270 1508 270 H1416"/>
+      <g transform="translate(1524 640) rotate(-90)">
+        <rect x="-69" y="-14" width="138" height="28" rx="5" fill="white"/>
+        <text y="6">样本与提交记录</text>
+      </g>
+    </g>
+    <g id="world-guard" class="stop">
+      <rect x="1476" y="978" width="16" height="12" fill="white"/>
+      <path d="M1416 1203 H1468 Q1484 1203 1484 1187 V580 Q1484 565 1469 565 H1416"/>
+      <g transform="translate(1484 771) rotate(-90)">
+        <rect x="-42" y="-14" width="84" height="28" rx="5" fill="white"/>
+        <text y="6">指定输入</text>
+      </g>
+    </g>
+  </g>
+  <g id="legend" class="route">
+    <g class="call"><path d="M126 1130H204"/><text x="225" y="1136" style="text-anchor:start">申请、授权与执行</text></g>
+    <g class="fact"><path d="M126 1173H204"/><text x="225" y="1179" style="text-anchor:start">信息、回执与证据</text></g>
+    <g class="stop"><path d="M126 1216H204"/><text x="225" y="1222" style="text-anchor:start">独立保护</text></g>
+  </g>
+</svg>

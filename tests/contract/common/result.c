@@ -10,7 +10,7 @@ struct result_case {
 };
 
 /*
- * 把每个常量写进调用方实际使用的类型，再与 V1 规定的整数比较。
+ * 把每个常量写进调用方实际使用的类型，再与合同规定的整数比较。
  * 期望值独立列出，即使头文件中的定义和断言一起改错也能发现。
  */
 static const struct result_case cases[] = {
@@ -36,7 +36,7 @@ static const struct result_case cases[] = {
 
 /* 直接传入原值。先存进 entelea_result_t 会丢掉要检查的高位。 */
 static const int64_t invalid[] = {
-	-17, 2,			/* 紧邻 V1 两端的未知码 */
+	-17, 2,			/* 紧邻合法区间两端的未知码 */
 	INT32_MIN, INT32_MAX,
 	(int64_t)INT32_MIN - 1,	/* 先扩展再运算，避免有符号溢出 */
 	(int64_t)INT32_MAX + 1,
@@ -54,7 +54,7 @@ int main(void)
 
 	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		if (!entelea_result_is_valid(cases[i].actual)) {
-			fprintf(stderr, "V1: rejected %" PRId32 "\n",
+			fprintf(stderr, "rejected valid result %" PRId32 "\n",
 				cases[i].actual);
 			return 1;
 		}
@@ -62,14 +62,14 @@ int main(void)
 		if (cases[i].actual == cases[i].expected)
 			continue;
 
-		fprintf(stderr, "V1: expected %" PRId32 ", got %" PRId32 "\n",
+		fprintf(stderr, "expected %" PRId32 ", got %" PRId32 "\n",
 			cases[i].expected, cases[i].actual);
 		return 1;
 	}
 
 	for (i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
 		if (entelea_result_is_valid(invalid[i])) {
-			fprintf(stderr, "V1: accepted %" PRId64 "\n",
+			fprintf(stderr, "accepted unknown result %" PRId64 "\n",
 				invalid[i]);
 			return 1;
 		}

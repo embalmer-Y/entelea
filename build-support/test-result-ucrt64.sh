@@ -24,14 +24,25 @@ cflags=(-std=c11 -Wall -Wextra -Werror -Wconversion -pedantic-errors
 	-fshort-enums -Iframework/common/include)
 "$cc" "${cflags[@]}" tests/contract/common/result.c -o "$out/test-result.exe"
 "$out/test-result.exe"
-echo 'PASS: Common V1 result codes'
+echo 'PASS: Common result codes'
 
 "$cc" "${cflags[@]}" tests/contract/common/time.c -o "$out/test-time.exe"
 "$out/test-time.exe"
-echo 'PASS: Common V1 instant representation'
+echo 'PASS: Common instant representation'
 
-# 只有 Broker 测试需要动作请求头文件，Common 保持单向依赖边界。
-"$cc" "${cflags[@]}" -Iframework/action-broker/include \
+# 只为 Broker 的测试添加其头文件目录，Common 测试保持独立。
+cflags+=(-Iframework/action-broker/include)
+"$cc" "${cflags[@]}" \
 	tests/contract/action-broker/request.c -o "$out/test-action-request.exe"
 "$out/test-action-request.exe"
-echo 'PASS: ActionRequestV1 validation'
+echo 'PASS: ActionRequest validation'
+
+"$cc" "${cflags[@]}" tests/contract/action-broker/receipt_values.c \
+	-o "$out/test-receipt-values.exe"
+"$out/test-receipt-values.exe"
+echo 'PASS: Receipt state and effect values'
+
+"$cc" "${cflags[@]}" tests/contract/action-broker/receipt_combinations.c \
+	-o "$out/test-receipt-combinations.exe"
+"$out/test-receipt-combinations.exe"
+echo 'PASS: Receipt state, result and effect combinations'

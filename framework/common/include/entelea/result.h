@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 /**
- * typedef entelea_result_t - Entelea V1 公共结果码
+ * typedef entelea_result_t - Entelea 公共结果码
  *
  * 同步调用和被查询对象各有自己的结果。例如，查询可以返回
  * ENTELEA_OK，此时读到的对象仍可能是 ENTELEA_PENDING。
@@ -46,9 +46,9 @@ enum {
 _Static_assert(sizeof(entelea_result_t) * CHAR_BIT == 32, "result width");
 _Static_assert((entelea_result_t)-1 < 0, "result must be signed");
 
-/* 逐项对照 V1 的固定数值。#name 让编译错误直接指出改动的符号。 */
+/* 逐项核对合同中的固定数值。#name 让编译错误直接指出改动的符号。 */
 #define ENTELEA_ASSERT_RESULT(name, value) \
-	_Static_assert((name) == (value), #name " differs from V1")
+	_Static_assert((name) == (value), #name " must equal " #value)
 
 ENTELEA_ASSERT_RESULT(ENTELEA_OK, 0);
 ENTELEA_ASSERT_RESULT(ENTELEA_PENDING, 1);
@@ -72,7 +72,7 @@ ENTELEA_ASSERT_RESULT(ENTELEA_E_INVALID_SIG, -16);
 #undef ENTELEA_ASSERT_RESULT
 
 /**
- * entelea_result_is_valid() - 检查整数是否为 V1 定义的公共结果码
+ * entelea_result_is_valid() - 检查整数是否为已定义的公共结果码
  * @value: 可由 int64_t 无损表示的原始整数
  *
  * 校验通过后再转为 entelea_result_t。若先截掉高位，2 的 32 次方
@@ -82,7 +82,7 @@ ENTELEA_ASSERT_RESULT(ENTELEA_E_INVALID_SIG, -16);
  */
 static inline bool entelea_result_is_valid(int64_t value)
 {
-	/* 上面的断言逐项固定了 V1 的 18 个值，区间内没有空缺。 */
+	/* 上面的断言逐项固定了全部 18 个值，区间内没有空缺。 */
 	return value >= ENTELEA_E_INVALID_SIG && value <= ENTELEA_PENDING;
 }
 

@@ -9,59 +9,59 @@
 #include <entelea/time.h>
 
 /*
- * ActionRequestV1 的动作类别。零保留，避免把未填写的类别当成观察。
- * 数值只标识类别，不能按大小推导风险、权限或是否需要审批。
+ * 执行入口按接手本次操作的一方划分，数值见 Broker LLD §4.2。
+ * 例如，调用播放 App、向扬声器输出、停用播放实例分别走三个入口。
+ * 入口本身不授予权限。旧类别即使数值相同也不能直接当作入口。
  */
 enum {
-	ENTELEA_ACTION_OBSERVE		= 1,	/* 只读观察 */
-	ENTELEA_ACTION_WORKSPACE	= 2,	/* 隔离工作区计算 */
-	ENTELEA_ACTION_MANAGED_SYSTEM	= 3,	/* 受管软件生命周期 */
-	ENTELEA_ACTION_DEVICE_IO	= 4,	/* 有界设备 I/O */
-	ENTELEA_ACTION_PHYSICAL_PROCESS	= 5,	/* 物理工艺与试验 */
-	ENTELEA_ACTION_REPLICATION	= 6,	/* 复制并启用新设备 */
+	ENTELEA_ACTION_APP_OPERATION		= 1,	/* 调用受管 App */
+	ENTELEA_ACTION_PLATFORM_OPERATION	= 2,	/* 使用平台资源 */
+	ENTELEA_ACTION_SYSTEM_OPERATION		= 3,	/* 系统管理 */
 };
 
 /**
- * struct entelea_action_request_v1 - 受控动作的最小请求
- * @request_id: 关联请求和回执的非零标识
- * @level: 上述六个类别之一，字段宽度不依赖编译器的枚举表示
- * @deadline: 两个字段全零表示无截止时间，否则须携带时钟域标识
+ * struct entelea_action_request - 受控动作的最小请求
+ * @request_id: 关联本次请求与回执的非零标识，每个子请求有自己的标识
+ * @target_kind: 上述三个执行入口之一，零保留，字段宽度固定为 32 位
+ * @deadline: 全零表示本请求未指定截止时间，否则须携带时钟域标识
  * @idempotent: 调用方的幂等声明，单凭此字段不能决定自动重试
  *
- * 这是已解码的 C 对象。解码方必须在转换前检查整数范围和布尔编码，
- * 不得直接复制结构体内存作为线协议。
+ * 宿主在可信上下文中关联直接父请求和根请求。即使 deadline 全零，
+ * 子请求仍受调用链上各级期限约束。
+ *
+ * 这是已解码的 C 对象。消息格式版本由外层封装提供。
+ * 解码方在转换前检查原始整数和布尔编码，避免截断后误认合法入口。
+ * 跨进程传递时须逐字段编码，不得直接复制结构体内存。
  */
-struct entelea_action_request_v1 {
+struct entelea_action_request {
 	uint64_t request_id;
-	uint32_t level;
+	uint32_t target_kind;
 	entelea_instant_t deadline;
 	bool idempotent;
 };
 
 /**
- * entelea_action_request_validate() - 校验 V1 请求的字段表示
+ * entelea_action_request_validate() - 校验动作请求的字段表示
  * @request: 本次调用期间只读借用的请求，返回后不保留引用
  *
- * 成功和失败都不修改输入。此处不读时钟、不判断过期或授权，
- * 校验成功也不创建回执。受理前仍须核实时基和执行资格。
+ * 成功和失败都不修改输入。此处不读时钟、不判权、不建回执或执行动作。
+ * 受理前，宿主仍须按可信注册信息核对入口、操作和版本。
+ * Broker 另行核实时基、执行资格及沿途的委托范围和期限。
  *
  * Return: 字段表示合法时返回 ENTELEA_OK。空指针、零请求 ID、
- * 未知类别或缺少时钟域的非零刻度均返回 ENTELEA_E_INVALID。
+ * 未知入口或缺少时钟域的非零刻度均返回 ENTELEA_E_INVALID。
  */
 static inline entelea_result_t
-entelea_action_request_validate(const struct entelea_action_request_v1 *request)
+entelea_action_request_validate(const struct entelea_action_request *request)
 {
 	if (!request || !request->request_id)
 		return ENTELEA_E_INVALID;
 
-	/* 逐项列出 V1 允许的类别，未定义的数值一律拒绝。 */
-	switch (request->level) {
-	case ENTELEA_ACTION_OBSERVE:
-	case ENTELEA_ACTION_WORKSPACE:
-	case ENTELEA_ACTION_MANAGED_SYSTEM:
-	case ENTELEA_ACTION_DEVICE_IO:
-	case ENTELEA_ACTION_PHYSICAL_PROCESS:
-	case ENTELEA_ACTION_REPLICATION:
+	/* 直接检查完整的 uint32_t，转成短枚举可能丢失高位。 */
+	switch (request->target_kind) {
+	case ENTELEA_ACTION_APP_OPERATION:
+	case ENTELEA_ACTION_PLATFORM_OPERATION:
+	case ENTELEA_ACTION_SYSTEM_OPERATION:
 		break;
 	default:
 		return ENTELEA_E_INVALID;

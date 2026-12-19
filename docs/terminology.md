@@ -31,7 +31,7 @@
 | 术语 | 含义与边界 |
 | --- | --- |
 | <a id="term-ai-core"></a>**AI Core** | [认知与编排模块](lld/ai-core.md)。个体在这里形成目标、作出选择、跟进承诺并学习，不由语言模型代行决定 |
-| <a id="term-control-clock"></a>**控制时钟** | [独立保护与底层控制、快环、慢环、记忆巩固和能力发展](hld.md#control-clocks)的不同工作节奏。按职责名称引用，不表示时钟域、执行次序或动作类别 |
+| <a id="term-control-clock"></a>**控制时钟** | [独立保护与底层控制、快环、慢环、记忆巩固和能力发展](hld.md#control-clocks)的不同工作节奏。按职责名称引用，不表示时钟域、执行次序或执行入口 |
 | <a id="term-fast-loop"></a>**Fast Loop** | [快环](lld/ai-core.md#fast-loop)，在本地时限内比较少量相关候选。可以使用经验、技能或模型，不能直接执行输出 |
 | <a id="term-slow-loop"></a>**Slow Loop** | [慢环](lld/ai-core.md#慢环与降级)，有更多时间做异步检索、搜索、模拟和规划。与快环共享目标和执行入口 |
 | <a id="term-cognitive-frame"></a>**`CognitiveFrame`** | 一轮选择所用的有限状态快照。引用目标、估计、反馈和记忆，不复制账本权威 |
@@ -94,8 +94,10 @@
 | <a id="term-permit-envelope"></a>**permit envelope** | 实验中独立批准的[许可范围](lld/physical-io.md#work-permit)。允许在限定条件和总额度内派生单次许可 |
 | <a id="term-approval-reference"></a>**批准引用** | 可验证的独立批准记录，绑定目标、范围和参数摘要。文字“同意”不构成该引用 |
 | <a id="term-budget"></a>**`budget`** | 时间、计算、输出、网络或物理额度。按[停止和清理证据](lld/action-broker.md#91-执行额度与清理)结算 |
-| <a id="term-action-level"></a>**动作类别** | `level` 的名称与数值见 [`ActionRequestV1` 类别表](lld/action-broker.md#41-动作请求的表示与校验)，例如 `DEVICE_IO`。按管理对象区分，不用层号或控制时钟代称 |
-| <a id="term-risk-class"></a>**风险分组** | `risk_class` 由策略结合目标、参数与效果评定。与动作类别相互独立，都不授予权限 |
+| <a id="term-action-level"></a>**旧动作类别** | 已移除的 `level` 字段。旧类别和[执行入口](#term-target-kind)的含义不同，禁止按数值换算 |
+| <a id="term-target-kind"></a>**执行入口** | [`target_kind`](lld/action-broker.md#target-kind) 表示本次操作由受管 App、平台适配器或系统管理服务中的哪一方接手。由宿主核对注册信息 |
+| <a id="term-risk-class"></a>**风险分组** | `risk_class` 由策略结合目标、参数与效果评定。风险分组和执行入口都不授予权限 |
+| <a id="term-work-permit"></a>**工作许可** | [`WorkPermit`](lld/physical-io.md#work-permit) 限定工作单及步骤可用的目标、产物、资源和停止条件。复制还需明确的复制授权 |
 | <a id="term-safety-plane"></a>**Safety Plane** | [独立安全平面](lld/safety-identity.md)，负责信任、互锁、停止及实际输出的最终约束 |
 | <a id="term-safety-path"></a>**Safety Path** | 不依赖认知、普通任务队列或网络的本地保护路径 |
 
@@ -109,9 +111,11 @@
 | <a id="term-action-lease"></a>**`ActionLease`** | [选中并复核](lld/ai-core.md#decision-checks)后的短期本地租约，绑定意图、依据和期限，不授予权限 |
 | <a id="term-action-broker"></a>**Action Broker** | [受控动作的准入与调度模块](lld/action-broker.md)，简称 Broker，负责判权、预留资源及结算回执 |
 | <a id="term-action"></a>**Action** | 由 Broker 受理并跟踪的一次受控动作，不等于 App 声明或普通函数调用 |
-| <a id="term-action-request"></a>**`ActionRequestV1`** | 提交给 Broker 的[最小动作请求](lld/action-broker.md#41-动作请求的表示与校验)。字段合法不证明获准 |
+| <a id="term-action-request"></a>**动作请求 / `ActionRequest`** | 提交给 Broker 的[最小请求](lld/action-broker.md#41-动作请求的表示与校验)。只声明请求标识、执行入口、截止时间和幂等性，字段合法不证明获准 |
+| <a id="term-action-envelope"></a>**动作请求封装 / `ActionEnvelope`** | 跨边界传递请求、目标与准入依据。[`schema_version`](lld/action-broker.md#target-kind) 决定整份消息的格式，`operation_version` 指定所调用的操作接口版本 |
+| <a id="term-bounded-operation"></a>**持续操作** | [一次准入并派发](lld/action-broker.md#bounded-operation)后，在明确范围、时限和额度内持续执行，逐项核对并计量，整项共用一份回执 |
 | <a id="term-submission-point"></a>**提交点** | 请求越过执行边界、可能产生外部效果的点。受理和进入调度都不证明已经提交 |
-| <a id="term-receipt"></a>**Receipt / `ActionReceiptV1`** | Broker 为已受理动作维护的[受控动作回执](lld/action-broker.md#6-receipt-状态机) |
+| <a id="term-receipt"></a>**Receipt / `ActionReceipt`** | Broker 为已受理动作维护的[受控动作回执](lld/action-broker.md#6-receipt-状态机) |
 | <a id="term-receipt-state"></a>**`state`** | 回执的生命周期状态。`PENDING` 和 `UNKNOWN` 均不是状态 |
 | <a id="term-receipt-result"></a>**`result`** | 动作当前结果码。查询接口成功不表示被查询动作成功 |
 | <a id="term-receipt-effect"></a>**`effect`** | 记录的外部效果：`NONE`、`CONFIRMED` 或 `UNKNOWN`。运行中取消固定记 `UNKNOWN`，不能据此推断已执行或可重试 |

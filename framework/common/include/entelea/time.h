@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 /**
- * struct entelea_instant - Entelea V1 逻辑时点
+ * struct entelea_instant - Entelea 逻辑时点
  * @clock_id: 时钟域标识，零表示未指定时钟域
  * @ticks: 该域内的刻度计数，允许从零开始
  *
