@@ -11,7 +11,7 @@ Entelea 是一个自主设备个体。它可以因为夹爪不适而休息，也
 > 设备运行系统尚未实现。下面的例子是设计推演，读数不是真机记录、控制参数或验收结果。
 
 [纸杯案例](#cup-demo) · [怎样学会使用工具](#learning) ·
-[系统设计](docs/hld.md) · [模块索引](docs/lld/README.md) · [开始开发](#roadmap)
+[系统设计](docs/hld.md) · [模块索引](docs/lld/README.md) · [开发计划](docs/development-plan.md) · [开始开发](#roadmap)
 
 <a id="cup-demo"></a>
 ## 一只纸杯的两次旅程
