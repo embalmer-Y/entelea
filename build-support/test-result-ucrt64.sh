@@ -30,12 +30,71 @@ echo 'PASS: Common result codes'
 "$out/test-time.exe"
 echo 'PASS: Common instant representation'
 
+# 时点表示只需头文件。后面五组共用同一份时间实现，编译它时
+# 只开放 Common 的公开头文件，避免生产代码依赖测试时钟或 Broker。
+"$cc" "${cflags[@]}" -c framework/common/src/time.c -o "$out/time.o"
+"$cc" "${cflags[@]}" tests/contract/common/clock_read.c "$out/time.o" \
+	-o "$out/test-clock-read.exe"
+"$out/test-clock-read.exe"
+echo 'PASS: Common clock read'
+
+# 只为使用可控时钟的用例开放测试辅助头文件。
+"$cc" "${cflags[@]}" -Itests/support tests/contract/common/test_clock.c \
+	"$out/time.o" -o "$out/test-clock-control.exe"
+"$out/test-clock-control.exe"
+echo 'PASS: Controllable test clock'
+
+"$cc" "${cflags[@]}" -Itests/support tests/contract/common/timebase.c \
+	"$out/time.o" -o "$out/test-timebase.exe"
+"$out/test-timebase.exe"
+echo 'PASS: Common timebase validation'
+
+"$cc" "${cflags[@]}" tests/contract/common/instant_compare.c \
+	"$out/time.o" -o "$out/test-instant-compare.exe"
+"$out/test-instant-compare.exe"
+echo 'PASS: Common instant comparison'
+
+"$cc" "${cflags[@]}" tests/contract/common/instant_delta.c \
+	"$out/time.o" -o "$out/test-instant-delta.exe"
+"$out/test-instant-delta.exe"
+echo 'PASS: Common instant deltas in ticks and nanoseconds'
+
 # 只为 Broker 的测试添加其头文件目录，Common 测试保持独立。
 cflags+=(-Iframework/action-broker/include)
 "$cc" "${cflags[@]}" \
 	tests/contract/action-broker/request.c -o "$out/test-action-request.exe"
 "$out/test-action-request.exe"
 echo 'PASS: ActionRequest validation'
+
+"$cc" "${cflags[@]}" tests/contract/action-broker/envelope_request.c \
+	-o "$out/test-envelope-request.exe"
+"$out/test-envelope-request.exe"
+echo 'PASS: ActionEnvelope version and request fields'
+
+"$cc" "${cflags[@]}" tests/contract/action-broker/envelope_prefix.c \
+	-o "$out/test-envelope-prefix.exe"
+"$out/test-envelope-prefix.exe"
+echo 'PASS: ActionEnvelope byte prefix and request ID'
+
+"$cc" "${cflags[@]}" tests/contract/action-broker/envelope_target_kind.c \
+	-o "$out/test-envelope-target-kind.exe"
+"$out/test-envelope-target-kind.exe"
+echo 'PASS: ActionEnvelope target kind at request ID offset'
+
+"$cc" "${cflags[@]}" tests/contract/action-broker/envelope_deadline.c \
+	-o "$out/test-envelope-deadline.exe"
+"$out/test-envelope-deadline.exe"
+echo 'PASS: ActionEnvelope deadline at target kind offset'
+
+"$cc" "${cflags[@]}" tests/contract/action-broker/envelope_idempotent.c \
+	-o "$out/test-envelope-idempotent.exe"
+"$out/test-envelope-idempotent.exe"
+echo 'PASS: ActionEnvelope idempotent flag at deadline offset'
+
+"$cc" "${cflags[@]}" tests/contract/action-broker/envelope_decode_request.c \
+	-o "$out/test-envelope-decode-request.exe"
+"$out/test-envelope-decode-request.exe"
+echo 'PASS: ActionEnvelope version and request byte fragment'
 
 "$cc" "${cflags[@]}" tests/contract/action-broker/receipt_values.c \
 	-o "$out/test-receipt-values.exe"
@@ -45,4 +104,9 @@ echo 'PASS: Receipt state and effect values'
 "$cc" "${cflags[@]}" tests/contract/action-broker/receipt_combinations.c \
 	-o "$out/test-receipt-combinations.exe"
 "$out/test-receipt-combinations.exe"
-echo 'PASS: Receipt state, result and effect combinations'
+echo 'PASS: Receipt combinations, validation, transitions and in-memory updates'
+
+"$cc" "${cflags[@]}" tests/contract/action-broker/receipt_init.c \
+	-o "$out/test-receipt-init.exe"
+"$out/test-receipt-init.exe"
+echo 'PASS: Initial action receipt'

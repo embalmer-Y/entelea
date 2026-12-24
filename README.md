@@ -1,17 +1,15 @@
 # Entelea
 
+**文档类型**　导航 · [文档首页](docs/README.md) · [系统设计](docs/hld.md) · [模块索引](docs/lld/README.md) · [开发计划](docs/development-plan.md)
+
 Entelea 是一个自主设备个体。它可以因为夹爪不适而休息，也可以因为
 好奇而研究手里的杯子。它会从过去的经历中学习，决定下一次怎样做。
 你可以向它提出请求，它可以接受、协商、延期或拒绝。
 
-> **公共结果码、最小时间表示、动作请求校验和回执单字段校验已通过评审。回执字段组合校验待评审。**
-> [三个执行入口](docs/hld.md#action-classes)已实现字段校验，实际准入和持续授权尚未实现。
-> 既有架构（含 [App 能力分类](docs/hld.md#capability-facets)和通信分工）已获所有者批准。
-> [自主学习与泛化](docs/hld.md#development-loop)、[App 互调与依赖](docs/hld.md#app-composition)的设计修订已获所有者批准。
-> 设备运行系统尚未实现。下面的例子是设计推演，读数不是真机记录、控制参数或验收结果。
+> 设备运行系统尚未实现。下面的故事用于说明设计，读数仅为示例。
+> 具体功能的评审、实现和验证情况见[总开发进度](docs/hld.md#总开发进度)。
 
-[纸杯案例](#cup-demo) · [怎样学会使用工具](#learning) ·
-[系统设计](docs/hld.md) · [模块索引](docs/lld/README.md) · [开发计划](docs/development-plan.md) · [开始开发](#roadmap)
+[纸杯案例](#cup-demo) · [怎样学会使用工具](#learning) · [开始开发](#roadmap)
 
 <a id="cup-demo"></a>
 ## 一只纸杯的两次旅程
@@ -115,14 +113,19 @@ A 取杯处 ──────────→ B 临时托盘 ──────�
 <a id="roadmap"></a>
 ## 开始开发
 
-当前先验证公共控制合同。可在
-[MSYS2 UCRT64 终端](docs/development-layout.md#21-windows-宿主测试)中进入仓库根目录，
-运行 `bash build-support/test-result-ucrt64.sh` 核对 18 个结果码及其
-[校验函数](docs/lld/common.md#32-公共结果码校验)，并验证
-[时点表示](docs/lld/common.md#51-最小时间表示合同)、时钟域标识的匹配规则、
-[动作请求的字段校验](docs/lld/action-broker.md#41-动作请求的表示与校验)和
-[回执状态、结果码与效果的取值及组合](docs/lld/action-broker.md#4-公共与扩展数据类型)。
-三个执行入口的数值映射见 [Broker §4.2](docs/lld/action-broker.md#target-kind)。
+在 [MSYS2 UCRT64 终端](docs/development-layout.md#21-windows-宿主测试)中进入
+仓库根目录，运行以下命令验证现有公共合同。
+
+```bash
+bash build-support/test-result-ucrt64.sh
+```
+
+- [Common](docs/lld/common.md#11-开发进度) 说明结果码、时点表示和边界用例。
+- [Action Broker](docs/lld/action-broker.md#14-开发进度) 说明动作请求、回执和
+  [片段解码](docs/lld/action-broker.md#action-envelope-decode-request)的验证范围。
+  片段只有版本和请求，不能单独作为完整动作封装受理。
+- [宿主任务交接](docs/integration/task-lifecycle.md)描述跨模块协作。
+  [最小宿主测试方案](docs/testing/minimal-host.md)列出另行验证的场景和预期结果。
 
 [当前进度](docs/hld.md#总开发进度) · [开发布局](docs/development-layout.md) ·
 [代码规范](docs/coding-style.md) · [术语表](docs/terminology.md) · [协作与评审](AGENTS.md)

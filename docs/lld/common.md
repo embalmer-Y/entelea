@@ -1,5 +1,9 @@
 # 低层设计（LLD）：Common 公共基础合同
 
+**文档类型**　模块低层设计（LLD） · [文档首页](../README.md) · [模块索引](README.md) · [负向测试](#9-负向测试) · [开发进度](#11-开发进度)
+
+[结果码](#3-公共结果码) · [时钟](#5-时间与时基) · [编码与版本](#7-schema序列化与版本投影) · [缓冲区](#8-缓冲区与生命周期)
+
 > [Common](../terminology.md#term-common) 定义跨模块复用的底层语义，不是
 > 运行时服务，也不拥有设备权限。
 > Common 不能依赖 [Action Broker](../terminology.md#term-action-broker)、
@@ -187,12 +191,19 @@ tick 单位、起点 epoch、跨重启语义和有效性；这些装配事实不
 4. 时基回退、跨重启 epoch 变化、未知时基或可信映射缺失必须可见；不得
    把跨域值强转为本地 deadline。
 5. `deadline`、freshness、expiry、readback window 和调度策略的判定由所属
-   模块定义；Common 只提供表示与比较前提。
+   模块定义。Common 提供时点表示、时基检查、比较和[时间差计算](#instant-delta)。
 
-测试和可注入组件通过逻辑 `entelea_clock_t` 读取当前 instant。读取失败时
-返回明确 `entelea_result_t`，不得用缓存值冒充成功读取。具体
-[C ABI](../terminology.md#term-c-abi)、字段编号和 tick 单位由首次实现该时钟
-的批次冻结。
+组件通过[注入的时钟](#clock-read)读取当前时点。每个具体时钟首次接入时
+确定该域的刻度单位、起点及适用的 [C ABI](../terminology.md#term-c-abi)。
+需要跨边界传输时，字段编号由对应的消息合同规定。
+
+<a id="time-linkage"></a>
+**C 接口与链接。** [`<entelea/time.h>`](../../framework/common/include/entelea/time.h)
+保留公开类型、函数声明和调用约束。§5.1 的三个判断只检查时点字段，
+以 `static inline` 定义在头文件中。§5.2～§5.5 的六个函数由
+[`time.c`](../../framework/common/src/time.c) 实现。使用其中任一函数时，
+同一个程序的多个调用文件只需链接一份时间实现。
+[UCRT64 测试入口](../development-layout.md#21-windows-宿主测试)给出了编译示例。
 
 ### 5.1 最小时间表示合同
 
@@ -212,6 +223,133 @@ C11 调用方通过 [`<entelea/time.h>`](../../framework/common/include/entelea/
 `entelea_instant_same_clock_id(a, b)` 只在两个标识相同且非零时返回
 `true`，不比较刻度。调用方在比较刻度前仍须核实标识对应的可信时基
 及其有效性。三个函数均不读取时钟，也不判断截止时间是否已过。
+
+<a id="clock-read"></a>
+### 5.2 同步读取注入的时钟
+
+调用方通过 [`<entelea/time.h>`](../../framework/common/include/entelea/time.h) 的
+`entelea_clock_read(const entelea_clock_t *clock, entelea_instant_t *out)`
+取得一次读数。返回值为 `entelea_result_t`。装配方为 `entelea_clock_t` 提供两个字段。
+
+| 字段 | 来源、用途与寿命 |
+| --- | --- |
+| `void *context` | 来源需要的私有数据，由装配方持有。Common 将指针原样传给回调，无状态来源允许为空。调用期间不可释放上下文或更换绑定 |
+| `entelea_result_t (*read)(void *context, entelea_instant_t *out)` | 同步取得当前时点。成功时须写全两个字段，不能用缓存值冒充本次读取成功。回调只在本次调用内借用临时输出，返回后不得访问它 |
+
+调用方保证时钟和上下文在调用期间有效，按来源的并发约束安排读取。
+输出由调用方独立提供，不与时钟或来源状态重叠。按下表顺序判断。
+
+| 条件 | 调用方得到的结果 |
+| --- | --- |
+| `clock` 或 `out` 为空 | `ENTELEA_E_INVALID`，不调用来源 |
+| `clock->read` 为空 | `ENTELEA_E_UNAVAILABLE`，没有接入来源 |
+| 回调返回 `ENTELEA_OK` 且 `clock_id` 非零 | `ENTELEA_OK`，复制完整时点。刻度沿用该域的单位，零刻度有效 |
+| 回调报告 `ENTELEA_E_IO`、`ENTELEA_E_UNAVAILABLE`、`ENTELEA_E_STALE` 或 `ENTELEA_E_RANGE` | 原样返回该错误，忽略回调已写的数据 |
+| 回调成功却缺少时钟域，或返回其他值（含 `ENTELEA_PENDING`） | `ENTELEA_E_STATE`，来源未遵守同步读取合同 |
+
+通过前两项检查后只调用来源一次，不重试。失败时保留调用方输出原值。
+例如第一次读到 `{7, 10}`，第二次来源写入刻度 13 后报告 `ENTELEA_E_IO`，
+输出仍为 `{7, 10}`。调用方必须处理读取失败，不能继续用 10 代表当前刻度。
+本接口不验证时基映射、检测回退或判断期限。
+
+<a id="timebase-check"></a>
+### 5.3 时基快照与连续读数检查
+
+时钟重启前后都可能读到 `{7, 10}`。要确定两个 10 是否从同一起点开始计数，
+宿主需要保留旧时点的计时依据。[时点](#51-最小时间表示合同)仍只有域和刻度。
+可信宿主在进程内提供 [`struct entelea_timebase`](../../framework/common/include/entelea/time.h)。
+
+| 字段 | 宿主提供的含义 |
+| --- | --- |
+| `uint32_t clock_id` | 时钟域的非零标识。查不到某个域时传空映射，不能借用本地默认域 |
+| `uint64_t ticks_per_second` | 每秒刻度数，必须非零。例如 1000 表示一刻度为一毫秒。频率变化后不能沿用旧刻度的单位 |
+| `uint64_t epoch` | 非零起点代次。计时起点改变时须换代。旧时点仍可能被引用时不能复用它的代次 |
+| `bool valid` | 宿主对该时基有效性的判断。原时基或当前时基任一失效，都不能继续使用旧时点 |
+
+宿主在取得时点时**按值保存**对应时基，确保读数与快照来自同一次绑定。
+如果无法确认采样期间绑定稳定，就不能把该读数当作有效样本。保留指向可变
+映射的指针，或事后用当前映射补填旧快照，都会丢失换代证据。请求、App 和
+对端不能指定这些可信信息。Common 只核对传入的数据，不查登记表。
+
+两个函数返回 `entelea_result_t`。时点按值传入，`saved` 和 `current` 分别为
+原快照和当前映射的只读指针，内容在调用期间保持稳定。函数不保留指针，
+不修改输入，也不读取时钟。
+
+- `entelea_instant_check_timebase(instant, saved, current)` 检查一个时点能否
+  沿用原时基，不判定时点早晚。
+- `entelea_clock_check_progress(previous, saved, now, current)` 用于同一来源
+  按采样顺序取得的两次成功读数。先核对时基，再检查刻度是否回退。
+  读取失败时须处理[读取错误](#clock-read)，不能将上次的输出作为新样本。
+
+多种错误同时存在时，按下表从上到下返回第一个适用结果。
+
+| 条件 | 返回值 |
+| --- | --- |
+| 原快照或当前映射缺失 | `ENTELEA_E_UNAVAILABLE` |
+| 任一时钟域标识、频率或代次为零，或参与检查的时点与映射不同域 | `ENTELEA_E_INVALID` |
+| 任一时基无效，或频率、起点代次发生变化 | `ENTELEA_E_STALE` |
+| 仅连续读数检查中，当前刻度小于前次刻度 | `ENTELEA_E_STALE` |
+| 其余情况，包括连续两次读到同一刻度 | `ENTELEA_OK` |
+
+发现回退后，由宿主管理时基失效和恢复。检查函数不记忆历史。
+[可控时钟走查](../testing/minimal-host.md#test-clock)分别覆盖回退与换代。
+
+<a id="instant-compare"></a>
+### 5.4 比较两个时点的先后
+
+使用 [`entelea_instant_compare(a, a_saved, b, b_saved, current, order)`](../../framework/common/include/entelea/time.h)
+比较任意两个时点。时点按值传入，每个时点都要配上取得它时保存的
+[时基快照](#timebase-check)。交换时点时也要交换各自的快照。
+两份快照分别与同一份当前映射 `current` 核对。三份映射只在调用期间
+只读借用，宿主须保证其内容稳定。缺失的映射传 `NULL`。
+
+**先检查返回码。** 只有返回 `ENTELEA_OK` 时，调用方提供的独立输出
+`int *order` 才包含本次结果。早于、相等、晚于分别写入 `-1`、`0`、`1`。
+函数直接比较无符号刻度，不读取时钟、不计算时间差、不判定期限。
+
+| 在域 7 比较 a 和 b | 返回码 | `*order` |
+| --- | --- | --- |
+| 同一有效时基，a 为 10，b 为 21 | `ENTELEA_OK` | `-1` |
+| 同一有效时基，a 和 b 都为 10 | `ENTELEA_OK` | `0` |
+| 同一有效时基，a 为 21，b 为 10 | `ENTELEA_OK` | `1` |
+| 两者都来自代次 1，当前起点已换到代次 2 | `ENTELEA_E_STALE` | 保持原值 |
+
+空输出优先返回 `ENTELEA_E_INVALID`。其余错误沿用 [§5.3](#timebase-check)
+的顺序，在两侧中优先报告缺失映射，其次是非法字段或跨域，最后是时基失效。
+交换两侧不会改变错误码。失败时保留原输出，即使原值为零也不能据此判为相等。
+
+上表第三行允许把较晚的时点放在左边。若 21 和 10 是按采样顺序取得的
+连续读数，应使用 `entelea_clock_check_progress` 检查回退。
+
+<a id="instant-delta"></a>
+### 5.5 计算任务等待的时间差
+
+[最小宿主示例](../testing/minimal-host.md#walkthrough)在刻度 10 提交任务 A，
+截止刻度为 20。相差的 10 个刻度代表多久，取决于可信时基。若该域每秒
+1000 个刻度，剩余时间就是 10 毫秒，即 10,000,000 纳秒。
+
+[`<entelea/time.h>`](../../framework/common/include/entelea/time.h) 提供两个函数。
+它们都返回 `entelea_result_t`，参数依次为 `start`、`start_saved`、`end`、
+`end_saved`、`current`、`out`。起点和终点按值传入，各配一份原快照。
+两份快照与当前映射按[时点比较](#instant-compare)的规则核对，调用期间
+只读借用，内容须稳定。输出 `uint64_t *out` 由调用方提供，不能与映射重叠。
+
+| 函数 | 返回 `ENTELEA_OK` 时写入的值 |
+| --- | --- |
+| `entelea_instant_delta_ticks` | 精确刻度差 `end.ticks - start.ticks`，相等时为 0，最大为 `UINT64_MAX` |
+| `entelea_instant_delta_ns` | 刻度差乘以十亿再除以 `current->ticks_per_second`，向下取整到纳秒 |
+
+**只有成功时才写入输出。** 空输出优先返回 `ENTELEA_E_INVALID`。随后按
+[§5.4](#instant-compare)处理时基错误。两端可比后，若终点早于起点，
+两个函数均返回 `ENTELEA_E_RANGE`，避免无符号减法回绕。
+整纳秒数超过 `UINT64_MAX` 时，只有纳秒接口返回 `ENTELEA_E_RANGE`。
+中间乘积超宽时仍须算出可表示的商。例如每秒十亿个刻度时，最大刻度差
+恰好对应 `UINT64_MAX` 纳秒。
+
+向下取整避免高估可等待时间。每秒 3 个刻度时，1 个刻度得到 333,333,333
+纳秒。每秒 20 亿个刻度时，1 个刻度只占半纳秒，输出为 0。
+**不能用零纳秒判断到期。** 期限策略由所属模块根据时点先后决定。
+这两个函数都不读取时钟，也不执行等待。
 
 ## 6. Digest 与不透明字节串
 
@@ -326,6 +464,7 @@ Common 只给出 [可替换端口的检查词汇](../hld.md#modular-upgrade)；
 - API 查询成功而对象仍为 `PENDING` 的双层结果语义；
 - `TIMEOUT/IO` 不被推导为 `NOT_SENT`；
 - 不同 `clock_id` 的比较、时钟读取失败、rollback 和 epoch 变化；
+- 反向区间、纳秒换算越界、中间乘积超宽但结果可表示，以及失败时输出保持不变。
 - digest 算法/长度 mismatch、截断和未知算法；
 - C `enum`、`sizeof(struct)`、padding 或 `size_t` 不进入协议；
 - 重复字段、未知版本、非法 UTF-8、长度越界与跨端字节流误读；
@@ -351,6 +490,12 @@ Common 只给出 [可替换端口的检查词汇](../hld.md#modular-upgrade)；
 | [结果码宿主测试](../../tests/contract/common/result.c) | UCRT64 下 18 项数值映射正确。校验函数接受全部 18 个合法值，拒绝 11 个非法值，覆盖未知正负数、整数边界和截断风险。另测位宽、符号和各常量误改，均触发对应断言 |
 | [最小时间表示合同](#51-最小时间表示合同) | 时点类型和三个判断函数已获所有者批准 |
 | [时点宿主测试](../../tests/contract/common/time.c) | UCRT64 下两项字段类型检查通过。5 个时点和 7 对时点覆盖全零、非法组合、零刻度、整数边界和时钟域标识匹配 |
-| 其余实现与验收 | 未开始，含字节截断检查、跨语言投影、时钟读取与时基验证、digest、编码和缓冲所有权 |
+| [同步读取注入的时钟](#clock-read) | 第 22 批已获所有者批准。[UCRT64 合同测试](../../tests/contract/common/clock_read.c)通过，覆盖空参数、缺失来源、无状态来源、边界读数、回调次数、结果码和失败时输出保持 |
+| [测试侧可控时钟](../testing/minimal-host.md#test-clock) | 第 23 批已获所有者批准。[UCRT64 合同测试](../../tests/contract/common/test_clock.c)通过，覆盖重复读取、故障恢复、回退、同域重启、代次耗尽和实例隔离 |
+| [时基快照与连续读数检查](#timebase-check) | 第 24 批已获所有者批准。[UCRT64 合同测试](../../tests/contract/common/timebase.c)通过，覆盖映射缺失、跨域、频率与起点变化、失效、回退、边界和输入保持 |
+| [时点比较](#instant-compare) | 第 25 批已获所有者批准。[UCRT64 合同测试](../../tests/contract/common/instant_compare.c)通过，覆盖双向比较、相同刻度、整数极值、旧快照、混合错误和失败时输出保持 |
+| [任务等待的时间差](#instant-delta) | 第 26 批已获所有者批准。[UCRT64 合同测试](../../tests/contract/common/instant_delta.c)通过，覆盖精确刻度差、纳秒取整、反向区间、换算边界、时基错误与失败时输出保持 |
+| [时间接口与实现分离](#time-linkage) | 已获所有者批准。六个函数体与迁移前一致，UCRT64 合同测试和两个调用文件共用一份实现的链接检查通过 |
+| 其余实现与验收 | 未开始，含字节截断检查、跨语言投影、digest、编码和缓冲所有权 |
 | 平台与进程间表示 | 本版设计已获所有者批准；公共结果码与时点合同不变 |
 | [内部命名与外部版本](#7-schema序列化与版本投影) | 注释、断言诊断和测试输出修订已通过评审。结果码和时点的类型、数值、行为不变，UCRT64 宿主测试通过 |

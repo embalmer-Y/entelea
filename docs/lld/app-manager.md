@@ -1,5 +1,7 @@
 # App Manager：操作、实例与调用
 
+**文档类型**　模块低层设计（LLD） · [文档首页](../README.md) · [模块索引](README.md) · [验收](#验收) · [开发进度](#开发进度)
+
 一个 [App](../terminology.md#term-app) 可以提供多项操作，也可以只在后台巡检。
 App Manager 管理声明、实例和调用记录。[交付服务](update-delivery.md)决定哪个
 版本具备运行资格，[Action Broker](action-broker.md)逐次判权并记录回执，

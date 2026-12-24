@@ -1,5 +1,7 @@
 # Windows：后续平台适配
 
+**文档类型**　模块低层设计（LLD） · [文档首页](../README.md) · [模块索引](README.md) · [验收](#验收) · [开发进度](#开发进度)
+
 Windows 复用[操作与实例](app-manager.md)、[动作与回执](action-broker.md)
 和[反馈](sensorimotor.md)合同。适配器只报告系统身份、访问范围、资源、
 进程树和设备事实。现有 [UCRT64 宿主测试](../development-layout.md#21-windows-宿主测试)

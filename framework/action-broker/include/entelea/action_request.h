@@ -41,6 +41,43 @@ struct entelea_action_request {
 };
 
 /**
+ * entelea_action_target_kind_is_valid() - 核对声明的执行入口
+ * @value: 解码得到的完整无符号整数，或请求对象中的入口值
+ *
+ * 先按原值匹配，再写入 32 位字段。若提前收窄，4294967297 的低
+ * 32 位恰好为 1，会被误认成 App 入口。
+ *
+ * Return: 仅对 Broker LLD §4.2 列出的三个入口返回 true。
+ * 实际由谁接手，仍须由宿主根据可信注册信息核对。
+ */
+static inline bool entelea_action_target_kind_is_valid(uint64_t value)
+{
+	switch (value) {
+	case ENTELEA_ACTION_APP_OPERATION:
+	case ENTELEA_ACTION_PLATFORM_OPERATION:
+	case ENTELEA_ACTION_SYSTEM_OPERATION:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/**
+ * entelea_action_deadline_is_valid() - 检查动作请求中的截止时间表示
+ * @deadline: 请求方给出的时点，允许用全零表示未指定期限
+ *
+ * 例如 { 0, 0 } 表示未指定期限，{ 7, 0 } 指定时钟域 7 的零刻度。
+ * 时钟域是否可信、期限是否已过，留到准入时核实。
+ *
+ * Return: 时点全零或时钟域标识非零时返回 true。
+ */
+static inline bool entelea_action_deadline_is_valid(entelea_instant_t deadline)
+{
+	return entelea_instant_is_zero(deadline) ||
+	       entelea_instant_has_clock_id(deadline);
+}
+
+/**
  * entelea_action_request_validate() - 校验动作请求的字段表示
  * @request: 本次调用期间只读借用的请求，返回后不保留引用
  *
@@ -54,22 +91,11 @@ struct entelea_action_request {
 static inline entelea_result_t
 entelea_action_request_validate(const struct entelea_action_request *request)
 {
-	if (!request || !request->request_id)
+	if (!request || !request->request_id ||
+	    !entelea_action_target_kind_is_valid(request->target_kind))
 		return ENTELEA_E_INVALID;
 
-	/* 直接检查完整的 uint32_t，转成短枚举可能丢失高位。 */
-	switch (request->target_kind) {
-	case ENTELEA_ACTION_APP_OPERATION:
-	case ENTELEA_ACTION_PLATFORM_OPERATION:
-	case ENTELEA_ACTION_SYSTEM_OPERATION:
-		break;
-	default:
-		return ENTELEA_E_INVALID;
-	}
-
-	/* 全零可省略截止时间。有时钟域时，刻度为零也可以是有效起点。 */
-	if (!entelea_instant_is_zero(request->deadline) &&
-	    !entelea_instant_has_clock_id(request->deadline))
+	if (!entelea_action_deadline_is_valid(request->deadline))
 		return ENTELEA_E_INVALID;
 
 	return ENTELEA_OK;

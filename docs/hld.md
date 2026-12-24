@@ -1,12 +1,17 @@
 # Entelea 系统高层设计（HLD）
 
-> **既有总体架构已获所有者批准，设备运行系统尚未实现。**
-> [自主学习与泛化](#development-loop)、[App 互调与依赖](#app-composition)的设计修订已获所有者批准。
-> [完整性评估](#growth-baseline)保留本轮修订前的判断。
-> 公共结果码、最小时间表示、[动作请求校验与回执单字段校验](lld/action-broker.md#14-开发进度)已通过评审。
-> 回执状态、结果码与效果的组合校验待评审。
-> [执行入口与持续授权](#action-classes)的设计修订待评审，实际准入和持续授权尚未实现。
-> [开发进度](#总开发进度)区分设计、实现与验证。
+**文档类型**　高层设计（HLD） · [文档首页](README.md) · [模块索引](lld/README.md) · [总开发进度](#总开发进度)
+
+这里说明设备要具备哪些能力、为什么这样划分职责，以及如何验证一次选择
+产生的实际效果。查具体行为时，从[合同归属](#41-合同归属)进入负责模块。
+跨模块协作可沿[宿主任务的交接与回收](integration/task-lifecycle.md)阅读。
+
+[运行主线](#2-一次选择怎样成为经验) · [总架构图](#architecture) ·
+[何时向 Broker 申请](#action-classes) · [部署与扩展](#6-部署与扩展) ·
+[验证路线](#验证路线) · [评审与实施](#27-首批实施接续)
+
+> 既有总体架构已获所有者批准，设备运行系统尚未实现。
+> 各项修订的评审结论及实际验证范围见[总开发进度](#总开发进度)。
 
 ## 1. 我们要做出怎样的设备
 
@@ -416,10 +421,11 @@ Broker 准入不要求人逐次确认。已有授权覆盖的操作可以按策�
   受控物理扩展只在需要时接入，不是启动本地认知的前提。
 
 <a id="growth-baseline"></a>
-## 当前设计的完整性评估
+<a id="当前设计的完整性评估"></a>
+## 设计覆盖评估（2026-12-18 快照）
 
-前两列保留 2026-12-18 本轮修订前的 24 项评估，第三列链接到相应的设计或验收。
-本轮补充的内容不改变当时的评价。“较完整”只说设计覆盖程度，
+前两列保留 2026-12-18 修订前的 24 项评估，第三列链接到相应的设计或验收。
+这份快照保留当时的评价。“较完整”只说设计覆盖程度，
 实际实现和验证见[总开发进度](#总开发进度)。
 
 | 能力 | 修订前的设计覆盖情况 | 核对入口 |
@@ -521,8 +527,17 @@ Broker 准入不要求人逐次确认。已有授权覆盖的操作可以按策�
 | 架构主线与关联低层设计 | 既有设计（含[能力分类](#capability-facets)、[通信分工](lld/communication.md)和原总图）已获所有者批准；未实现、未实测 |
 | [自主学习与泛化](#development-loop)、[App 互调与依赖](#app-composition) | 含总图、[工具组合](lld/ai-core.md#例比较两种滑动判断)与产物归属、相关低层设计和[成长对照](#growth-tests)的修订已获所有者批准；未实现、未实测 |
 | [试用期能力退步的判据](lld/update-delivery.md#retention)、[版本晋升中断后的恢复步骤](lld/update-delivery.md#中断撤销与回滚) | 以实验为准，待定 |
-| 当前公共控制合同（[Architecture Increment](terminology.md#term-aic) 1，AIC-1） | 进行中。[Common](lld/common.md#11-开发进度) 结果码、时点表示、[动作请求校验和回执单字段校验](lld/action-broker.md#14-开发进度)已获所有者批准。[回执字段组合校验](lld/action-broker.md#4-公共与扩展数据类型)通过 UCRT64 宿主测试，待所有者评审。完整回执、状态迁移与逐层判权尚未实现 |
-| [命名与版本边界](#modular-upgrade) | 请求类型、Common 注释与测试诊断的修订已通过评审。消息格式和操作版本核验尚未实现，回执状态和迁移规则不变 |
+| 公共控制合同（[Architecture Increment](terminology.md#term-aic) 1，AIC-1） | 进行中。[Common 结果码与时点表示](lld/common.md#11-开发进度)已获所有者批准 |
+| [动作请求与内存回执](lld/action-broker.md#14-开发进度) | 请求校验、回执来源合同、回执表示与校验、初始构造、状态迁移判断、更新检查及内存更新已获所有者批准 |
+| [版本与请求片段](lld/action-broker.md#action-envelope-decode-request) | [字段规则](lld/action-broker.md#action-envelope-fields)、[逻辑读取](lld/action-broker.md#action-envelope-read-request)、[字节格式与样例](lld/action-broker.md#action-envelope-bytes)、版本识别、四个字段的分步读取及整段解码已获所有者批准。完整动作封装解码、账本持久化和逐层判权尚未实现 |
+| [M2 最小宿主](integration/task-lifecycle.md) | 第 21 批集成设计与[单槽离线测试方案](testing/minimal-host.md#setup)已获所有者批准。四条路径仅做文档走查，尚未实现或运行宿主测试任务 |
+| [M2 同步时钟读取](lld/common.md#clock-read) | 第 22 批已获所有者批准。Common 读取接口已通过 UCRT64 合同测试 |
+| [M2 测试侧可控时钟](testing/minimal-host.md#test-clock) | 第 23 批已获所有者批准。UCRT64 下已验证可重复的读数、故障、回退和重启 |
+| [M2 时基快照与连续读数检查](lld/common.md#timebase-check) | 第 24 批已获所有者批准。已在 UCRT64 验证 Common 对宿主提供的时基和读数的检查。真实平台时钟与宿主装配尚未接入 |
+| [M2 同一有效时基下的时点比较](lld/common.md#instant-compare) | 第 25 批已获所有者批准。UCRT64 合同测试通过 |
+| [M2 任务等待的时间差](lld/common.md#instant-delta) | 第 26 批已获所有者批准。精确刻度差和整纳秒换算已通过 UCRT64 合同测试。期限判断和实际等待尚未实现 |
+| [M2 Common 时间接口与实现分离](lld/common.md#time-linkage) | 已获所有者批准。UCRT64 下已验证单独编译时间实现及多文件链接，17 组合同测试通过 |
+| [命名与版本边界](#modular-upgrade) | 请求类型、Common 注释与测试诊断的修订已通过评审。已核对版本与请求片段的格式版本，完整封装和操作版本核验尚未实现。回执状态和迁移规则不变 |
 | [总架构图](#architecture)与[执行入口](#action-classes)、[持续授权](lld/action-broker.md#bounded-operation)、[网络通道](lld/communication.md#network-channel)与[物理作业](lld/physical-io.md#work-permit) | 设计修订待所有者评审。[入口映射](lld/action-broker.md#target-kind)已在宿主验证。实际目标绑定、持续执行、网络与设备行为未验收 |
 | 认知、感知、App 与实际 I/O | 未实现。优先验证本地闭环、能力迁移与学习对照，不将模型选型或真机性能视为已确认 |
 | 其他平台、协作与物理扩展 | 未实现。按具体需求单独评审 |

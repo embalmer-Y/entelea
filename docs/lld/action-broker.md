@@ -1,5 +1,9 @@
 # 低层设计（LLD）：Action Broker
 
+**文档类型**　模块低层设计（LLD） · [文档首页](../README.md) · [模块索引](README.md) · [验收](#12-验收指标) · [开发进度](#14-开发进度)
+
+[请求与入口](#target-kind) · [片段解码](#action-envelope-decode-request) · [受理顺序](#5-受理顺序) · [回执状态机](#6-receipt-状态机) · [故障恢复](#9-失败取消幂等与恢复)
+
 ## 1. 责任、范围与权威
 
 [Action Broker](../terminology.md#term-action-broker) 统一负责本机[受控动作](../terminology.md#term-action)
@@ -101,11 +105,11 @@ ActionRequest
   idempotent: bool
 
 ActionReceipt
-  request_id
+  request_id: nonzero-u64
   state: ACCEPTED | RUNNING | SUCCEEDED | FAILED | CANCELLED
   result: entelea_result_t
   effect: NONE | CONFIRMED | UNKNOWN
-  source: source-id + kind
+  source_id: nonzero-u64
 ```
 
 `ActionReceipt` 中的 [`state`](../terminology.md#term-receipt-state)、
@@ -195,10 +199,7 @@ Broker/Adapter [IPC](../terminology.md#term-ipc) 内创建，不可跨网络序�
 和约束；目标设备在本机 manifest、policy 和 scope 的交集后生成不可跨网络
 复用的能力票据。
 
-[`source`](../terminology.md#term-source) 是 Receipt 更新的来源归属，
-[`kind`](../terminology.md#term-source-kind) 是该归属的类型标识；两者都不是
-`principal` 或 capability。`source-id + kind` 的字段编号、命名域、允许值和
-序列化仍是 AIC-1 未决合同。
+[`source_id`](#receipt-source) 标识负责这份回执的逻辑 Broker。
 
 ### 4.1 动作请求的表示与校验
 
@@ -208,7 +209,7 @@ C11 接口在 [`<entelea/action_request.h>`](../../framework/action-broker/inclu
 
 | 字段 | C 类型 | 规则 |
 | --- | --- | --- |
-| `request_id` | `uint64_t` | 必须非零。请求与回执通过该标识关联 |
+| `request_id` | `uint64_t` | 必须非零，在执行设备内唯一。请求与回执通过该标识关联 |
 | `target_kind` | `uint32_t` | 仅允许 [§4.2](#target-kind) 列出的三个执行入口。零保留 |
 | `deadline` | [`entelea_instant_t`](common.md#51-最小时间表示合同) | 两字段全零表示本请求未指定截止时间。指定截止时间时，`clock_id` 必须非零，`ticks` 可以为零 |
 | `idempotent` | `bool` | `true` 和 `false` 都是合法的[幂等声明](../terminology.md#term-idempotency)。重试条件见 [§9](#9-失败取消幂等与恢复) |
@@ -251,6 +252,376 @@ C11 接口在 [`<entelea/action_request.h>`](../../framework/action-broker/inclu
 同一主体用原请求标识换绑操作版本、目标、参数或范围时
 返回 `ENTELEA_E_CONFLICT`。仅有权查看原记录的主体可查询结果。
 相同请求的合法重投不重复预留或派发。
+
+<a id="action-envelope-fields"></a>
+#### 4.2.1 动作封装中的版本与请求字段
+
+`ActionEnvelope` 的首个格式版本号为 1。字段编号只在所属对象内有效，
+同一格式版本内不得换绑含义。下表用 `/` 表示逐层查找，例如 `2/4/1`
+表示 `request.deadline.clock_id`。时点的两个编号仅适用于此处的
+`deadline`。这两个外层字段组成的片段见[字节格式与样例](#action-envelope-bytes)。
+
+| 编号路径 | 字段 | 逻辑取值 |
+| --- | --- | --- |
+| `1` | `schema_version` | 正整数，决定整份封装的格式 |
+| `2` | `request` | 一个 [ActionRequest](#41-动作请求的表示与校验)，随外层格式演进 |
+| `2/1` | `request_id` | 非零的 64 位无符号整数 |
+| `2/2` | 保留禁用 | 为隔离旧 `level` 新设的保留号，不代表旧协议曾分配该编号 |
+| `2/3` | `target_kind` | 32 位无符号整数，仅允许[三个执行入口](#target-kind)的值 1、2、3 |
+| `2/4` | `deadline` | 一个[时点](common.md#51-最小时间表示合同)，未指定期限时显式给出两个零 |
+| `2/4/1` | `clock_id` | 32 位无符号整数，仅在 `ticks` 为零时允许为零 |
+| `2/4/2` | `ticks` | 64 位无符号整数，允许零刻度 |
+| `2/5` | `idempotent` | 布尔值 `true` 或 `false`，不得把任意非零整数转换为真 |
+
+1. 先核对外层字段 1。缺失、重复或值非法返回 `ENTELEA_E_INVALID`。
+   唯一且合法但不支持的版本号返回 `ENTELEA_E_UNSUPPORTED`，停止解释请求。
+   `operation_version` 不能代替格式版本。请求内部禁止另带版本。
+2. 对格式 1，表内除禁用项外各字段都须恰好出现一次，包括零值和 `false`。
+   在收窄前检查类型、范围和组合。即使同时提供合法入口，出现 `2/2` 或旧
+   `level` 也拒绝。按[公共兼容规则](common.md#7-schema序列化与版本投影)，
+   未知必选字段一律拒绝。此版未允许跳过请求或截止时间中的任何未知字段。
+   上述请求错误均返回 `ENTELEA_E_INVALID`，解码失败保持输出不变。
+3. 本表只覆盖版本和请求。外层其余字段仍按[完整封装](#4-公共与扩展数据类型)
+   约束，编号另行评审。仅凭本表的字段不得受理、创建回执或派发动作。
+
+**评审样例**
+
+以请求 41 声明调用 App 为例。方括号内是当前层的字段编号，等号右侧是值。
+下表只核对这段逻辑字段。每个反例都从原例单独改动一处。
+
+```text
+ActionEnvelope
+  [1] schema_version = 1
+  [2] request
+      [1] request_id = 41
+      [3] target_kind = 1
+      [4] deadline
+          [1] clock_id = 0
+          [2] ticks = 0
+      [5] idempotent = false
+```
+
+| 对原例的变更 | 预期 |
+| --- | --- |
+| 无 | 片段通过，未指定截止时间，幂等声明为 `false` |
+| 将 `2/3` 改为 2，`2/4/1` 改为 7，`2/5` 改为 `true` | 片段通过，声明平台入口，时钟域 7 的零刻度合法。实际入口另行核对 |
+| 缺失外层字段 1、重复外层字段 1（即使同值）或将其值改为 0 | 各自返回 `ENTELEA_E_INVALID` |
+| 将外层字段 1 的值改为 2 | `ENTELEA_E_UNSUPPORTED`，不套用格式 1 的请求规则 |
+| 缺失 `2`、`2/3`、`2/4`、`2/4/2` 或 `2/5` 中的任一项 | 各自返回 `ENTELEA_E_INVALID` |
+| 重复 `2`、`2/3` 或 `2/4/2`，即使两份值相同 | 各自返回 `ENTELEA_E_INVALID` |
+| 增加 `2/2 = 1`、旧字段 `level`、请求内的版本字段或未知字段 `2/6` | 各自返回 `ENTELEA_E_INVALID` |
+| 将 `2/1` 改为 0、`2/3` 改为 4294967297、`2/4/2` 改为 1 或 `2/5` 改为整数 2 | 各自返回 `ENTELEA_E_INVALID` |
+
+<a id="action-envelope-read-request"></a>
+#### 4.2.2 从逻辑字段读取请求
+
+[`entelea_action_envelope_read_request(fields, count, out)`](../../framework/action-broker/include/entelea/action_envelope.h)
+只接收[上一节](#action-envelope-fields)的版本和请求片段。输入为
+`struct entelea_action_field` 数组，`count` 按元素计。各层顺序不限，
+必须保留重复项。调用期间各层数组须稳定可读，输出使用独立存储。
+
+- `number` 是本层编号。无法映射的名称（例如旧 `level` 或请求内的版本）
+  由上游拒绝或以编号 0 保留给本接口拒绝，不得丢弃或改填合法编号。
+- `type` 选择联合体成员。整数和布尔都用 `value`，布尔必须带布尔标记
+  且只允许 0、1。对象用 `object.fields` 和 `object.count` 指向子列表。
+  上游须在转换为 `uint64_t` 前拒绝负数或超宽整数。类型标记仅在内存中使用。
+- 空输入或输出指针返回 `ENTELEA_E_INVALID`。先判断外层版本的唯一性和
+  合法性，再判断是否支持。未知正整数版本返回 `ENTELEA_E_UNSUPPORTED`，
+  不读取请求子列表。格式 1 下缺失、重复、未知或不合法的字段均返回
+  `ENTELEA_E_INVALID`。通过[请求校验](#41-动作请求的表示与校验)后才写入
+  `*out` 并返回 `ENTELEA_OK`。所有失败路径保持输出原值。
+
+此接口不解析原始字节，不检查完整封装的准入依据，不创建回执或派发动作。
+
+<a id="action-envelope-bytes"></a>
+#### 4.2.3 版本与请求片段的字节格式
+
+本节给出[§4.2.1 两个正例](#action-envelope-fields)的字节表示。每段只包含
+版本和请求。完整封装还要携带目标、参数与授权依据，外层字段数会随之变化。
+不得把这段字节当作完整消息受理或派发。
+
+**怎样读这段字节**
+
+采用 [RFC 8949 的 CBOR 基本类型](https://www.rfc-editor.org/rfc/rfc8949.html#section-3)
+和[确定性编码规则](https://www.rfc-editor.org/rfc/rfc8949.html#section-4.2.1)，
+使同一组字段只有一种合法字节表示。下面的字节用十六进制书写，空格只用于
+分隔。格式 1 的片段只用三种表示。
+
+- 对象用映射，每个字段写成一对编号和值。映射头 `A2` 表示两对，`A4` 表示四对。
+  嵌套对象整体算一个值。每层的编号都是无符号整数，在本层内严格递增。
+  必须按原始字节顺序检查，先排序或去重会掩盖错误。
+  [内存列表](#action-envelope-read-request)仍允许乱序。
+- 编号、整数值和字段数量都用各自类型的最短编码。多字节整数高位在前。
+  下表列出无符号整数的全部宽度。负数、浮点数和带标签的大整数均拒绝。
+- 布尔值只接受 `F4`（假）和 `F5`（真）。整数 `00` 和 `01` 不可代替布尔值。
+
+| 十进制取值 | 编码 | 下界字节 | 上界字节 |
+| --- | --- | --- | --- |
+| 0～23 | 值直接写入一个字节 | `00` | `17` |
+| 24～255 | `18` 后接 1 字节 | `18 18` | `18 FF` |
+| 256～65535 | `19` 后接 2 字节 | `19 01 00` | `19 FF FF` |
+| 65536～4294967295 | `1A` 后接 4 字节 | `1A 00 01 00 00` | `1A FF FF FF FF` |
+| 4294967296～18446744073709551615 | `1B` 后接 8 字节 | `1B 00 00 00 01 00 00 00 00` | `1B FF FF FF FF FF FF FF FF` |
+
+**跟着请求 41 逐字段核对**
+
+第一行声明调用 App，第二行声明由平台执行。两行分别用于独立测试，
+不得将它们作为同一设备上的两次不同请求提交。
+
+```text
+A2 01 01 02 A4 01 18 29 03 01 04 A2 01 00 02 00 05 F4
+A2 01 01 02 A4 01 18 29 03 02 04 A2 01 07 02 00 05 F5
+```
+
+下表按第一行从 0 开始标出字节位置。区间含两端。对象行只列编号和
+映射头，子字段紧随其后。第二行仅改动位置 9、13、17。
+
+| 位置 | 字节 | 编号路径与字段 | 来源、用途和核对要点 |
+| --- | --- | --- | --- |
+| 0 | `A2` | 片段外层 | 本例取封装中的两个字段。`A2` 的 2 表示字段数量，版本值在位置 2 |
+| 1～2 | `01 01` | `1` 版本 `schema_version` | 发送方按封装格式填写。前一个 `01` 是编号，后一个表示用格式 1 解释整段请求。操作接口的版本另由宿主核对 |
+| 3～4 | `02 A4` | `2` 请求 `request` | 封装方把调用方的四个请求字段放在同一对象中。请求沿用外层版本，尚无目标绑定和授权证明 |
+| 5～7 | `01 18 29` | `2/1` 请求号 `request_id` | 来自原请求。十六进制 `29` 是十进制 41，前面的 `18` 表示值占一个后续字节。非零请求号在执行设备内唯一，用于关联回执。解码无法证明唯一性 |
+| 8～9 | `03 01` | `2/3` 执行入口 `target_kind` | 调用方声明谁接手。第一行的 1 指 App，第二行的 2 指平台，3 指系统管理服务。跳过禁用编号 `2/2`。宿主还须按注册信息核对实际入口 |
+| 10～11 | `04 A2` | `2/4` 截止时间 `deadline` | 调用方给出一个时点。未指定期限时也要写出下面两个零，否则无法区分“明确未指定”和“传输缺失” |
+| 12～13 | `01 00` | `2/4/1` 时钟域 `clock_id` | 请求引用由[可信装配](common.md#5-时间与时基)定义的时钟域。第一行的 0 只可搭配零刻度。第二行引用域 7，仍需核实该域的起点、单位和有效性 |
+| 14～15 | `02 00` | `2/4/2` 刻度 `ticks` | 来自截止时点，按所引时钟域计数。两行都写 0。第一行没有指定期限，第二行指定域 7 的零刻度。不能把刻度当作剩余毫秒数 |
+| 16～17 | `05 F4` | `2/5` 幂等声明 `idempotent` | 调用方声明重复执行是否保证不增加效果。第一行 `F4` 明确表示不保证，第二行 `F5` 声明幂等。重试还须核实[适配器的实现和绑定条件](#9-失败取消幂等与恢复) |
+
+**检查顺序和返回值**
+
+1. 先核对片段外层的 `A2 01 <版本值> 02`。版本值须为最短编码的非零
+   64 位无符号整数。核对第二个编号后才能确认版本唯一。外层字段数量、
+   编号或版本值错误，或此前发生截断，均返回 `ENTELEA_E_INVALID`。
+2. 用完整版本值判断是否支持。除 1 外均返回 `ENTELEA_E_UNSUPPORTED`，
+   停止读取，不套用格式 1 的请求规则。该结果不保证余下字节完整或合法。
+3. 对格式 1，按上表逐层核对类型、字段数量、编号和每个值，收窄前执行
+   [字段约束](#action-envelope-fields)。恰好读完一段才返回 `ENTELEA_OK`。
+   缺失、重复、乱序、禁用或未知字段、非法值、截断及尾随字节均返回
+   `ENTELEA_E_INVALID`。所有失败路径保持输出原值。
+
+格式 1 的最短片段为 17 字节，例如把第一行的 `18 29` 换成 `01`。
+请求号、时钟域、刻度分别取各自最大值时，较最短片段多 8、4、8 字节，
+共 37 字节。此范围只适用于格式 1 的这两个外层字段。
+
+**固定反例**
+
+每项都从第一行单独改动。替换位置按原行计算。表中未单独注明返回值的
+反例均应返回 `ENTELEA_E_INVALID`。正例和反例都不得改动输入。
+
+| 替换位置 | 替换后的字节或操作 | 核对点 |
+| --- | --- | --- |
+| 2 | `02` | `ENTELEA_E_UNSUPPORTED`，唯一版本为 2 |
+| 2 | `1B 00 00 00 01 00 00 00 01` | `ENTELEA_E_UNSUPPORTED`，4294967297 的低 32 位恰好为 1 |
+| 整段 | `A2 01 02` | 第二个编号还没读到，无法确认版本唯一 |
+| 整段 | `A2 01 02 01 02` | 版本 2 出现两次，优先拒绝重复 |
+| 整段 | `A2 01 02 02 A0` | `ENTELEA_E_UNSUPPORTED`，版本 2 唯一，不按格式 1 检查后面的空对象 |
+| 2 | 分别换成 `00`、`20`、`F5`、`18 01` | 依次为零、负一、布尔真、非最短的 1 |
+| 0 | `B8 02` | 外层字段数量 2 使用了过长的编码 |
+| 0 和末尾 | 将 `A2` 换成 `BF`，末尾追加 `FF` | 不允许不定长映射 |
+| 1 | `18 01` | 编号 1 使用了过长的编码 |
+| 4～7 | `A5 01 18 29 02 01` | 保留合法入口，同时插入禁用字段 `2/2` |
+| 5～9 | `03 01 01 18 29` | 两个字段值合法，但请求号排在入口之后 |
+| 6～7 | `19 00 29` | 用两字节载荷表示 41，违反最短编码 |
+| 9 | `1B 00 00 00 01 00 00 00 01` | 入口超宽，截断后会误认成 App |
+| 12～15 | `01 00 01 00` | 时钟域重复，刻度缺失 |
+| 15 | `01` | 非零刻度缺少时钟域 |
+| 17 | 分别换成 `00`、`01` | 不能用整数冒充布尔值 |
+| 整段 | 分别只保留前 0～17 字节 | 每一种截断都拒绝，包括只读到请求号的 `18` |
+| 末尾 | 追加 `00` | 已读完整个对象，仍有一个多余字节 |
+
+<a id="action-envelope-prefix"></a>
+#### 4.2.4 从字节前缀识别格式版本
+
+[`entelea_action_envelope_read_prefix(data, size, request_offset)`](../../framework/action-broker/include/entelea/action_envelope.h)
+只执行[上一节](#action-envelope-bytes)检查顺序中的前两步。`data` 从片段的
+映射头开始，调用期间须保持 `size` 个字节稳定可读。函数只读借用输入，
+`request_offset` 指向独立的可写 `size_t`。失败时保留原偏移。
+
+| 输入字节 | 前缀检查结果 | 依据 |
+| --- | --- | --- |
+| `A2 01 01 02` | `ENTELEA_OK`，写入 4 | 偏移从 0 开始计字节。此时等于输入长度，还不能读取请求值 |
+| `A2 01 01 02 FF` | `ENTELEA_OK`，写入 4 | 请求值损坏，须由后续请求解码拒绝 |
+| `A2 01 02 01 02` | `ENTELEA_E_INVALID` | 第二个编号仍是 1，版本重复 |
+| `A2 01 02 02 A0` | `ENTELEA_E_UNSUPPORTED` | 版本 2 唯一，停止读取，不解释随后的空对象 |
+
+空指针、前缀截断、映射头或编号错误、版本为零、类型错误及非最短编码
+均返回 `ENTELEA_E_INVALID`。对两个请求 41 的正例，偏移 4 指向 `A4`。
+完整片段仍须执行第三步，包括拒绝请求截断和尾随字节。前缀通过不授予执行资格。
+
+<a id="action-envelope-request-id"></a>
+#### 4.2.5 从字节片段读取请求号
+
+[`entelea_action_envelope_read_request_id(data, size, request_id, next_offset)`](../../framework/action-broker/include/entelea/action_envelope.h)
+从片段开头读取。调用期间只读借用 `size` 个字节。两个输出各用独立存储，
+均不得与输入重叠。先[核对版本前缀](#action-envelope-prefix)，再检查
+`A4`（请求声明四个字段）和 `01`（请求内第一个字段为请求号）。
+
+以 [请求 41](#action-envelope-bytes) 为例，读到 `A2 01 01 02 A4 01 18 29`
+即可返回 `ENTELEA_OK`。`18 29` 占两个字节，写入的 `uint64_t` 请求号为 41，
+`size_t` 偏移为 8，从片段开头计算。偏移可以等于 `size`。后续字段即使
+缺失或重复，也须由后续解码检查。此处不确认设备内的唯一性，不受理请求。
+
+空指针返回 `ENTELEA_E_INVALID`。前缀检查失败时原样返回其错误码，
+遇到不支持的版本就停止。格式 1 下，从请求映射头到请求号的任何截断、
+错误的映射头或编号、零请求号、错误类型、非最短编码均返回
+`ENTELEA_E_INVALID`。失败时两个输出都保持原值。
+
+<a id="action-envelope-target-kind"></a>
+#### 4.2.6 接续请求号读取执行入口
+
+[`entelea_action_envelope_read_target_kind(data, size, target_kind, offset)`](../../framework/action-broker/include/entelea/action_envelope.h)
+使用[读取请求号](#action-envelope-request-id)成功后得到的偏移。解码方传入
+同一只读片段和总长度，两次调用之间保持字节不变。偏移从片段开头计算，
+由解码方传递，不能从消息中另取一个位置。本步不回头验证偏移的来源。
+
+以[请求 41](#action-envelope-bytes) 为例，初始偏移 8 指向 `03 01`。
+`03` 是请求内的字段编号，`01` 声明调用 App。按[入口映射](#target-kind)
+用完整整数核对 1、2、3 后才写入 `uint32_t`。本例写入 1，将 `size_t`
+偏移更新为 10 并返回 `ENTELEA_OK`。偏移可以等于片段长度。
+
+两个输出各用独立存储，均不得与输入重叠。空指针、偏移到达或超过末尾、
+截断、编号错误、类型错误、非最短编码或非法入口均返回 `ENTELEA_E_INVALID`，
+保留入口和偏移。若当前位置为 `02 01 03 01`，遇到禁用编号 `02` 立即拒绝。
+本步只读取声明，不检查其余字段、实际注册入口或权限。
+
+<a id="action-envelope-deadline"></a>
+#### 4.2.7 接续执行入口读取截止时间
+
+[`entelea_action_envelope_read_deadline(data, size, deadline, offset)`](../../framework/action-broker/include/entelea/action_envelope.h)
+接收[读取执行入口](#action-envelope-target-kind)成功后的偏移。调用方传入
+同一只读片段和总长度，两次读取之间保持字节不变。偏移从片段开头计算。
+时点和偏移各用独立的可写存储，均不得与输入重叠。
+
+字段 `04` 必须给出一个含两项的映射 `A2`。先读 `01` 指定的 32 位时钟域，
+再读 `02` 指定的 64 位刻度。两个整数都使用最短编码，时钟域在收窄前检查范围。
+对[请求 41 的两个样例](#action-envelope-bytes)，偏移均从 10 推进到 16。
+
+| 截止时间字节 | 输出 `{ clock_id, ticks }` | 含义 |
+| --- | --- | --- |
+| `04 A2 01 00 02 00` | `{ 0, 0 }` | 请求未指定期限，两个零都必须显式给出 |
+| `04 A2 01 07 02 00` | `{ 7, 0 }` | 请求指定时钟域 7 的零刻度，刻度单位和起点由可信装配确定 |
+
+两个字段都符合[时点表示](common.md#51-最小时间表示合同)后，写入完整时点和
+刻度值之后的偏移，返回 `ENTELEA_OK`。偏移可以等于片段长度。空指针、越界、
+截断、映射头或编号错误、类型错误、非最短编码、时钟域超宽及非零刻度缺少
+时钟域均返回 `ENTELEA_E_INVALID`，时点和偏移都保持原值。本步不读取时钟、
+核实可信时基、判断是否过期或解码后续幂等声明。
+
+<a id="action-envelope-idempotent"></a>
+#### 4.2.8 接续截止时间读取幂等声明
+
+[`entelea_action_envelope_read_idempotent(data, size, idempotent, offset)`](../../framework/action-broker/include/entelea/action_envelope.h)
+接收[读取截止时间](#action-envelope-deadline)成功后的偏移。调用方传入同一
+只读片段和总长度，两次读取之间保持字节不变。偏移从片段开头计算。
+布尔值和偏移各用独立的可写存储，均不得与输入重叠。
+
+截止时间的内层映射到此结束，接下来必须是请求的 `05` 号字段。它记录调用方
+对重复执行同一操作的声明。[请求 41 的两个样例](#action-envelope-bytes)
+都从偏移 16 读到 18。
+
+| 字节 | 输出 | 含义 |
+| --- | --- | --- |
+| `05 F4` | `false` | 调用方不保证重复执行不会增加效果 |
+| `05 F5` | `true` | 调用方声明重复执行不会增加效果。重试前仍须核实[适配器的实现和幂等键的绑定条件](#9-失败取消幂等与恢复) |
+
+成功时写入布尔值，把偏移推进两个字节并返回 `ENTELEA_OK`。空指针、偏移
+越界、缺少编号或值、编号错误、布尔编码错误均返回 `ENTELEA_E_INVALID`，
+两个输出保持原值。整数 `00` 和 `01` 也属于错误编码。
+
+本步只读当前位置的两个字节。即使后面还有数据，成功时也停在布尔值之后。
+整段解码时还须确认偏移等于片段长度。本步不决定是否重试，也不受理请求。
+
+<a id="action-envelope-decode-request"></a>
+#### 4.2.9 解码版本与请求片段
+
+[`entelea_action_envelope_decode_request(data, size, out)`](../../framework/action-broker/include/entelea/action_envelope.h)
+一次读取[§4.2.3 的整个片段](#action-envelope-bytes)。`data` 从外层映射头
+开始，`size` 是连续可读的总字节数。输入在调用期间只读且保持不变，返回后
+不保留引用。`out` 指向调用方独立提供的请求对象，不能与输入重叠。
+
+1. 先检查输出指针，再从[请求号读取](#action-envelope-request-id)进入。
+   该步骤先核对版本前缀。确认唯一且合法的版本不受支持时，立即返回
+   `ENTELEA_E_UNSUPPORTED`，不按格式 1 的 17～37 字节范围筛选输入。
+2. 用同一片段和上一步的偏移依次读取执行入口、截止时间和幂等声明。
+   各字段暂存到局部请求中。调用方无需维护偏移。
+3. 最终偏移必须等于 `size`。与[逻辑字段读取](#action-envelope-read-request)
+   共用[请求校验](#41-动作请求的表示与校验)，通过后才把整个请求写入
+   `*out` 并返回 `ENTELEA_OK`。空指针、格式错误、截断和尾随数据均返回
+   `ENTELEA_E_INVALID`。所有失败路径保持原请求不变。
+
+例如，请求 41 的第一条样例以 `05 F4` 结束。若再追加 `00`，单独读取
+[幂等声明](#action-envelope-idempotent)仍成功并停在偏移 18，但整段有
+19 字节，解码必须失败。版本仅用于解释字节，输出请求仍只有四个字段。
+此片段缺少操作绑定、参数和授权依据，不能据此受理或派发。
+
+<a id="receipt-source"></a>
+### 4.3 回执来源
+
+[`source_id`](../terminology.md#term-source) 回答“哪个 Broker 负责这份回执”。
+逻辑 Broker 是持续维护这份回执的服务。经核实接续同一账本的进程可以更换，
+已受理请求的归属保持不变。
+
+以[夹爪放杯](../../README.md#action-trace)为例，父调用 `P41` 和输出子动作
+`I42` 由同一个 Broker 受理时，两份回执的来源相同，请求标识不同。
+驱动报告提交，传感器报告承重，各自的来源分别保留在
+[证据链](observability.md#一条可复核的证据链)中。
+回执由 Broker 结算，通信 App 转发或迟到回读都不能改变归属。
+
+**编号与登记**
+
+- `source_id` 是执行设备内唯一的非零 `uint64_t`。可信宿主为每个逻辑
+  Broker 分配编号，持久保存编号与账本的绑定。退役编号不再分配。
+  编号耗尽时按[标识规则](common.md#4-标识版本与-revision)返回
+  `ENTELEA_E_RANGE`，不回绕。
+- 解码方在转换前检查原值能否无损表示为 `uint64_t`。已解码字段只需
+  检查非零，`UINT64_MAX` 也合法。数值合法不能证明来源已登记。
+  受理时，Broker 从宿主的可信登记中取得自己的编号，写入首条回执。
+- 重启后核实原登记与账本，恢复同一个逻辑 Broker 时沿用原号。新的逻辑
+  Broker 使用新号。无法核实原绑定时不得接管旧回执，按
+  [账本恢复规则](#61-持久化与调度边界)处理。
+- 跨设备比较时，同时核对经验证的执行设备身份与 `source_id`。例如设备
+  A 和 B 都能登记 7 号 Broker，两者维护的回执须分开处理。设备身份来自
+  [可信上下文](communication.md#消息与信任)，不得用转发方的身份代替。
+
+**归属与重放**
+
+1. 更新前先核对可信主体、当前实例代际、写入资格和来源登记。
+   即使编号与账本一致，也不能据此取得
+   [`principal`](../terminology.md#term-principal)、capability 或回执写入权。
+2. 在已核实的执行设备内按 `request_id` 查找原回执，再将更新来源与
+   受理时固定的 `source_id` 比较。若更新来自另一个已登记的 Broker，
+   即使状态、结果码和效果都一样，也返回 `ENTELEA_E_CONFLICT`。
+   保留原回执和调用方输出，不另建记录。
+3. 来源一致后，按[状态机](#6-receipt-状态机)检查重放或迁移。
+   重复同一更新不再次派发动作。跨设备的同号请求各自独立。
+
+字段编号、字节序和序列化由消息或账本格式另行规定。
+
+### 4.4 已解码回执的表示与校验
+
+[`struct entelea_action_receipt`](../../framework/action-broker/include/entelea/action_receipt.h)
+按 §4 的顺序保存五个字段。`request_id`、`source_id` 使用 `uint64_t`，
+`state`、`effect` 使用 `uint32_t`，`result` 使用 Common 的 `entelea_result_t`。
+
+`entelea_action_receipt_validate(const struct entelea_action_receipt *receipt)`
+只在调用期间借用回执，所有路径都保持输入不变。空指针、任一标识为零或
+三个字段的组合非法时返回 `ENTELEA_E_INVALID`，其余情况返回 `ENTELEA_OK`。
+例如 `FAILED / ENTELEA_E_IO / UNKNOWN` 搭配两个非零标识时，校验通过，
+回执仍记录动作失败。来源登记、更新资格和迁移前态须另行核对。
+
+### 4.5 初始回执构造
+
+Broker 完成[准入检查](#5-受理顺序)、去重与[来源核验](#receipt-source)后，
+为新请求调用 [`entelea_action_receipt_init()`](../../framework/action-broker/include/entelea/action_receipt.h)。
+前两个参数依次为原请求的 `uint64_t request_id` 和负责结算的 Broker 的
+`uint64_t source_id`。调用方通过 `struct entelea_action_receipt *out`
+提供一个可写对象，函数返回后不保留引用。
+
+输出指针为空或任一标识为零时返回 `ENTELEA_E_INVALID`，已有输出保持不变。
+成功时原样写入两个标识，初值固定为 `ACCEPTED / ENTELEA_PENDING / NONE`。
+返回的 `ENTELEA_OK` 只说明内存构造成功。不得用此函数重置已有回执。
+对外确认受理仍须满足[持久化条件](#61-持久化与调度边界)。
 
 ## 5. 受理顺序
 
@@ -325,7 +696,8 @@ C11 接口在 [`<entelea/action_request.h>`](../../framework/action-broker/inclu
 只有通过受理检查并建立有效
 [Receipt](../terminology.md#term-receipt) 的请求才进入本状态机。受理前
 拒绝不创建有效 Receipt；Broker 同步返回对应 `entelea_result_t`，必要时只
-写拒绝 audit。状态机建立时固定 `request_id`；同一 ID 后续不得绑定不同参数。
+写拒绝 audit。状态机建立时固定 `request_id` 与
+[`source_id`](#receipt-source)。同一请求后续不得换绑参数或来源。
 
 五个 Receipt 状态定义如下：
 
@@ -368,9 +740,17 @@ ACCEPTED ------> RUNNING ------> SUCCEEDED
 `ACCEPTED` 不可直接变为 `SUCCEEDED` 或 `FAILED`。进入 `RUNNING` 后才可能
 执行成功或失败。[terminal state](../terminology.md#term-terminal-state)
 （终态）不可迁移到其他终态或回退到非终态。非法迁移返回
-`ENTELEA_E_STATE`，并必须保持原 Receipt 与调用方输出对象不变。重复收到
-与已记录状态、结果和效果完全一致的更新时，按幂等重放处理；字段不一致时
-返回 `ENTELEA_E_CONFLICT`。
+`ENTELEA_E_STATE`，并必须保持原 Receipt 与调用方输出对象不变。
+对同一请求，先按[归属规则](#receipt-source)核对来源。重复提交当前状态时，
+结果码和效果都与原记录相同才按幂等重放处理，否则返回 `ENTELEA_E_CONFLICT`。
+
+<a id="receipt-transition"></a>
+[`entelea_receipt_transition_is_valid()`](../../framework/action-broker/include/entelea/action_receipt.h)
+按值接收四个 `int64_t` 参数，依次为前态、目标状态、目标结果码和目标效果。
+仅当目标[字段组合](#4-公共与扩展数据类型)合法且上图允许直接迁移时返回
+`true`。未知值、跳步、终态回退和同状态都返回 `false`。函数不写回执。
+同状态更新还须单独判断[重放或冲突](#receipt-update-check)，不能直接把
+`false` 映射为 `ENTELEA_E_STATE`。
 
 非零截止时间必须携带有效时基；无截止时间采用全零表示。`UNKNOWN` 是
 `effect` 的取值，不是 Receipt `state`，也不表示可重试。`PENDING` 是
@@ -380,6 +760,40 @@ ACCEPTED ------> RUNNING ------> SUCCEEDED
 用原回执的迁移前态校验取消更新，不用实际提交点选择取消的 `effect`。
 提交和停止证据仍须独立留存，供停止、回读和对账使用。派发确实失败时，
 Broker 按 `FAILED` 的证据规则结算，不能为了记录 `NONE` 而把取消改成失败。
+
+<a id="receipt-update-check"></a>
+**回执更新的只读检查**
+
+调用方先按[归属规则](#receipt-source)核实执行设备、身份、来源登记和写入资格。
+[`entelea_action_receipt_check_update(current, candidate, is_replay)`](../../framework/action-broker/include/entelea/action_receipt.h)
+只读比较原回执和候选回执，按下表从上到下取第一项匹配的结果。两份输入
+在调用期间须保持稳定，可以指向同一对象。布尔输出使用独立存储。
+
+| 条件 | 调用结果 | `*is_replay` |
+| --- | --- | --- |
+| 任一指针为空、任一回执[字段非法](#44-已解码回执的表示与校验)或请求号不同 | `ENTELEA_E_INVALID` | 不写 |
+| 同一请求更换来源 | `ENTELEA_E_CONFLICT` | 不写 |
+| 五个字段全部相同，包括重复报告终态 | `ENTELEA_OK` | `true` |
+| 状态相同但结果码或效果不同 | `ENTELEA_E_CONFLICT` | 不写 |
+| 状态不同且允许[一步迁移](#receipt-transition) | `ENTELEA_OK` | `false` |
+| 其余状态变化 | `ENTELEA_E_STATE` | 不写 |
+
+例如，同一来源重复报告相同的 `FAILED` 回执时，检查返回 `ENTELEA_OK`，
+动作仍然失败。重放只确认已记录的内容。此检查不核对执行证据、不写回执、
+不派发动作。
+
+<a id="receipt-apply-update"></a>
+**在内存中更新回执**
+
+[`entelea_action_receipt_apply_update(current, candidate, is_replay)`](../../framework/action-broker/include/entelea/action_receipt.h)
+先执行[只读检查](#receipt-update-check)，沿用上表的返回值、错误优先级和
+重放标志。只有合法迁移会把候选的 `state`、`result` 和 `effect` 写入
+`current`，保留原请求号和来源号。原样重报不改回执。失败时两份回执和
+输出标志都保持原值。两个回执指针可以指向同一对象，合法时按重放处理。
+
+调用方负责核实执行证据，并在检查到写入结束期间独占原回执、保持候选
+回执稳定。布尔输出须独立存放。函数不加锁，内存更新成功不代表账本已
+持久化。派发和通知仍须遵守[持久化与调度边界](#61-持久化与调度边界)。
 
 ### 6.1 持久化与调度边界
 
@@ -614,6 +1028,22 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
   另一种 `effect` 必须返回 `ENTELEA_E_CONFLICT`，不得覆盖原回执。
   迟到回读只能按原 `request_id` 追加证据，不得改变终态。
 
+### 12.2 回执来源的验收用例
+
+以下各行独立验证。假设设备 A 的请求 41 已由 7 号 Broker 受理。
+更新被拒绝时，原回执和调用方输出保持不变。
+
+| 场景 | 预期 |
+| --- | --- |
+| 来源编号缺失、为零、为负或超出 64 位无符号范围 | 拒绝，不得截断后使用 |
+| 编号为 `UINT64_MAX`，但未登记 | 数值合法，不能用于受理或更新 |
+| 编号已耗尽，尝试登记新的逻辑 Broker | 返回 `ENTELEA_E_RANGE`，不分配零值或退役编号 |
+| App 自报 7 号，或重启前的旧进程持有 7 号 | 编号相同也不授予写入权 |
+| 可信恢复原账本，7 号 Broker 重复提交当前记录 | 原来源不变，幂等处理 |
+| 已通过资格核验的 8 号 Broker 为请求 41 提交相同内容 | 返回 `ENTELEA_E_CONFLICT`，不得创建第二份回执 |
+| 7 号 Broker 的登记与账本无法核对 | 不接管旧回执，不推断状态，保留对账责任 |
+| 设备 B 的 7 号 Broker 也受理请求 41 | 分别关联到两台设备，不合并、不互相覆盖 |
+
 ## 13. 未决项
 
 执行接口与账本格式、跨设备对账、审批与实验授权的具体表示，以及目标平台的
@@ -627,7 +1057,7 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 | 模型提案与实际提交关联 | 已获所有者批准，未实现 |
 | Goal 来源、Experiment profile 与 permit envelope 准入 | 已获所有者批准，未实现 |
 | 模型替换：预测前提与已受理请求复查 | 已获所有者批准；未实现 |
-| 控制时钟命名与取消迁移的宿主验收 | 已获所有者批准，未实现 |
+| 控制时钟命名与[取消迁移的宿主用例](#121-aic-1-取消迁移的宿主用例) | 设计已获所有者批准。已测试两条取消路径的内存更新、取消终态的重放和冲突。账本持久化尚未实现 |
 | 回执恢复、执行额度与清理 | 已获所有者批准，未实现 |
 | 自动响应与系统 App 管理判权 | 已获所有者批准，未实现 |
 | 受管进程、动态操作及关联复核 | 既有设计已获所有者批准，未实现 |
@@ -636,5 +1066,20 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 | [请求宿主测试](../../tests/contract/action-broker/request.c) | UCRT64 下映射和字段类型检查通过。每个模板分别测试两种幂等声明，共 12 个合法请求、26 个非法请求，另测空指针。逐字段检查非空输入不变 |
 | [执行入口与消息版本](#target-kind)、[持续执行与撤权](#bounded-operation) | [总架构图](../hld.md#architecture)已标明调用结果、提交证据和独立保护路径。设计修订待所有者评审。消息解码、操作绑定与持续授权尚未实现，回执状态机语义不变 |
 | [回执状态与效果的数值校验](../../framework/action-broker/include/entelea/action_receipt.h) | 5 个状态和 3 个效果的单字段校验已获所有者批准。[UCRT64 宿主测试](../../tests/contract/action-broker/receipt_values.c)覆盖编号映射、零值差异、越界与整数截断 |
-| [回执字段组合校验](#4-公共与扩展数据类型) | `entelea_receipt_combination_is_valid()` 只检查同一条回执的三个字段。[UCRT64 宿主测试](../../tests/contract/action-broker/receipt_combinations.c)逐项核对 270 种组合，允许 32 种，拒绝 238 种，另拒绝 10 个含未知值的输入。待所有者评审 |
-| 其余实现与验收 | 未开始，含各入口准入规则、完整回执与状态迁移 |
+| [回执字段组合校验](#4-公共与扩展数据类型) | `entelea_receipt_combination_is_valid()` 只检查同一条回执的三个字段。[UCRT64 宿主测试](../../tests/contract/action-broker/receipt_combinations.c)逐项核对 270 种组合，允许 32 种，拒绝 238 种，另拒绝 10 个含未知值的输入。已获所有者批准 |
+| [回执来源](#receipt-source) | [合同及验收用例](#122-回执来源的验收用例)已获所有者批准。已验证编号非零和同一请求换来源时的冲突，登记与恢复尚未实现 |
+| [已解码回执的表示与校验](#44-已解码回执的表示与校验) | [UCRT64 宿主测试](../../tests/contract/action-broker/receipt_combinations.c)通过，覆盖 270 种组合、18 个边界用例和空指针，逐字段核对非空输入不变。已获所有者批准 |
+| [初始回执构造](#45-初始回执构造) | [UCRT64 宿主测试](../../tests/contract/action-broker/receipt_init.c)通过。覆盖 64 种编号组合和空输出指针，核对五个初始字段及失败时输出不变。已获所有者批准 |
+| [回执状态迁移判断](#receipt-transition) | [UCRT64 宿主测试](../../tests/contract/action-broker/receipt_combinations.c)通过。逐项核对 25 个状态对的 1,350 种组合，允许 31 种，拒绝 1,319 种，另拒绝 12 个越界输入。已获所有者批准 |
+| [回执更新的只读检查](#receipt-update-check) | [UCRT64 宿主测试](../../tests/contract/action-broker/receipt_combinations.c)通过。同一请求、同一来源的 1,024 对回执中有 32 对重放、31 对合法迁移、654 对冲突、307 对非法迁移。换来源后全部冲突。另测非法输入、标识高位和失败时输出不变。已获所有者批准 |
+| [内存回执更新](#receipt-apply-update) | [UCRT64 宿主测试](../../tests/contract/action-broker/receipt_combinations.c)通过。复用上述配对，逐字段核对写入和拒绝时的原值，31 种迁移后重复提交均识别为重放。另测空指针和同一对象。已获所有者批准 |
+| [动作封装中的版本与请求字段](#action-envelope-fields) | 字段编号、兼容规则和评审样例已获所有者批准。其余外层字段编号未定 |
+| [从逻辑字段读取请求](#action-envelope-read-request) | [UCRT64 宿主测试](../../tests/contract/action-broker/envelope_request.c)通过。核对版本优先级、各层字段的出现次数和类型、乱序、整数边界、输入不变与失败时输出保持。已获所有者批准 |
+| [版本与请求片段的字节格式](#action-envelope-bytes) | 确定性 CBOR 子集、逐字段说明和固定样例已获所有者批准 |
+| [从字节前缀识别格式版本](#action-envelope-prefix) | [UCRT64 宿主测试](../../tests/contract/action-broker/envelope_prefix.c)通过。覆盖请求 41 的两个正例、各宽度边界与截断、重复版本、错误编码及输入与失败输出保持。已获所有者批准 |
+| [从字节片段读取请求号](#action-envelope-request-id) | [UCRT64 宿主测试](../../tests/contract/action-broker/envelope_prefix.c)通过。覆盖非零请求号的各档边界、截断、非法编码、版本错误优先级、输入不变和失败时两个输出不变。已获所有者批准 |
+| [接续请求号读取执行入口](#action-envelope-target-kind) | [UCRT64 宿主测试](../../tests/contract/action-broker/envelope_target_kind.c)通过。覆盖三种入口与五种请求号宽度的衔接、偏移边界、截断、非法编号和编码、输入不变及失败时两个输出不变。已获所有者批准 |
+| [接续执行入口读取截止时间](#action-envelope-deadline) | [UCRT64 宿主测试](../../tests/contract/action-broker/envelope_deadline.c)通过。覆盖 144 种时钟域和刻度组合、逐字节截断、错误编码、偏移边界、输入不变和失败时两个输出不变。已获所有者批准 |
+| [接续截止时间读取幂等声明](#action-envelope-idempotent) | [UCRT64 宿主测试](../../tests/contract/action-broker/envelope_idempotent.c)通过。分别遍历编号和值各 256 种取值，覆盖两条请求 41、最短与最长片段、截断、偏移越界、空指针、尾随数据留给后续检查、输入不变和失败时两个输出不变。已获所有者批准 |
+| [解码版本与请求片段](#action-envelope-decode-request) | [UCRT64 宿主测试](../../tests/contract/action-broker/envelope_decode_request.c)通过。5 条合法样例逐字段核对逻辑读取、字节解码与预期值，覆盖 110 次截断、文档反例、版本判断顺序、尾随字节、空指针、输入不变及失败时输出保持。已获所有者批准 |
+| 其余实现与验收 | 未开始，含各入口准入规则和账本持久化 |

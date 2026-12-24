@@ -1,5 +1,7 @@
 # 安全、身份与独立保护
 
+**文档类型**　模块低层设计（LLD） · [文档首页](../README.md) · [模块索引](README.md) · [验收](#10-验收) · [开发进度](#开发进度)
+
 ## 1. 谁能决定什么
 
 [独立安全平面](../terminology.md#term-safety-plane)（Safety Plane）掌握真实
