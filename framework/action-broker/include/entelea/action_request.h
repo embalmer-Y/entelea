@@ -101,4 +101,29 @@ entelea_action_request_validate(const struct entelea_action_request *request)
 	return ENTELEA_OK;
 }
 
+/**
+ * entelea_action_deadline_check() - 检查单个截止时间是否已到
+ * @deadline: 请求或上级约束给出的截止时点。全零表示本项未指定期限，
+ *            有时钟域的零刻度仍是明确的截止时点。
+ * @deadline_saved: 可信宿主为截止时点保存的原时基，不能在重启后补填
+ * @now: 宿主本次成功取得的当前时点，连续采样时须已排除时钟回退
+ * @now_saved: 取得 now 时保存的时基，用于识别读数取得后的时基变化
+ * @current: 核对两个时点时共用的当前可信映射
+ *
+ * 本函数不读取时钟。读取失败或发现回退时，调用方须中止检查，
+ * 不能传入缓存读数。时基仅在调用期间只读借用，内容须保持稳定，
+ * 缺失时传 NULL。未指定期限时忽略 now 和全部映射。
+ *
+ * Return: 本项未指定期限或当前时点严格早于期限时返回 ENTELEA_OK。
+ * 到达或晚于期限返回 ENTELEA_E_TIMEOUT。截止刻度非零但缺少时钟域
+ * 返回 ENTELEA_E_INVALID。其余时基错误沿用 entelea_instant_compare()。
+ * 通过本项检查后仍须核对其他期限和权限，超时也不能证明动作未执行。
+ */
+entelea_result_t
+entelea_action_deadline_check(entelea_instant_t deadline,
+			      const struct entelea_timebase *deadline_saved,
+			      entelea_instant_t now,
+			      const struct entelea_timebase *now_saved,
+			      const struct entelea_timebase *current);
+
 #endif /* ENTELEA_ACTION_REQUEST_H */

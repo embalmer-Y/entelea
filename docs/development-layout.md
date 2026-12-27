@@ -31,16 +31,51 @@ SDK、交叉编译器、sysroot 和完整的厂商工具链安装在仓库外。
 依次编译并运行公共结果码、时点表示、[同步时钟读取](lld/common.md#clock-read)、
 [可控时钟](testing/minimal-host.md#test-clock)、[时基检查](lld/common.md#timebase-check)、
 [时点比较](lld/common.md#instant-compare)、[时间差](lld/common.md#instant-delta)、
-动作请求、封装中的逻辑字段读取、
+[宿主任务缓冲区](integration/task-lifecycle.md#task-buffer)、
+[输入长度与写入边界](integration/task-lifecycle.md#task-buffer-write)、
+[宿主时钟绑定与解绑](integration/task-lifecycle.md#host-clock)、
+[宿主诊断记录的借用与归还](integration/task-lifecycle.md#host-diagnostics)、
+[任务槽的准备与清理](integration/task-lifecycle.md#task-slot)、
+[宿主启动、退出与重启](integration/task-lifecycle.md#host-lifecycle)、动作请求、
+[单项截止时间判断](lld/action-broker.md#request-deadline)、
+[单槽任务交接与回收](integration/task-lifecycle.md#host-task)、封装中的逻辑字段读取、
 字节前缀与请求号读取、执行入口读取、截止时间读取、幂等声明读取、
 版本与请求片段解码、回执单字段校验、回执组合与完整对象校验、
-初始回执构造十七组合同测试。
+初始回执构造，共二十组合同测试、三组宿主单元测试和两组宿主集成测试。
 
 脚本将 [Common 时间实现](../framework/common/src/time.c)单独编译一次，
 生成 `build/windows-x86_64/ucrt64/time.o`。同步时钟读取、可控时钟、时基检查、
-时点比较和时间差这五组测试各自链接这份目标文件。时点表示测试只用头文件。
-仅编译可控时钟和时基检查用例时加入 `tests/support/` 搜索路径。
+时点比较、时间差、宿主单元和集成测试与单项截止时间判断共用这份目标文件。
+时点表示测试只用头文件。仅编译可控时钟、时基检查、宿主单元和集成测试
+及单项截止时间判断用例时加入 `tests/support/` 搜索路径。
 编译 `time.c` 时只提供 Common 的公开头文件目录。
+
+宿主缓冲区实现及其两组测试使用 Common 和 `framework/host/include/` 的公开头文件。
+[缓冲区表示检查](../tests/contract/host/task_buffer.c)只需头文件。
+[长度与写入测试](../tests/contract/host/task_buffer_write.c)链接由
+[宿主缓冲区实现](../framework/host/src/task_buffer.c)单独编译的 `task_buffer.o`。
+
+[宿主时钟](../framework/host/src/host_clock.c)、[诊断绑定](../framework/host/src/host_diagnostics.c)、
+[任务槽](../framework/host/src/task_slot.c)、[生命周期](../framework/host/src/host_lifecycle.c)
+和[任务管理](../framework/host/src/host_task.c)各自单独编译。私有头文件与实现放在
+同一目录，仅宿主单元和集成测试通过 `-iquote framework/host/src` 引入该目录。
+生命周期和任务管理使用宿主的公开输入输出类型。任务管理另用 Broker 的公开
+期限接口。执行端替身只编入集成测试程序。运行脚本后，可在构建目录分别运行
+`test-host-lifecycle.exe` 和 `test-host-task.exe`。
+
+| 宿主测试 | 链接的目标文件 |
+| --- | --- |
+| [时钟](../tests/unit/host/host_clock.c) | `time.o`、`host_clock.o` |
+| [诊断](../tests/unit/host/host_diagnostics.c) | `time.o`、`host_clock.o`、`host_diagnostics.o` |
+| [任务槽](../tests/unit/host/task_slot.c) | `time.o`、`host_clock.o`、`host_diagnostics.o`、`task_slot.o` |
+| [生命周期集成](../tests/integration/minimal-host/lifecycle.c) | `time.o`、`host_clock.o`、`host_diagnostics.o`、`task_slot.o`、`host_lifecycle.o` |
+| [单槽任务集成](../tests/integration/minimal-host/task.c) | 生命周期集成的五份目标文件，加上 `task_buffer.o`、`action_request.o`、`host_task.o` |
+
+[Action Broker](lld/action-broker.md#broker-linkage) 的三份实现各编译一次。
+单项截止时间判断测试和任务集成测试共用 `action_request.o` 与 Common 的 `time.o`。
+六组封装测试只链接 `action_envelope.o`。回执组合与更新、初始回执构造
+这两组测试只链接 `action_receipt.o`。动作请求校验和回执单字段取值测试
+只需头文件。生产代码的编译均不引入 `tests/support/`。
 
 逻辑字段测试直接提供带类型的字段列表。字节测试先检查格式版本和请求号，
 再按各步返回的偏移依次读取执行入口、截止时间和幂等声明。

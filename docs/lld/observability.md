@@ -99,6 +99,8 @@
 
 | 范围 | 状态 |
 | --- | --- |
+| [最小宿主的诊断记录绑定](../integration/task-lifecycle.md#host-diagnostics) | 第 32 批已获所有者批准。[UCRT64 单元测试](../../tests/unit/host/host_diagnostics.c)通过。仅验证记录借用、计数保留和复用，尚未接入事件采集或计数更新 |
+| [宿主启动与退出中的诊断记录](../integration/task-lifecycle.md#host-lifecycle) | 第 34 批已获所有者批准。[UCRT64 集成测试](../testing/minimal-host.md#startup-cases)已验证争用隔离、启动回退、解除受阻时保留记录和重启清零。尚未采集任务事件 |
 | 分路观测、回执归属、模型关联与评估分账 | 原设计已获所有者批准；未实现 |
 | 操作选择、信息价值与受管执行证据 | 本版设计已获所有者批准；未实现、未实测 |
 | 持续操作与工作单的证据关联 | 本轮修订待所有者评审，未实现、未测 |

@@ -496,6 +496,13 @@ Common 只给出 [可替换端口的检查词汇](../hld.md#modular-upgrade)；
 | [时点比较](#instant-compare) | 第 25 批已获所有者批准。[UCRT64 合同测试](../../tests/contract/common/instant_compare.c)通过，覆盖双向比较、相同刻度、整数极值、旧快照、混合错误和失败时输出保持 |
 | [任务等待的时间差](#instant-delta) | 第 26 批已获所有者批准。[UCRT64 合同测试](../../tests/contract/common/instant_delta.c)通过，覆盖精确刻度差、纳秒取整、反向区间、换算边界、时基错误与失败时输出保持 |
 | [时间接口与实现分离](#time-linkage) | 已获所有者批准。六个函数体与迁移前一致，UCRT64 合同测试和两个调用文件共用一份实现的链接检查通过 |
-| 其余实现与验收 | 未开始，含字节截断检查、跨语言投影、digest、编码和缓冲所有权 |
+| [缓冲区合同的首个用例](../integration/task-lifecycle.md#task-buffer) | 第 28 批已获所有者批准。输入视图与输出容量由宿主定义，[UCRT64 合同测试](../../tests/contract/host/task_buffer.c)通过。Common 未新增通用缓冲区类型 |
+| [宿主任务的长度与写入边界](../integration/task-lifecycle.md#task-buffer-write) | 第 29 批已获所有者批准。[UCRT64 合同测试](../../tests/contract/host/task_buffer_write.c)通过，覆盖精确长度、剩余容量、整数极值、失败保持和重试 |
+| [宿主异步任务的数据所有权](../integration/task-lifecycle.md#task-ownership) | 第 30 批已获所有者批准。已走查原输入、槽内副本、执行端引用与结果的保管和回收条件。相关运行验证见[单槽任务集成测试](../testing/minimal-host.md#task-cases) |
+| [宿主启动时绑定时钟](../integration/task-lifecycle.md#host-clock) | 第 31 批已获所有者批准。宿主复用 Common 的读取和时基检查，[UCRT64 单元测试](../../tests/unit/host/host_clock.c)通过。Common 接口未变 |
+| [最小宿主的任务槽存储](../integration/task-lifecycle.md#task-slot) | 第 33 批已获所有者批准。[UCRT64 单元测试](../../tests/unit/host/task_slot.c)已验证空槽初始化、清理和占用保护。容量由宿主定义，Common 接口未变 |
+| [宿主启动代次与资源寿命](../integration/task-lifecycle.md#host-lifecycle) | 第 34 批已获所有者批准。[UCRT64 集成测试](../../tests/integration/minimal-host/lifecycle.c)已验证同一时基上重启、代次耗尽、清理未完成时保留时钟和槽。Common 接口未变 |
+| [单槽任务的输入和结果寿命](../integration/task-lifecycle.md#host-task-delivery) | 第 35 批已获所有者批准。[UCRT64 集成测试](../../tests/integration/minimal-host/task.c)已验证输入副本、连续读数、确认与释放顺序、提前放弃及旧通知。Common 接口未变 |
+| 其余实现与验收 | 未开始，含字节截断检查、跨语言投影、digest、编码和其他缓冲所有权场景 |
 | 平台与进程间表示 | 本版设计已获所有者批准；公共结果码与时点合同不变 |
 | [内部命名与外部版本](#7-schema序列化与版本投影) | 注释、断言诊断和测试输出修订已通过评审。结果码和时点的类型、数值、行为不变，UCRT64 宿主测试通过 |

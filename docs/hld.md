@@ -513,11 +513,14 @@ Broker 准入不要求人逐次确认。已有授权覆盖的操作可以按策�
 <a id="27-首批实施接续"></a>
 ## 评审与实施
 
-1. 编码前，由所有者确认一个小批次的范围、接口、失败行为、验收用例和不做的事。
+1. 每批交付一个能独立验收的功能单元。编码前，由所有者一次确认整个单元的
+   范围、接口、失败行为、验收用例和不做的事。单元内各步骤连续开发和验证，
+   无需逐个函数或文件送审。若需改变约定，先与所有者确认受影响的部分。
 2. 按[开发布局](development-layout.md)、[代码规范](coding-style.md)和[术语表](terminology.md)
    实现并验证。记录成功、失败、受阻和未执行项。离线结果不计作真机或产品验收。
-3. 提交完整差异和验证证据，按反馈修订。未经所有者明确批准，不标记完成、
-   不合入、不进入下一批。真实硬件、外发和付费服务另需明确授权。
+3. 将整个单元的代码、测试和文档的完整差异连同验证证据交给所有者集中评审。
+   按反馈修订并复测。未经所有者明确批准，不提交到 Git、不合入、不标记完成、
+   不进入下一个单元。真实硬件、外发和付费服务另需明确授权。
 
 <a id="28-总开发进度"></a>
 ## 总开发进度
@@ -530,13 +533,23 @@ Broker 准入不要求人逐次确认。已有授权覆盖的操作可以按策�
 | 公共控制合同（[Architecture Increment](terminology.md#term-aic) 1，AIC-1） | 进行中。[Common 结果码与时点表示](lld/common.md#11-开发进度)已获所有者批准 |
 | [动作请求与内存回执](lld/action-broker.md#14-开发进度) | 请求校验、回执来源合同、回执表示与校验、初始构造、状态迁移判断、更新检查及内存更新已获所有者批准 |
 | [版本与请求片段](lld/action-broker.md#action-envelope-decode-request) | [字段规则](lld/action-broker.md#action-envelope-fields)、[逻辑读取](lld/action-broker.md#action-envelope-read-request)、[字节格式与样例](lld/action-broker.md#action-envelope-bytes)、版本识别、四个字段的分步读取及整段解码已获所有者批准。完整动作封装解码、账本持久化和逐层判权尚未实现 |
-| [M2 最小宿主](integration/task-lifecycle.md) | 第 21 批集成设计与[单槽离线测试方案](testing/minimal-host.md#setup)已获所有者批准。四条路径仅做文档走查，尚未实现或运行宿主测试任务 |
+| [Action Broker 回执与封装的接口和实现分离](lld/action-broker.md#broker-linkage) | 已获所有者批准。两份实现分别编译，17 组 UCRT64 合同测试和多文件链接检查通过 |
+| [M2 最小宿主](integration/task-lifecycle.md) | 第 21 批集成设计与[单槽离线测试方案](testing/minimal-host.md#setup)已获所有者批准。UCRT64 已验证[启动中断](testing/minimal-host.md#startup-cases)、[正常完成与队列满](testing/minimal-host.md#task-cases)。运行中超时未退出尚未验证 |
 | [M2 同步时钟读取](lld/common.md#clock-read) | 第 22 批已获所有者批准。Common 读取接口已通过 UCRT64 合同测试 |
 | [M2 测试侧可控时钟](testing/minimal-host.md#test-clock) | 第 23 批已获所有者批准。UCRT64 下已验证可重复的读数、故障、回退和重启 |
-| [M2 时基快照与连续读数检查](lld/common.md#timebase-check) | 第 24 批已获所有者批准。已在 UCRT64 验证 Common 对宿主提供的时基和读数的检查。真实平台时钟与宿主装配尚未接入 |
+| [M2 时基快照与连续读数检查](lld/common.md#timebase-check) | 第 24 批已获所有者批准。已在 UCRT64 验证 Common 对宿主提供的时基和读数的检查。真实平台时钟尚未接入 |
 | [M2 同一有效时基下的时点比较](lld/common.md#instant-compare) | 第 25 批已获所有者批准。UCRT64 合同测试通过 |
-| [M2 任务等待的时间差](lld/common.md#instant-delta) | 第 26 批已获所有者批准。精确刻度差和整纳秒换算已通过 UCRT64 合同测试。期限判断和实际等待尚未实现 |
+| [M2 任务等待的时间差](lld/common.md#instant-delta) | 第 26 批已获所有者批准。精确刻度差和整纳秒换算已通过 UCRT64 合同测试。实际等待尚未实现 |
 | [M2 Common 时间接口与实现分离](lld/common.md#time-linkage) | 已获所有者批准。UCRT64 下已验证单独编译时间实现及多文件链接，17 组合同测试通过 |
+| [M2 Broker 单项截止时间判断](lld/action-broker.md#request-deadline) | 第 27 批已获所有者批准。到达截止刻度即超时。UCRT64 合同测试通过。任务交接验证见下方单槽任务记录 |
+| [M2 宿主任务的输入视图与输出容量](integration/task-lifecycle.md#task-buffer) | 第 28 批已获所有者批准。UCRT64 已验证字段类型与空范围规则 |
+| [M2 宿主任务的长度与写入边界](integration/task-lifecycle.md#task-buffer-write) | 第 29 批已获所有者批准。UCRT64 已验证精确长度、完整写入和失败时保留原内容与偏移 |
+| [M2 宿主异步任务的数据所有权](integration/task-lifecycle.md#task-ownership) | 第 30 批已获所有者批准。允许提前放弃读取，仍须核实执行端已释放才能回收。已完成[单槽用例](testing/minimal-host.md#ownership-cases)的文档走查 |
+| [M2 宿主时钟绑定与解绑](integration/task-lifecycle.md#host-clock) | 第 31 批已获所有者批准。UCRT64 已验证首次采样、失败保持、解绑与重新绑定 |
+| [M2 宿主诊断记录绑定与解绑](integration/task-lifecycle.md#host-diagnostics) | 第 32 批已获所有者批准。UCRT64 已验证独占借用、解绑保留、成功复用时清零，以及测试驱动下的两步逆序清理 |
+| [M2 最小宿主的任务槽初始化与清理](integration/task-lifecycle.md#task-slot) | 第 33 批已获所有者批准。UCRT64 已验证固定容量、占用保护和测试驱动下的三步逆序清理 |
+| [M2 宿主启动、退出与重启](integration/task-lifecycle.md#host-lifecycle) | 第 34 批已获所有者批准。UCRT64 已验证四步装配、失败回退、延迟解除、重启与代次边界。本组生命周期测试不提交任务 |
+| [M2 单槽排队、执行与回收](integration/task-lifecycle.md#host-task) | 第 35 批已获所有者批准。UCRT64 已运行 A、B 两项测试任务，验证满载、交接前期限、应答丢失、结果重取、提前放弃和旧通知。尚未实现运行中超时、主动取消和诊断计数更新 |
 | [命名与版本边界](#modular-upgrade) | 请求类型、Common 注释与测试诊断的修订已通过评审。已核对版本与请求片段的格式版本，完整封装和操作版本核验尚未实现。回执状态和迁移规则不变 |
 | [总架构图](#architecture)与[执行入口](#action-classes)、[持续授权](lld/action-broker.md#bounded-operation)、[网络通道](lld/communication.md#network-channel)与[物理作业](lld/physical-io.md#work-permit) | 设计修订待所有者评审。[入口映射](lld/action-broker.md#target-kind)已在宿主验证。实际目标绑定、持续执行、网络与设备行为未验收 |
 | 认知、感知、App 与实际 I/O | 未实现。优先验证本地闭环、能力迁移与学习对照，不将模型选型或真机性能视为已确认 |

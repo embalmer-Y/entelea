@@ -97,6 +97,19 @@ Broker 内部各使用一种请求和回执表示。按[命名规则](../coding-
 使用 `ActionRequest` 和 `ActionReceipt`。两者都不存放自身的格式版本。
 现有代码与下列目标合同的差异见[开发进度](#14-开发进度)。
 
+<a id="broker-linkage"></a>
+**C 接口与链接。** 例如，调用方通过 `<entelea/action_receipt.h>` 引用回执接口。
+同一程序的多个源文件可以共用一份对应的实现。
+
+| 公开头文件 | 使用方式 |
+| --- | --- |
+| [`action_request.h`](../../framework/action-broker/include/entelea/action_request.h) | 请求表示及其校验只需头文件。[期限判断](#request-deadline)需链接 [`action_request.c`](../../framework/action-broker/src/action_request.c) 和 [Common 时间实现](common.md#time-linkage) |
+| [`action_receipt.h`](../../framework/action-broker/include/entelea/action_receipt.h) | 单独检查状态或效果编号只需头文件。组合校验、回执校验与初始化、迁移判断、更新检查及内存更新由 [`action_receipt.c`](../../framework/action-broker/src/action_receipt.c) 提供 |
+| [`action_envelope.h`](../../framework/action-broker/include/entelea/action_envelope.h) | 逻辑字段查找与读取、整数及各字段的字节读取、请求片段解码由 [`action_envelope.c`](../../framework/action-broker/src/action_envelope.c) 提供 |
+
+只解码请求片段时无需链接回执实现或期限判断实现。
+编译示例见 [UCRT64 测试入口](../development-layout.md#21-windows-宿主测试)。
+
 ```text
 ActionRequest
   request_id: nonzero-u64
@@ -836,6 +849,32 @@ Broker 和执行适配器注入时钟：时钟读取失败或时基
 回退时，带 deadline 的任务不受理；已运行动作不能仅凭 deadline 猜测
 effect，必须显式停止并等待状态。
 
+<a id="request-deadline"></a>
+### 7.1 判断单个截止时间
+
+**到达截止刻度即超时。** 例如[最小宿主的任务 A](../testing/minimal-host.md#walkthrough)
+截止于刻度 20。在相同的有效时基下，刻度 19 仍可继续检查，20 和 21
+均禁止新交接。直接比较时点，避免把不足一纳秒的正差取整为零后误判到期。
+
+[`entelea_action_deadline_check(deadline, deadline_saved, now, now_saved, current)`](../../framework/action-broker/include/entelea/action_request.h)
+只检查一项期限。截止时点 `deadline` 和本次读数 `now` 按值传入。
+`deadline_saved` 和 `now_saved` 分别是可信宿主为这两个时点保存的原快照，
+`current` 是复核两者的当前映射。三份映射只在调用期间只读借用，内容须稳定。
+函数不读取时钟、不修改输入，没有输出参数，按以下顺序返回 `entelea_result_t`。
+
+| 条件 | 返回值 |
+| --- | --- |
+| 截止时钟域为零，截止刻度非零 | `ENTELEA_E_INVALID` |
+| 截止时点为 `{0, 0}` | `ENTELEA_OK`，本项无期限，忽略读数和映射 |
+| 指定期限，但[时点比较](common.md#instant-compare)失败 | 原样返回 `ENTELEA_E_UNAVAILABLE`、`ENTELEA_E_INVALID` 或 `ENTELEA_E_STALE` |
+| 当前时点严格早于期限 | `ENTELEA_OK` |
+| 当前时点等于或晚于期限 | `ENTELEA_E_TIMEOUT` |
+
+有明确期限时，宿主先[读取时钟](common.md#clock-read)，连续采样时还须
+[检查回退](common.md#timebase-check)。读取失败或发生回退时中止本次判断，
+禁止沿用旧读数或改为无期限。即使请求未指定期限，也要另查[上级期限](#delegated-calls)。
+单项检查通过不授予执行权。超时也不能证明动作未执行。
+
 ## 8. 预测控制、确认与闭环
 
 设备操作按实际效果和操作合同固定观测时窗和确认判据。Broker 另按
@@ -1082,4 +1121,7 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 | [接续执行入口读取截止时间](#action-envelope-deadline) | [UCRT64 宿主测试](../../tests/contract/action-broker/envelope_deadline.c)通过。覆盖 144 种时钟域和刻度组合、逐字节截断、错误编码、偏移边界、输入不变和失败时两个输出不变。已获所有者批准 |
 | [接续截止时间读取幂等声明](#action-envelope-idempotent) | [UCRT64 宿主测试](../../tests/contract/action-broker/envelope_idempotent.c)通过。分别遍历编号和值各 256 种取值，覆盖两条请求 41、最短与最长片段、截断、偏移越界、空指针、尾随数据留给后续检查、输入不变和失败时两个输出不变。已获所有者批准 |
 | [解码版本与请求片段](#action-envelope-decode-request) | [UCRT64 宿主测试](../../tests/contract/action-broker/envelope_decode_request.c)通过。5 条合法样例逐字段核对逻辑读取、字节解码与预期值，覆盖 110 次截断、文档反例、版本判断顺序、尾随字节、空指针、输入不变及失败时输出保持。已获所有者批准 |
+| [回执与封装的接口和实现分离](#broker-linkage) | 已获所有者批准。回执 6 个函数、封装 9 个函数已独立编译，UCRT64 合同测试与多文件链接检查通过 |
+| [单项截止时间判断](#request-deadline) | 第 27 批已获所有者批准。[UCRT64 合同测试](../../tests/contract/action-broker/request_deadline.c)通过，覆盖缺省、到期边界、极值、不可比时点及测试驱动的读取失败和回退处理 |
+| [宿主在提交和交接前复核期限](../integration/task-lifecycle.md#host-task) | 第 35 批已获所有者批准。[单槽任务集成测试](../testing/minimal-host.md#task-cases)已验证到期拒绝、时钟错误和排队失败的结果查询。只复用期限判断，未受理动作 |
 | 其余实现与验收 | 未开始，含各入口准入规则和账本持久化 |
