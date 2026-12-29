@@ -5,7 +5,7 @@
 
 /* 同步回调违规返回待处理。任何未写入的摘要都不得继续使用。 */
 static entelea_result_t pending(const uint8_t *data, size_t size,
-				 uint8_t out[32])
+				uint8_t out[32])
 {
 	(void)data;
 	(void)size;
@@ -69,6 +69,11 @@ static bool check_journal(void)
 	CHECK(!uncertain && m.commits == 1);
 	CHECK(entelea_journal_count(&j, &count) == ENTELEA_E_IO && count == 19);
 	m.fault = NORMAL;
+
+	/*
+	 * 容量仅一条。计数 2 本身越界，计数 0 虽合法却与另一份不一致。
+	 * 分别期望记录损坏和副本冲突，不能一律退回较短的前缀。
+	 */
 	m.heads[1] = 2;
 	CHECK(entelea_journal_count(&j, &count) == ENTELEA_E_CORRUPT);
 	m.heads[1] = 0;
@@ -82,6 +87,10 @@ static bool check_journal(void)
 	return true;
 }
 
+/*
+ * 按固定偏移检查版本、八个大端整数和摘要首尾。零刻度合法；
+ * 标识无效时要保留上次成功编码的完整事件。
+ */
 static bool check_audit(void)
 {
 	struct entelea_admission_audit event = {

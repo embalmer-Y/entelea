@@ -168,7 +168,7 @@ finish_without_handoff(struct entelea_host *host, entelea_result_t result,
 }
 
 static entelea_result_t handoff(struct entelea_host *host,
-			       const struct entelea_timebase *current)
+				const struct entelea_timebase *current)
 {
 	const struct entelea_task_input input = {
 		.data = host->slot.input,
@@ -277,7 +277,7 @@ check_execution(const struct entelea_host_task *task,
 
 /* 仅验证快照。在整份报告可信之前，连其中的释放标志也不能使用。 */
 static entelea_result_t poll_task(struct entelea_host *host,
-				 struct entelea_task_report *report)
+				  struct entelea_task_report *report)
 {
 	const struct entelea_host_task *task = &host->task;
 	entelea_result_t result;
@@ -315,8 +315,8 @@ static entelea_result_t poll_task(struct entelea_host *host,
 
 /* 只在等待调用方结论时依赖时钟。故障持续期间也必须能核实释放。 */
 static entelea_result_t check_wait(struct entelea_host *host,
-				    const struct entelea_timebase *current,
-				    entelea_instant_t *observed)
+				   const struct entelea_timebase *current,
+				   entelea_instant_t *observed)
 {
 	entelea_result_t result;
 

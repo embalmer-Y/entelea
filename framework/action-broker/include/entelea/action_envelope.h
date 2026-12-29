@@ -15,7 +15,14 @@ enum {
 	ENTELEA_ACTION_FIELD_OBJECT,
 };
 
-/* 每层独立编号。保留所有出现项，提前去重会掩盖重复的控制字段。 */
+/**
+ * struct entelea_action_field_list - 映射中同一层的全部逻辑字段
+ * @fields: 调用期间借用的只读数组。嵌套对象的子数组也须保持有效。
+ * @count: 本层实际出现的项数，重复项各计一次，不计子对象内部字段。
+ *
+ * 每层独立编号。上游若提前按编号去重，读取方将无法拒绝重复的版本
+ * 或控制字段。空列表是否合法由所在层要求的必填字段决定。
+ */
 struct entelea_action_field_list {
 	const struct entelea_action_field *fields;
 	size_t count;
@@ -233,7 +240,7 @@ struct entelea_call_target {
 
 /**
  * struct entelea_resource_request - 同一项资源的完整约束
- * @resource: 本批依次为窗口和计算资源，不能合并或重复。
+ * @resource: 只读格式依次为窗口和计算资源，通用提案按资源号递增。
  * @access: 窗口只读，计算只允许使用。不能拼接两条授权。
  * @constraint: 分别绑定窗口号和 CPU 微秒数，不按位解释。
  * @revision: 期望的资源定义版本。版本变化必须重新申请。

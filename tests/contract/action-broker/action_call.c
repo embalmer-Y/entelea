@@ -18,6 +18,10 @@ static bool reject(const uint8_t *data, size_t size, entelea_result_t expected)
 
 static bool check_format(void)
 {
+	/*
+	 * 下标是固定样例中十六个外层键的位置。独立列出，
+	 * 避免用被测解码器反推输入位置，漏掉意外跳过的键。
+	 */
 	static const size_t keys[] = {
 		1, 3, 18, 22, 26, 65, 91, 126, 144, 179, 195, 202, 206, 209,
 		216, 218,
@@ -53,12 +57,22 @@ static bool check_format(void)
 	      ENTELEA_OK);
 	CHECK(reject(data, 18, ENTELEA_E_INVALID));
 	data[0] = 0xb0;
+
+	/*
+	 * 这里测的是原只读入口。通用入口已能读取格式 2，
+	 * 旧入口仍须拒绝它，不能把两套扩展字段混合解释。
+	 */
 	data[2] = 2;
 	CHECK(reject(data, 4, ENTELEA_E_UNSUPPORTED));
 	data[2] = 1;
 	data[9] = ENTELEA_ACTION_PLATFORM_OPERATION;
 	CHECK(reject(data, sizeof(message), ENTELEA_E_INVALID));
 	data[9] = 1;
+
+	/*
+	 * 偏移 180 处的资源数组少一项，偏移 127 处的参数串
+	 * 多一字节。两次分别只修改长度头，检验固定形状约束。
+	 */
 	data[180] = 0x81;
 	CHECK(reject(data, sizeof(message), ENTELEA_E_INVALID));
 	data[180] = 0x82;
@@ -108,7 +122,7 @@ static bool check_format(void)
 }
 
 static entelea_result_t bad_digest(const uint8_t *data, size_t size,
-				    uint8_t out[32])
+				   uint8_t out[32])
 {
 	(void)data;
 	(void)size;
@@ -116,6 +130,10 @@ static entelea_result_t bad_digest(const uint8_t *data, size_t size,
 	return ENTELEA_PENDING;
 }
 
+/*
+ * 编码正确只能保证字段可解析。逐项改变内存对象或可信要求，
+ * 区分目标不支持、代际过期、语义冲突、摘要失配与权限不足。
+ */
 static bool check_meaning(void)
 {
 	struct entelea_action_envelope original, e;

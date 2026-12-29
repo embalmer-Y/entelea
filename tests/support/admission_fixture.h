@@ -31,6 +31,8 @@ struct test_slot {
 struct test_medium {
 	enum test_fault fault;
 	struct test_slot copies[2][4];
+	/* 生命周期用例额外提供 92 对槽，原四槽测试不分配这段空间。 */
+	struct test_slot (*extra)[2];
 	size_t heads[2];
 	size_t stages;
 	size_t commits;

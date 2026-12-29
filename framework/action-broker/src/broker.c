@@ -1,22 +1,38 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "admission_internal.h"
+#include "broker_internal.h"
 
 #include <string.h>
 
-/* 不等待也不重入。最后一份额度的核对、预留、提交和发布不可拆开。 */
-static bool enter(struct entelea_broker *b)
+/*
+ * exchange 同时写入 true 并取回旧值。只有读到 false 的调用者才持有
+ * 独占权，能把最后一份额度的检查、预留和记录发布放在同一临界区。
+ * 竞争失败立即返回，不能替当前持有者调用 broker_leave()。
+ */
+bool broker_enter(struct entelea_broker *b)
 {
 	return !atomic_exchange_explicit(&b->busy, true, memory_order_acquire);
 }
 
-static entelea_result_t leave(struct entelea_broker *b, entelea_result_t result)
+/*
+ * 成功进入后，所有返回路径都通过这里释放一次独占权。
+ * release 与下一位成功进入者的 acquire 配对，使它能看到此前对索引、
+ * 回执和占用量的修改。释放后不得再经旧指针访问 Broker 内部记录。
+ *
+ * 原样返回本次接口的结果。失败路径需要保留的暂占或隔离状态，
+ * 必须在调用前处理好。这里不回滚，也不负责确认账本已持久化。
+ */
+entelea_result_t broker_leave(struct entelea_broker *b, entelea_result_t result)
 {
 	atomic_store_explicit(&b->busy, false, memory_order_release);
 	return result;
 }
 
-static bool same_principal(const struct entelea_principal *a,
-			   const struct entelea_principal *b)
+/*
+ * 同一主体号可跨实例或凭据轮换继续存在。旧回执和去重键绑定到
+ * 受理时的完整主体快照，不能仅靠相同的主体号恢复访问权。
+ */
+bool broker_same(const struct entelea_principal *a,
+		 const struct entelea_principal *b)
 {
 	return a->device_id == b->device_id && a->subject_id == b->subject_id &&
 	       a->instance_id == b->instance_id &&
@@ -27,10 +43,11 @@ static bool same_principal(const struct entelea_principal *a,
 	       a->scope_id == b->scope_id;
 }
 
-/* 先验实际连接及当前查询权限。即使对方猜中请求号也不能读取索引。 */
-static entelea_result_t
-identify(const struct entelea_broker *b, const struct entelea_broker_context *c,
-	 struct entelea_principal *caller)
+/* 先核实连接和查询权限，避免外部调用者通过猜测请求号读取索引。 */
+entelea_result_t
+broker_identify(const struct entelea_broker *b,
+		const struct entelea_broker_context *c,
+		struct entelea_principal *caller)
 {
 	entelea_result_t result;
 
@@ -45,19 +62,19 @@ identify(const struct entelea_broker *b, const struct entelea_broker_context *c,
 		return result;
 	if (!c->policy->can_query ||
 	    caller->device_id != b->storage->device_id ||
-	    !same_principal(caller, &c->policy->principal))
+	    !broker_same(caller, &c->policy->principal))
 		return ENTELEA_E_PERM;
 	return ENTELEA_OK;
 }
 
 /* 设备内请求号和去重键各自唯一。任一命中都必须核对另一项。 */
-static const struct entelea_admission_entry *
-find(const struct entelea_broker *b, uint64_t request_id, uint64_t key)
+struct entelea_admission_entry *
+broker_find(struct entelea_broker *b, uint64_t request_id, uint64_t key)
 {
 	size_t i;
 
 	for (i = 0; i < b->count; i++) {
-		const struct entelea_admission_entry *e = &b->entries[i];
+		struct entelea_admission_entry *e = &b->entries[i];
 
 		if (e->receipt.request_id == request_id ||
 		    (key && e->call.idempotency_key == key))
@@ -77,17 +94,22 @@ entelea_broker_query(struct entelea_broker *b,
 
 	if (!b || !c || !request_id || !out)
 		return ENTELEA_E_INVALID;
-	if (!enter(b))
+	if (!broker_enter(b))
 		return ENTELEA_E_BUSY;
-	result = identify(b, c, &caller);
+	result = broker_identify(b, c, &caller);
 	if (result != ENTELEA_OK)
-		return leave(b, result);
-	e = find(b, request_id, 0);
-	if (!e || !same_principal(&e->owner, &caller) ||
+		return broker_leave(b, result);
+
+	/*
+	 * 查询只按请求号查找。缺记录、来源不符和主体不同统一返回拒绝，
+	 * 防止调用方通过错误码探测别人的请求号。
+	 */
+	e = broker_find(b, request_id, 0);
+	if (!e || !broker_same(&e->owner, &caller) ||
 	    c->source_id != e->receipt.source_id)
-		return leave(b, ENTELEA_E_PERM);
+		return broker_leave(b, ENTELEA_E_PERM);
 	*out = e->receipt;
-	return leave(b, ENTELEA_OK);
+	return broker_leave(b, ENTELEA_OK);
 }
 
 static bool within(struct entelea_call_budget need,
@@ -97,6 +119,10 @@ static bool within(struct entelea_call_budget need,
 	       need.memory_bytes <= limit.memory_bytes;
 }
 
+/*
+ * 原只读格式的两项资源按固定顺序排列。每份授权都要同时覆盖
+ * 预算、读取窗口和计算资源，不能把不同授权的部分条件拼在一起。
+ */
 static bool allowed(const struct entelea_resource_grant *grant,
 		    const struct entelea_action_envelope *call)
 {
@@ -153,9 +179,13 @@ resolve_target(const struct entelea_broker_context *c,
 	return ENTELEA_OK;
 }
 
-static entelea_result_t
-check_new(const struct entelea_broker_context *c,
-	  const struct entelea_action_envelope *call)
+/*
+ * 两种装配共用原只读校验。先核实参数和时基，再用实际实例的
+ * 登记信息判定只读资格。整份调用的审批摘要由对应受理路径核对。
+ */
+entelea_result_t
+broker_observer(const struct entelea_broker_context *c,
+		const struct entelea_action_envelope *call)
 {
 	const struct entelea_broker_policy *p = c->policy;
 	const struct entelea_app_context *now = c->current;
@@ -196,7 +226,7 @@ check_approval(const struct entelea_broker_context *c,
 	entelea_result_t result;
 	int order;
 
-	if (!a->active || !same_principal(&a->principal, &e->owner) ||
+	if (!a->active || !broker_same(&a->principal, &e->owner) ||
 	    a->approval != e->call.approval || a->permit != e->call.permit ||
 	    memcmp(a->call_digest, digest, sizeof(a->call_digest)))
 		return ENTELEA_E_PERM;
@@ -243,6 +273,11 @@ commit_new(struct entelea_broker *b, const struct entelea_broker_context *c,
 		return result;
 	result = entelea_admission_store(journal, b->count, e, bytes, digest,
 					 &uncertain);
+
+	/*
+	 * 介质可能已经提交，只丢了应答。此时也要先占住额度，
+	 * 但不能把未核清的条目计入 count 或作为成功回执返回。
+	 */
 	if (result == ENTELEA_OK || uncertain) {
 		b->held = reserved;
 		b->held_slots++;
@@ -259,6 +294,10 @@ commit_new(struct entelea_broker *b, const struct entelea_broker_context *c,
 	return result;
 }
 
+/*
+ * 仅供未装配运行时的只读入口。调用者已持有独占权，此路径只写
+ * 初始回执，不能把找到的 ACCEPTED 当成可以交给执行端的指令。
+ */
 static entelea_result_t
 admit_locked(struct entelea_broker *b, const struct entelea_broker_context *c,
 	     const struct entelea_action_envelope *call,
@@ -273,7 +312,7 @@ admit_locked(struct entelea_broker *b, const struct entelea_broker_context *c,
 		return ENTELEA_E_STATE;
 	if (!call->request.request_id || !call->idempotency_key)
 		return ENTELEA_E_INVALID;
-	result = identify(b, c, &entry.owner);
+	result = broker_identify(b, c, &entry.owner);
 	if (result != ENTELEA_OK)
 		return result;
 	if (call->requester != entry.owner.subject_id ||
@@ -285,14 +324,14 @@ admit_locked(struct entelea_broker *b, const struct entelea_broker_context *c,
 
 	/* 原样重投只读原记录，既不需要新额度也不能重开已失效的许可。 */
 	entelea_call_encode(call, &bytes);
-	prior = find(b, call->request.request_id, call->idempotency_key);
+	prior = broker_find(b, call->request.request_id, call->idempotency_key);
 	if (prior) {
 		struct entelea_call_bytes saved;
 
 		if (prior->owner.subject_id != entry.owner.subject_id)
 			return ENTELEA_E_PERM;
 		entelea_call_encode(&prior->call, &saved);
-		if (!same_principal(&prior->owner, &entry.owner) ||
+		if (!broker_same(&prior->owner, &entry.owner) ||
 		    prior->receipt.source_id != c->source_id ||
 		    saved.size != bytes.size ||
 		    memcmp(saved.data, bytes.data, bytes.size))
@@ -304,7 +343,7 @@ admit_locked(struct entelea_broker *b, const struct entelea_broker_context *c,
 
 	if (c->source_id != b->storage->source_id)
 		return ENTELEA_E_PERM;
-	result = check_new(c, call);
+	result = broker_observer(c, call);
 	if (result != ENTELEA_OK)
 		return result;
 
@@ -329,13 +368,33 @@ entelea_broker_admit(struct entelea_broker *b,
 
 	if (!b || !c || !call || !out)
 		return ENTELEA_E_INVALID;
-	if (!enter(b))
+	if (!broker_enter(b))
 		return ENTELEA_E_BUSY;
-	result = admit_locked(b, c, call, out);
-	return leave(b, result);
+
+	/*
+	 * 从旧入口进入的新装配也要走统一索引和额度核算。已持锁，
+	 * 直接调用内部受理函数，避免再次进入公共入口被判为争用。
+	 */
+	if (b->storage && b->storage->runtime) {
+		struct entelea_broker_proposal p;
+		struct entelea_principal owner;
+
+		broker_import(call, &p);
+		result = broker_identify(b, c, &owner);
+		if (!result && c->source_id != b->storage->source_id)
+			result = ENTELEA_E_PERM;
+		if (!result)
+			result = broker_binding(c, &p);
+		if (!result)
+			result = broker_submit_locked(b, &owner, &p, out);
+	} else {
+		result = admit_locked(b, c, call, out);
+	}
+	return broker_leave(b, result);
 }
 
-/* 仅发布已逐条核清的前缀。故障时旧的占用下界与本次核实量取大，
+/*
+ * 仅发布已逐条核清的前缀。故障时旧的占用下界与本次核实量取大，
  * 整个服务保持受限。无法核实的余额绝不作为空闲额度继续分配。
  */
 static entelea_result_t
@@ -356,7 +415,8 @@ rebuild(struct entelea_broker *b, const struct entelea_broker_storage *storage)
 	    count > storage->slots)
 		return ENTELEA_E_CONFLICT;
 
-	/* 两个提交点一致且未倒退。即使后续内容不能读取，也不能
+	/*
+	 * 两个提交点一致且未倒退。即使后续内容不能读取，也不能
 	 * 允许下一次恢复直接退回更短的前缀。
 	 */
 	b->committed_floor = count;
@@ -364,7 +424,8 @@ rebuild(struct entelea_broker *b, const struct entelea_broker_storage *storage)
 		result = entelea_admission_load(storage, i, &e);
 		if (result != ENTELEA_OK)
 			return result;
-		if (find(b, e.receipt.request_id, e.call.idempotency_key) ||
+		if (broker_find(b, e.receipt.request_id,
+				e.call.idempotency_key) ||
 		    !fits(storage, held, e.call.budget))
 			return ENTELEA_E_CONFLICT;
 		held.cpu_us += e.call.budget.cpu_us;
@@ -395,12 +456,18 @@ entelea_broker_recover(struct entelea_broker *b,
 	    !storage->source_id || !storage->slots ||
 	    !storage->capacity.cpu_us || !storage->capacity.memory_bytes)
 		return ENTELEA_E_INVALID;
-	if (!enter(b))
+	if (!broker_enter(b))
 		return ENTELEA_E_BUSY;
+
+	/*
+	 * 同一服务不能中途换账本，否则已有的提交下界和占用量
+	 * 就可能被错误地套到另一台设备或另一份记录上。
+	 */
 	if (b->storage && b->storage != storage)
-		return leave(b, ENTELEA_E_CONFLICT);
-	result = rebuild(b, storage);
+		return broker_leave(b, ENTELEA_E_CONFLICT);
+	result = storage->runtime ? broker_restore(b, storage) :
+		 rebuild(b, storage);
 	if (result != ENTELEA_OK && b->storage_failures != UINT64_MAX)
 		b->storage_failures++;
-	return leave(b, result);
+	return broker_leave(b, result);
 }

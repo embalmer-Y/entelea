@@ -74,7 +74,7 @@ entelea_result_t entelea_journal_count(const struct entelea_journal *journal,
  */
 entelea_result_t
 entelea_journal_read(const struct entelea_journal *journal, size_t index,
-		      struct entelea_journal_record *out);
+		     struct entelea_journal_record *out);
 
 /**
  * entelea_journal_append() - 暂存、读回并提交一笔完整事务
@@ -90,7 +90,7 @@ entelea_journal_read(const struct entelea_journal *journal, size_t index,
  */
 entelea_result_t
 entelea_journal_append(const struct entelea_journal *journal, size_t index,
-			const struct entelea_journal_record *record,
-			size_t critical_offset, bool *uncertain);
+		       const struct entelea_journal_record *record,
+		       size_t critical_offset, bool *uncertain);
 
 #endif /* ENTELEA_JOURNAL_H */

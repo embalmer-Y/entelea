@@ -47,6 +47,11 @@ entelea_delivery_check_qualification(
 	approved = &qualification->package;
 	if (!package_valid(package) || !package_valid(approved))
 		return ENTELEA_E_INVALID;
+
+	/*
+	 * 当前资格限于测试部署。资格记录和实际安装包都必须明确标注，
+	 * 且权限、预算与运行平台不能从其他部署借用。
+	 */
 	if (!package->test_only || !approved->test_only ||
 	    package->device_id != approved->device_id ||
 	    package->app_id != approved->app_id ||
@@ -60,6 +65,11 @@ entelea_delivery_check_qualification(
 	    package->slot != approved->slot ||
 	    package->generation != approved->generation)
 		return ENTELEA_E_STALE;
+
+	/*
+	 * 包、清单与载荷分别绑定。版本和部署槽相同也不能替代这三项
+	 * 内容核对，尤其不能借同一载荷替换权限清单。
+	 */
 	if (!digest_equal(&package->archive, &approved->archive) ||
 	    !digest_equal(&package->manifest, &approved->manifest) ||
 	    !digest_equal(&package->payload, &approved->payload))

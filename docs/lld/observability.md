@@ -114,6 +114,7 @@
 | [宿主启动与退出中的诊断记录](../integration/task-lifecycle.md#host-lifecycle) | 第 34 批已获所有者批准。[UCRT64 集成测试](../testing/minimal-host.md#startup-cases)已验证争用隔离、启动回退、解除受阻时保留记录和重启清零 |
 | [宿主任务诊断](../integration/task-lifecycle.md#host-task-diagnostics) | 第 37 批已获所有者批准。[UCRT64 离线回放](../testing/minimal-host.md#diagnostic-cases)已核对执行端证据、三项独立计数、丢失条数和满载下的停止与回收。单元测试已验证计数饱和和队列复用 |
 | [关键受理事件](../integration/broker-admission.md#acceptance) | 第 40 批已获所有者批准。UCRT64 已核对事件字节、普通队列满载、关键事件写满与损坏。未实现完整审计服务 |
+| [动作关键事件](../integration/broker-lifecycle.md#journal) | 第 41 批已获所有者批准。Broker 将关联引用、调用摘要和状态或证据同笔追加，普通日志不参与结算。未接入产品审计服务 |
 | 分路观测、回执归属、模型关联与评估分账 | 原设计已获所有者批准；未实现 |
 | 操作选择、信息价值与受管执行证据 | 本版设计已获所有者批准；未实现、未实测 |
 | 持续操作与工作单的证据关联 | 本轮修订待所有者评审，未实现、未测 |

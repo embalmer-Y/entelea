@@ -102,6 +102,10 @@ static bool read_extension(struct reader *r, struct entelea_action_envelope *e)
 	       take(r, 16) && number(r, &e->cancel_policy);
 }
 
+/*
+ * 旧格式的 16 字节参数依次保存对象号与窗口号，每项八字节大端。
+ * 按字节重组，允许参数起始地址不满足 uint64_t 的对齐要求。
+ */
 static uint64_t argument_id(const uint8_t *data)
 {
 	uint64_t id = 0;
@@ -175,6 +179,10 @@ entelea_action_envelope_decode(const uint8_t *data, size_t size,
 	return ENTELEA_OK;
 }
 
+/*
+ * 解码只得到声明。这里用可信操作要求逐项核对目标、实例代际、
+ * 输入输出语义和实际参数，避免把同名但语义已变化的操作交给旧调用。
+ */
 entelea_result_t
 entelea_action_envelope_validate(const struct entelea_action_envelope *e,
 				 const struct entelea_call_requirements *req)

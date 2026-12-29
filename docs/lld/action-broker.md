@@ -107,6 +107,7 @@ Broker 内部各使用一种请求和回执表示。按[命名规则](../coding-
 | [`action_receipt.h`](../../framework/action-broker/include/entelea/action_receipt.h) | 单独检查状态或效果编号只需头文件。组合校验、回执校验与初始化、迁移判断、更新检查及内存更新由 [`action_receipt.c`](../../framework/action-broker/src/action_receipt.c) 提供 |
 | [`action_envelope.h`](../../framework/action-broker/include/entelea/action_envelope.h) | 逻辑字段查找与读取、整数及各字段的字节读取、请求片段解码由 [`action_envelope.c`](../../framework/action-broker/src/action_envelope.c) 提供。完整只读调用另链接 [`action_call.c`](../../framework/action-broker/src/action_call.c) |
 | [`broker.h`](../../framework/action-broker/include/entelea/broker.h) | [准入、查询和恢复](../../framework/action-broker/src/broker.c)使用[规范编码](../../framework/action-broker/src/call_encode.c)和[受理记录](../../framework/action-broker/src/admission_record.c)，模块依赖与链接命令见[测试脚本](../../build-support/test-broker-admission-ucrt64.sh) |
+| [运行时与提案](../../framework/action-broker/include/entelea/broker_runtime.h) | [完整字节解码](../../framework/action-broker/src/proposal.c)、[排队与受理](../../framework/action-broker/src/submission.c)、[判权与额度](../../framework/action-broker/src/authorization.c)、[执行](../../framework/action-broker/src/execution.c)、[证据](../../framework/action-broker/src/evidence.c)和[账本](../../framework/action-broker/src/action_ledger.c)共用[集成合同](../integration/broker-lifecycle.md) |
 
 只解码请求片段时无需链接回执实现或期限判断实现。
 编译示例见 [UCRT64 测试入口](../development-layout.md#21-windows-宿主测试)。
@@ -1153,25 +1154,26 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 
 ## 13. 未决项
 
-执行接口与账本格式、跨设备对账、审批与实验授权的具体表示，以及目标平台的
-并发和时限参数，在对应实现前确定。
+第 41 批的[离线接口与表示](../integration/broker-lifecycle.md)覆盖执行端口、证据、
+账本格式及审批引用。生产部署的跨设备认证、许可签发、介质写入栅栏、矛盾证据
+核查流程及目标平台的并发和时限参数仍需确认。
 
 ## 14. 开发进度
 
 | 项目 | 状态 |
 | --- | --- |
 | LLD 术语与领域合同 | T1 已获所有者批准，Common/Broker 边界已确认 |
-| 模型提案与实际提交关联 | 已获所有者批准，未实现 |
-| Goal 来源、Experiment profile 与 permit envelope 准入 | 设计已获所有者批准。只读调用核对来源、配置代次与单次审批引用，未实现通用许可签发 |
-| 模型替换：预测前提与已受理请求复查 | 已获所有者批准；未实现 |
-| 控制时钟命名与[取消迁移的宿主用例](#121-aic-1-取消迁移的宿主用例) | 设计已获所有者批准。已测试两条取消路径的内存更新、取消终态的重放和冲突。取消终态的持久化尚未实现 |
-| 回执恢复、执行额度与清理 | 设计已获所有者批准。离线受理可重建初始回执和预留，运行中的对账及清理未实现 |
-| 自动响应与系统 App 管理判权 | 已获所有者批准，未实现 |
+| 模型提案与实际提交关联 | 设计已获所有者批准。离线核对命令摘要、预测引用和提交证据，模型端未接入 |
+| Goal 来源、Experiment profile 与 permit envelope 准入 | 设计已获所有者批准。离线核对来源、配置代次、范围、工作单和逐维预算，未实现通用许可签发 |
+| 模型替换、预测前提与已受理请求复查 | 设计已获所有者批准。测试端可注入换代与预测失配 |
+| 控制时钟命名与[取消迁移的宿主用例](#121-aic-1-取消迁移的宿主用例) | 设计已获所有者批准。已测试两条取消路径的内存更新、取消终态的重放和冲突。新增离线账本检查取消与停止证明 |
+| 回执恢复、执行额度与清理 | 设计已获所有者批准。离线重建在途与终态，分别核对停止、结果消费和清理 |
+| 自动响应与系统 App 管理判权 | 设计已获所有者批准。离线区分单次取消与实例维护，未接入真实管理操作 |
 | 受管进程、动态操作及关联复核 | 既有设计已获所有者批准，未实现 |
-| 跨 App 的逐层委托、并发预算、撤权与工具准入 | 设计修订已获所有者批准，未实现 |
+| 跨 App 的逐层委托、并发预算、撤权与工具准入 | 设计修订已获所有者批准。离线检查直接父链、祖先撤权及预算争用，未接入产品工具 |
 | [动作请求的表示与校验](#41-动作请求的表示与校验) | `struct entelea_action_request` 使用 `uint32_t target_kind`。三个入口的映射与只读字段校验已获所有者批准 |
 | [请求宿主测试](../../tests/contract/action-broker/request.c) | UCRT64 下映射和字段类型检查通过。每个模板分别测试两种幂等声明，共 12 个合法请求、26 个非法请求，另测空指针。逐字段检查非空输入不变 |
-| [执行入口与消息版本](#target-kind)、[持续执行与撤权](#bounded-operation) | [总架构图](../hld.md#architecture)已标明调用结果、提交证据和独立保护路径。[只读查找](../integration/app-discovery.md#contracts)使用已确定的 App 入口。仅为本机滑动观察员增加完整消息解码。单次派发与持续授权未实现，相关设计修订仍待所有者评审。回执状态机语义不变 |
+| [执行入口与消息版本](#target-kind)、[持续执行与撤权](#bounded-operation) | [总架构图](../hld.md#architecture)已标明调用结果、提交证据和独立保护路径。[只读查找](../integration/app-discovery.md#contracts)使用已确定的 App 入口。第 41 批增加[完整格式 2](../integration/broker-lifecycle.md#wire)及离线持续授权。相关设计修订仍待所有者评审。回执状态机语义不变 |
 | [回执状态与效果的数值校验](../../framework/action-broker/include/entelea/action_receipt.h) | 5 个状态和 3 个效果的单字段校验已获所有者批准。[UCRT64 宿主测试](../../tests/contract/action-broker/receipt_values.c)覆盖编号映射、零值差异、越界与整数截断 |
 | [回执字段组合校验](#4-公共与扩展数据类型) | `entelea_receipt_combination_is_valid()` 只检查同一条回执的三个字段。[UCRT64 宿主测试](../../tests/contract/action-broker/receipt_combinations.c)逐项核对 270 种组合，允许 32 种，拒绝 238 种，另拒绝 10 个含未知值的输入。已获所有者批准 |
 | [回执来源](#receipt-source) | [合同及验收用例](#122-回执来源的验收用例)已获所有者批准。已验证编号非零和同一请求换来源时的冲突，离线受理使用宿主绑定的来源并核对恢复归属，未接入实际来源登记服务 |
@@ -1180,7 +1182,7 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 | [回执状态迁移判断](#receipt-transition) | [UCRT64 宿主测试](../../tests/contract/action-broker/receipt_combinations.c)通过。逐项核对 25 个状态对的 1,350 种组合，允许 31 种，拒绝 1,319 种，另拒绝 12 个越界输入。已获所有者批准 |
 | [回执更新的只读检查](#receipt-update-check) | [UCRT64 宿主测试](../../tests/contract/action-broker/receipt_combinations.c)通过。同一请求、同一来源的 1,024 对回执中有 32 对重放、31 对合法迁移、654 对冲突、307 对非法迁移。换来源后全部冲突。另测非法输入、标识高位和失败时输出不变。已获所有者批准 |
 | [内存回执更新](#receipt-apply-update) | [UCRT64 宿主测试](../../tests/contract/action-broker/receipt_combinations.c)通过。复用上述配对，逐字段核对写入和拒绝时的原值，31 种迁移后重复提交均识别为重放。另测空指针和同一对象。已获所有者批准 |
-| [动作封装中的版本与请求字段](#action-envelope-fields) | 字段编号、兼容规则和评审样例已获所有者批准。其余外层字段编号未定 |
+| [动作封装中的版本与请求字段](#action-envelope-fields) | 字段编号、兼容规则和评审样例已获所有者批准。完整消息的其余字段见[格式 1](#read-only-envelope)与[格式 2](../integration/broker-lifecycle.md#wire) |
 | [从逻辑字段读取请求](#action-envelope-read-request) | [UCRT64 宿主测试](../../tests/contract/action-broker/envelope_request.c)通过。核对版本优先级、各层字段的出现次数和类型、乱序、整数边界、输入不变与失败时输出保持。已获所有者批准 |
 | [版本与请求片段的字节格式](#action-envelope-bytes) | 确定性 CBOR 子集、逐字段说明和固定样例已获所有者批准 |
 | [从字节前缀识别格式版本](#action-envelope-prefix) | [UCRT64 宿主测试](../../tests/contract/action-broker/envelope_prefix.c)通过。覆盖请求 41 的两个正例、各宽度边界与截断、重复版本、错误编码及输入与失败输出保持。已获所有者批准 |
@@ -1197,4 +1199,5 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 | [只读操作的入口核对](../integration/app-discovery.md#acceptance) | 第 38 批已获所有者批准。UCRT64 已验证平台和管理入口不能用于受管 App 查找。未改变 Broker 代码或授权规则 |
 | [完整只读调用](#read-only-envelope) | 第 39 批与第 40 批已获所有者批准。[UCRT64 合同测试](../../tests/contract/action-broker/action_call.c)已核对字段、固定样例、截断、目标、参数和资源，保留 M1 片段入口 |
 | [受理与恢复](../integration/broker-admission.md) | 第 40 批已获所有者批准。[UCRT64 集成测试](../../tests/integration/broker-admission/admission.c)已核对准入、授权查询、双线程争用、去重、故障隔离与恢复。仅到 `ACCEPTED` |
-| 其余实现与验收 | 未开始，含其他操作准入、派发、结算与生产持久化 |
+| [从提案到清理](../integration/broker-lifecycle.md) | 第 41 批已获所有者批准。[UCRT64 场景](../integration/broker-lifecycle.md#acceptance)覆盖格式 2、三类入口、授权、一次交接、持续操作、回执结算、故障和恢复 |
+| 产品接入与验收 | 未验证真实介质断电、执行端隔离、物理效果、跨设备认证或独立保护抢占 |

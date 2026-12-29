@@ -45,7 +45,12 @@ compile_module framework/observability/src/admission_audit.c "$audit"
 for name in action_request action_receipt action_envelope action_call call_encode; do
 	compile_module "framework/action-broker/src/$name.c" "$action"
 done
-for name in broker admission_record; do
+lifecycle=(proposal authorization submission action_ledger execution evidence)
+objects=()
+for name in "${lifecycle[@]}"; do
+	objects+=("$out/$name.o")
+done
+for name in broker admission_record "${lifecycle[@]}"; do
 	compile_module "framework/action-broker/src/$name.c" "${broker[@]}"
 done
 compile_module framework/host/src/host_diagnostics.c
@@ -70,7 +75,18 @@ echo 'PASS: Mirrored journal, critical audit and commit boundary'
 	tests/integration/broker-admission/admission.c "${calls[@]}" \
 	"${journal[@]}" "$out"/{identity,delivery,app_discovery,time}.o \
 	"$out"/{action_request,action_receipt,admission_record,broker}.o \
-	"$out"/{sha256_ucrt64,host_diagnostics}.o -lbcrypt \
+	"${objects[@]}" "$out"/{sha256_ucrt64,host_diagnostics}.o -lbcrypt \
 	-o "$out/test-admission.exe"
 "$out/test-admission.exe"
 echo 'PASS: Admission, replay, faults, recovery and 32 two-thread races'
+
+# 新模块仍链接同一份生产对象。测试可读取模块内部的规范编码器。
+for suite in contract/action-broker/proposal integration/action-broker/lifecycle; do
+	test_exe="$out/test-${suite##*/}.exe"
+	"$cc" "${flags[@]}" "${test_flags[@]}" -iquote framework/action-broker/src \
+		"tests/$suite.c" "${calls[@]}" "${journal[@]}" "${objects[@]}" \
+		"$out"/{identity,delivery,app_discovery,time,action_request}.o \
+		"$out"/{action_receipt,admission_record,broker,sha256_ucrt64}.o \
+		-lbcrypt -o "$test_exe"
+	"$test_exe"
+done

@@ -3,7 +3,8 @@
 
 #include <string.h>
 
-/* 固定字段最多 40 个整数，各占至多 9 字节。所有头、键和布尔值
+/*
+ * 固定字段最多 40 个整数，各占至多 9 字节。所有头、键和布尔值
  * 合计少于 64 字节。另有三个摘要和一份参数，无可变长度输入。
  */
 _Static_assert(40 * 9 + 64 + 3 * 32 + 16 <= ENTELEA_CALL_MAX_BYTES,
@@ -14,6 +15,10 @@ static void put(struct entelea_call_bytes *out, uint8_t value)
 	out->data[out->size++] = value;
 }
 
+/*
+ * 小于 24 的值直接写入首字节。其余值选择最短附加宽度并按大端
+ * 输出，避免相同调用因不同的整数表示产生不同审批摘要。
+ */
 static void put_uint(struct entelea_call_bytes *out, uint64_t value)
 {
 	unsigned int width;
@@ -39,6 +44,10 @@ static void put_uint(struct entelea_call_bytes *out, uint64_t value)
 		put(out, (uint8_t)(value >> (8 * --width)));
 }
 
+/*
+ * 调用点只传 16 字节参数或 32 字节摘要。若扩展为可变长度，
+ * 必须同时调整此处的长度头和文件顶部的容量上界证明。
+ */
 static void put_bytes(struct entelea_call_bytes *out, const uint8_t *data,
 		      size_t size)
 {
@@ -52,6 +61,10 @@ static void put_bytes(struct entelea_call_bytes *out, const uint8_t *data,
 	out->size += size;
 }
 
+/*
+ * 映射的键依次为 1、3、4、5。键 2 已禁用，不能按字段下标
+ * 顺次编号。幂等声明使用布尔原语，不能写成无符号整数。
+ */
 static void put_request(struct entelea_call_bytes *out,
 			const struct entelea_action_request *request)
 {
@@ -68,6 +81,13 @@ static void put_request(struct entelea_call_bytes *out,
 	put_uint(out, request->deadline.ticks);
 	put(out, 5);
 	put(out, request->idempotent ? 0xf5 : 0xf4);
+}
+
+void entelea_call_encode_request(struct entelea_call_bytes *out,
+				 const struct entelea_action_request *request)
+{
+	out->size = 0;
+	put_request(out, request);
 }
 
 static void put_target(struct entelea_call_bytes *out,

@@ -100,7 +100,8 @@ Common 时间、[身份](../framework/safety-identity/src/identity.c)、
 `build/windows-x86_64/ucrt64/app-discovery/`，无需预先运行其他构建脚本。
 
 运行 [`bash build-support/test-broker-admission-ucrt64.sh`](../build-support/test-broker-admission-ucrt64.sh)
-独立验证[完整调用、受理和恢复](integration/broker-admission.md#acceptance)。合同测试、
+独立验证[完整调用与受理](integration/broker-admission.md#acceptance)和
+[动作从提案到清理](integration/broker-lifecycle.md#acceptance)。合同测试、
 账本与关键审计单元测试、双线程集成测试写入 `build/windows-x86_64/ucrt64/broker-admission/`。
 [故障介质](../tests/support/admission_store.c)只供测试。生产模块通过回调使用摘要服务。
 [UCRT64 测试适配器](../tests/support/sha256_ucrt64.c)用 `-lbcrypt` 连接本机

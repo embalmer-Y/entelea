@@ -39,6 +39,10 @@ match_operation(const struct entelea_app_operation *expected,
 	return ENTELEA_OK;
 }
 
+/*
+ * ready 只反映实例已经就绪。最近一次健康确认有独立有效期，
+ * 上界刻度本身就不再可信，不能用上一次登记的成功替代当前检查。
+ */
 static entelea_result_t check_health(const struct entelea_app_context *context)
 {
 	const struct entelea_app_runtime *runtime = context->runtime;

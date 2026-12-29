@@ -7,7 +7,7 @@
 /* Windows CNG 的输入形参未标 const。只把本地有界副本交给系统。 */
 entelea_result_t test_sha256(const uint8_t *data, size_t size, uint8_t out[32])
 {
-	uint8_t input[1024], digest[32];
+	uint8_t input[4096], digest[32];
 
 	if (!data || !out || size > sizeof(input))
 		return ENTELEA_E_INVALID;

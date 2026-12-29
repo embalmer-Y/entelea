@@ -327,7 +327,7 @@ entelea_action_envelope_read_request(const struct entelea_action_field *fields,
 
 	/* 先确认外层 1 号版本。未知格式下不能套用当前请求的字段规则。 */
 	version = entelea_action_find_field(outer, 1,
-					     ENTELEA_ACTION_FIELD_UINT);
+					    ENTELEA_ACTION_FIELD_UINT);
 	if (!version || !version->value)
 		return ENTELEA_E_INVALID;
 	if (version->value != 1)
@@ -340,7 +340,7 @@ entelea_action_envelope_read_request(const struct entelea_action_field *fields,
 	if (count != 2)
 		return ENTELEA_E_INVALID;
 	request = entelea_action_find_field(outer, 2,
-					     ENTELEA_ACTION_FIELD_OBJECT);
+					    ENTELEA_ACTION_FIELD_OBJECT);
 	if (!request || request->object.count != 4)
 		return ENTELEA_E_INVALID;
 
@@ -348,14 +348,14 @@ entelea_action_envelope_read_request(const struct entelea_action_field *fields,
 	id = entelea_action_find_field(body, 1, ENTELEA_ACTION_FIELD_UINT);
 	target = entelea_action_find_field(body, 3, ENTELEA_ACTION_FIELD_UINT);
 	deadline = entelea_action_find_field(body, 4,
-					      ENTELEA_ACTION_FIELD_OBJECT);
+					     ENTELEA_ACTION_FIELD_OBJECT);
 	flag = entelea_action_find_field(body, 5, ENTELEA_ACTION_FIELD_BOOL);
 	if (!id || !target || !deadline || !flag || deadline->object.count != 2)
 		return ENTELEA_E_INVALID;
 
 	instant = deadline->object;
 	clock_id = entelea_action_find_field(instant, 1,
-					      ENTELEA_ACTION_FIELD_UINT);
+					     ENTELEA_ACTION_FIELD_UINT);
 	ticks = entelea_action_find_field(instant, 2,
 					  ENTELEA_ACTION_FIELD_UINT);
 	if (!clock_id || !ticks || target->value > UINT32_MAX ||

@@ -87,7 +87,7 @@ static entelea_result_t detach(void *context)
 }
 
 static entelea_result_t handoff(void *context, struct entelea_task_id id,
-			       struct entelea_task_input input)
+				struct entelea_task_input input)
 {
 	struct executor *e = context;
 
@@ -111,7 +111,7 @@ static entelea_result_t handoff(void *context, struct entelea_task_id id,
 }
 
 static entelea_result_t poll(void *context, struct entelea_task_id id,
-			    struct entelea_task_report *out)
+			     struct entelea_task_report *out)
 {
 	struct executor *e = context;
 
@@ -202,7 +202,7 @@ static entelea_result_t submit(struct fixture *f, struct entelea_task_input in,
 	entelea_instant_t deadline = { 7, ticks };
 
 	return entelea_host_submit(&f->host, in, deadline, &f->current,
-				    &f->current, out);
+				   &f->current, out);
 }
 
 /* 只由驱动观测槽的变化。重复确认、晚到的事件都不能增加回收次数。 */

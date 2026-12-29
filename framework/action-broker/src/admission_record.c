@@ -5,7 +5,8 @@
 
 #include <string.h>
 
-/* 头部依次为记录版本、回执三字段、十七个大端整数。中间是规范
+/*
+ * 头部依次为记录版本、回执三字段、十七个大端整数。中间是规范
  * CBOR，末尾是独立审计投影。存储层另加校验，结构体不直接落盘。
  */
 #define HEADER (4 + 17 * 8)
@@ -34,6 +35,10 @@ static uint64_t read_word(const uint8_t *data)
 	return value;
 }
 
+/*
+ * 审计与初始回执共享请求号、来源和同一笔物理序号。
+ * 恢复时用已解析的受理字段重新构造审计字节，核对两者归属。
+ */
 static entelea_result_t
 audit_bytes(const struct entelea_admission_entry *e, size_t index,
 	    const uint8_t digest[32], uint8_t *out)
@@ -59,6 +64,11 @@ entelea_admission_store(const struct entelea_journal *journal, size_t index,
 			const uint8_t digest[32], bool *uncertain)
 {
 	const struct entelea_principal *p = &e->owner;
+
+	/*
+	 * 索引从零开始，账本序号从一开始。每项独立按大端编码，
+	 * 不能把这个便于排列字段的主机数组直接写入介质。
+	 */
 	const uint64_t words[] = {
 		index + 1, e->receipt.request_id, e->receipt.source_id,
 		p->device_id, p->subject_id, p->instance_id, p->generation,
@@ -151,6 +161,11 @@ entelea_admission_load(const struct entelea_broker_storage *storage,
 		return result;
 	if (record.size <= HEADER + AUDIT)
 		return ENTELEA_E_CORRUPT;
+
+	/*
+	 * 先验证两个固定区段都在记录中，再相减取得中间的消息长度。
+	 * 否则损坏的短记录会使无符号减法回绕。
+	 */
 	length = record.size - HEADER - AUDIT;
 	result = entelea_action_envelope_decode(record.data + HEADER, length,
 						&e.call);

@@ -31,6 +31,11 @@ entelea_result_t entelea_journal_count(const struct entelea_journal *j,
 		if (count[i] > j->capacity)
 			return ENTELEA_E_CORRUPT;
 	}
+
+	/*
+	 * 取较小值可能遗失已生效操作，取较大值可能发布未完成事务。
+	 * 两个副本不一致时交给上层隔离，不能自行选择提交点。
+	 */
 	if (count[0] != count[1])
 		return ENTELEA_E_CONFLICT;
 	*out = count[0];
@@ -62,6 +67,11 @@ read_pair(const struct entelea_journal *j, size_t index,
 			return result;
 		if (memcmp(digest, data + size, SEAL_SIZE))
 			return ENTELEA_E_CORRUPT;
+
+		/*
+		 * 每份副本必须先通过自己的封印检查。两份都合法仍须内容相同，
+		 * 否则无法确定哪一笔记录与当前提交点对应。
+		 */
 		if (!i) {
 			first.size = size;
 			memcpy(first.data, data, size);
@@ -76,7 +86,7 @@ read_pair(const struct entelea_journal *j, size_t index,
 
 entelea_result_t
 entelea_journal_read(const struct entelea_journal *j, size_t index,
-		      struct entelea_journal_record *out)
+		     struct entelea_journal_record *out)
 {
 	entelea_result_t result;
 	size_t count;
@@ -120,8 +130,8 @@ stage_pair(const struct entelea_journal *j, size_t index,
 
 entelea_result_t
 entelea_journal_append(const struct entelea_journal *j, size_t index,
-			const struct entelea_journal_record *record,
-			size_t critical_offset, bool *uncertain)
+		       const struct entelea_journal_record *record,
+		       size_t critical_offset, bool *uncertain)
 {
 	struct entelea_journal_record staged;
 	entelea_result_t result;
@@ -143,6 +153,11 @@ entelea_journal_append(const struct entelea_journal *j, size_t index,
 	result = stage_pair(j, index, record, critical_offset);
 	if (result != ENTELEA_OK)
 		return result;
+
+	/*
+	 * 回读比较覆盖正文与关键审计。尚未移动提交点，
+	 * 任何暂存或回读错误都不能使这笔候选对普通读取可见。
+	 */
 	result = read_pair(j, index, &staged);
 	if (result != ENTELEA_OK)
 		return result;
