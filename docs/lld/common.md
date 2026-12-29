@@ -503,6 +503,8 @@ Common 只给出 [可替换端口的检查词汇](../hld.md#modular-upgrade)；
 | [最小宿主的任务槽存储](../integration/task-lifecycle.md#task-slot) | 第 33 批已获所有者批准。[UCRT64 单元测试](../../tests/unit/host/task_slot.c)已验证空槽初始化、清理和占用保护。容量由宿主定义，Common 接口未变 |
 | [宿主启动代次与资源寿命](../integration/task-lifecycle.md#host-lifecycle) | 第 34 批已获所有者批准。[UCRT64 集成测试](../../tests/integration/minimal-host/lifecycle.c)已验证同一时基上重启、代次耗尽、清理未完成时保留时钟和槽。Common 接口未变 |
 | [单槽任务的输入和结果寿命](../integration/task-lifecycle.md#host-task-delivery) | 第 35 批已获所有者批准。[UCRT64 集成测试](../../tests/integration/minimal-host/task.c)已验证输入副本、连续读数、确认与释放顺序、提前放弃及旧通知。Common 接口未变 |
+| [运行中核时与输入寿命](../integration/task-lifecycle.md#host-task-stop) | 第 36 批已获所有者批准。[UCRT64 集成测试](../testing/minimal-host.md#stop-cases)已验证读钟失败、回退、换代、无期限、取消及超时后保留输入至可信释放。Common 接口未变 |
+| [宿主的查询后核时与诊断时点](../integration/task-lifecycle.md#host-task-diagnostics) | 第 37 批已获所有者批准。[UCRT64 离线回放](../testing/minimal-host.md#diagnostic-cases)已验证查询失败、待定和无效报告仍核时，未采样时不补读或借用旧时点。Common 接口未变 |
 | 其余实现与验收 | 未开始，含字节截断检查、跨语言投影、digest、编码和其他缓冲所有权场景 |
 | 平台与进程间表示 | 本版设计已获所有者批准；公共结果码与时点合同不变 |
 | [内部命名与外部版本](#7-schema序列化与版本投影) | 注释、断言诊断和测试输出修订已通过评审。结果码和时点的类型、数值、行为不变，UCRT64 宿主测试通过 |

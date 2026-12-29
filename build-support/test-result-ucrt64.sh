@@ -90,7 +90,7 @@ echo 'PASS: Host clock binding and unbinding'
 	tests/unit/host/host_diagnostics.c "$out/host_diagnostics.o" \
 	"$out/host_clock.o" "$out/time.o" -o "$out/test-host-diagnostics.exe"
 "$out/test-host-diagnostics.exe"
-echo 'PASS: Host diagnostics binding and unbinding'
+echo 'PASS: Host diagnostic binding, bounded queue and counter limits'
 
 # 槽本身不依赖诊断或时钟。这组单元测试由驱动组合三项资源。
 "$cc" "${cflags[@]}" -c framework/host/src/task_slot.c -o "$out/task_slot.o"
@@ -104,12 +104,6 @@ echo 'PASS: Host task slot initialization and cleanup'
 # 集成测试由宿主编排启动和退出。执行端替身只编入测试程序。
 "$cc" "${host_flags[@]}" -c framework/host/src/host_lifecycle.c \
 	-o "$out/host_lifecycle.o"
-"$cc" "${host_flags[@]}" -iquote framework/host/src -Itests/support \
-	tests/integration/minimal-host/lifecycle.c "$out/host_lifecycle.o" \
-	"$out/task_slot.o" "$out/host_diagnostics.o" "$out/host_clock.o" \
-	"$out/time.o" -o "$out/test-host-lifecycle.exe"
-"$out/test-host-lifecycle.exe"
-echo 'PASS: Host startup, shutdown and restart'
 
 # 从这里开始编译 Broker 及其测试。请求表示校验仍只需头文件。
 cflags+=(-Iframework/action-broker/include)
@@ -128,17 +122,26 @@ echo 'PASS: ActionRequest validation'
 "$out/test-request-deadline.exe"
 echo 'PASS: ActionRequest deadline check'
 
-# 交接前复用 Broker 的期限判断。执行端和时钟替身仅编入测试程序。
+# 交接前和等待期间复用 Broker 的期限判断。关闭也会按原标识请求停止。
 host_flags+=(-Iframework/action-broker/include)
 "$cc" "${host_flags[@]}" -c framework/host/src/host_task.c \
 	-o "$out/host_task.o"
+
+# 生命周期与任务管理共用同一份停止实现。测试替身只编入对应测试。
+host_objects=("$out/host_task.o" "$out/host_lifecycle.o" "$out/task_slot.o"
+	"$out/task_buffer.o" "$out/host_diagnostics.o" "$out/host_clock.o"
+	"$out/action_request.o" "$out/time.o")
 "$cc" "${host_flags[@]}" -iquote framework/host/src -Itests/support \
-	tests/integration/minimal-host/task.c "$out/host_task.o" \
-	"$out/host_lifecycle.o" "$out/task_slot.o" "$out/task_buffer.o" \
-	"$out/host_diagnostics.o" "$out/host_clock.o" \
-	"$out/action_request.o" "$out/time.o" -o "$out/test-host-task.exe"
+	tests/integration/minimal-host/lifecycle.c "${host_objects[@]}" \
+	-o "$out/test-host-lifecycle.exe"
+"$out/test-host-lifecycle.exe"
+echo 'PASS: Host startup, shutdown and restart'
+
+"$cc" "${host_flags[@]}" -iquote framework/host/src -Itests/support \
+	tests/integration/minimal-host/task.c "${host_objects[@]}" \
+	-o "$out/test-host-task.exe"
 "$out/test-host-task.exe"
-echo 'PASS: Host task handoff, result delivery and reclamation'
+echo 'PASS: Host tasks, execution evidence, cross-deadline polls and cleanup'
 
 # 六组封装测试共用一份解码实现，不链接回执或测试时钟。
 "$cc" "${cflags[@]}" -c framework/action-broker/src/action_envelope.c \

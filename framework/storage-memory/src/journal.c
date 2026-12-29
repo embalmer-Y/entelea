@@ -1,0 +1,165 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include <entelea/journal.h>
+
+#include <string.h>
+
+#define SEAL_SIZE 32
+
+/* 存储回调必须同步给出结论，不能把 PENDING 误认为已经提交。 */
+static entelea_result_t status(entelea_result_t code)
+{
+	if (code > 0 || !entelea_result_is_valid(code))
+		return ENTELEA_E_IO;
+	return code;
+}
+
+entelea_result_t entelea_journal_count(const struct entelea_journal *j,
+				       size_t *out)
+{
+	size_t count[2] = { SIZE_MAX, SIZE_MAX };
+	entelea_result_t result;
+	unsigned int i;
+
+	if (!j || !out || !j->capacity)
+		return ENTELEA_E_INVALID;
+	if (!j->head || !j->read || !j->stage || !j->commit || !j->sha256)
+		return ENTELEA_E_UNAVAILABLE;
+	for (i = 0; i < 2; i++) {
+		result = status(j->head(j->context, i, &count[i]));
+		if (result != ENTELEA_OK)
+			return result;
+		if (count[i] > j->capacity)
+			return ENTELEA_E_CORRUPT;
+	}
+	if (count[0] != count[1])
+		return ENTELEA_E_CONFLICT;
+	*out = count[0];
+	return ENTELEA_OK;
+}
+
+/* 暂存核对也走同一路径，但调用者必须先确认序号和提交边界。 */
+static entelea_result_t
+read_pair(const struct entelea_journal *j, size_t index,
+	  struct entelea_journal_record *out)
+{
+	struct entelea_journal_record first = { 0 };
+	uint8_t data[ENTELEA_JOURNAL_BYTES + SEAL_SIZE], digest[SEAL_SIZE];
+	entelea_result_t result;
+	unsigned int i;
+	size_t size;
+
+	for (i = 0; i < 2; i++) {
+		size = 0;
+		result = status(j->read(j->context, i, index, data,
+					sizeof(data), &size));
+		if (result != ENTELEA_OK)
+			return result;
+		if (size <= SEAL_SIZE || size > sizeof(data))
+			return ENTELEA_E_CORRUPT;
+		size -= SEAL_SIZE;
+		result = status(j->sha256(data, size, digest));
+		if (result != ENTELEA_OK)
+			return result;
+		if (memcmp(digest, data + size, SEAL_SIZE))
+			return ENTELEA_E_CORRUPT;
+		if (!i) {
+			first.size = size;
+			memcpy(first.data, data, size);
+		} else if (first.size != size ||
+			   memcmp(first.data, data, size)) {
+			return ENTELEA_E_CONFLICT;
+		}
+	}
+	*out = first;
+	return ENTELEA_OK;
+}
+
+entelea_result_t
+entelea_journal_read(const struct entelea_journal *j, size_t index,
+		      struct entelea_journal_record *out)
+{
+	entelea_result_t result;
+	size_t count;
+
+	if (!out)
+		return ENTELEA_E_INVALID;
+	result = entelea_journal_count(j, &count);
+	if (result != ENTELEA_OK)
+		return result;
+	if (index >= count)
+		return ENTELEA_E_RANGE;
+	return read_pair(j, index, out);
+}
+
+static entelea_result_t
+stage_pair(const struct entelea_journal *j, size_t index,
+	   const struct entelea_journal_record *record, size_t offset)
+{
+	uint8_t tail[ENTELEA_JOURNAL_BYTES + SEAL_SIZE];
+	size_t length = record->size - offset;
+	entelea_result_t result;
+	unsigned int i;
+
+	/* 校验值覆盖两段。即使写完回执，审计写满仍不能推进提交点。 */
+	memcpy(tail, record->data + offset, length);
+	result = status(j->sha256(record->data, record->size, tail + length));
+	if (result != ENTELEA_OK)
+		return result;
+	for (i = 0; i < 2; i++) {
+		result = status(j->stage(j->context, i, index, 0,
+					 record->data, offset));
+		if (result != ENTELEA_OK)
+			return result;
+		result = status(j->stage(j->context, i, index, offset,
+					 tail, length + SEAL_SIZE));
+		if (result != ENTELEA_OK)
+			return result;
+	}
+	return ENTELEA_OK;
+}
+
+entelea_result_t
+entelea_journal_append(const struct entelea_journal *j, size_t index,
+			const struct entelea_journal_record *record,
+			size_t critical_offset, bool *uncertain)
+{
+	struct entelea_journal_record staged;
+	entelea_result_t result;
+	size_t count;
+
+	if (!uncertain)
+		return ENTELEA_E_INVALID;
+	*uncertain = false;
+	if (!record || record->size > ENTELEA_JOURNAL_BYTES ||
+	    !critical_offset || critical_offset >= record->size)
+		return ENTELEA_E_INVALID;
+	result = entelea_journal_count(j, &count);
+	if (result != ENTELEA_OK)
+		return result;
+	if (index != count)
+		return ENTELEA_E_CONFLICT;
+	if (count == j->capacity)
+		return ENTELEA_E_NOMEM;
+	result = stage_pair(j, index, record, critical_offset);
+	if (result != ENTELEA_OK)
+		return result;
+	result = read_pair(j, index, &staged);
+	if (result != ENTELEA_OK)
+		return result;
+	if (staged.size != record->size ||
+	    memcmp(staged.data, record->data, staged.size))
+		return ENTELEA_E_CORRUPT;
+
+	/* 从此刻起，调用失败也可能已经发布。保留不确定性直至恢复。 */
+	*uncertain = true;
+	result = status(j->commit(j->context, index));
+	if (result != ENTELEA_OK)
+		return result;
+	result = entelea_journal_count(j, &count);
+	if (result != ENTELEA_OK)
+		return result;
+	if (count != index + 1)
+		return ENTELEA_E_IO;
+	*uncertain = false;
+	return ENTELEA_OK;
+}

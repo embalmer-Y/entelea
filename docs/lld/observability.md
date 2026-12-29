@@ -74,6 +74,17 @@
 | 序号、校验或副本异常 | 区分空、异源、部分写入和损坏。可读部分连同错误返回，保护无关记录；恢复依据冲突时受限，不选宽松副本 |
 | 导出被取消或中断 | 停止未发部分，只认可核实的结果。已发内容不能收回，可能外发但未确认时按原回执合同对账 |
 
+[最小宿主](../integration/task-lifecycle.md#host-task-diagnostics)保留任务控制信息和执行端报告中的
+累计次数，另将普通事件写入容量为 8 的队列。停止和回收直接核对任务状态与释放证明。
+即使丢弃了执行事件，仍可从本轮计数检查已核实的执行总量，不能根据缺失事件
+断言某个任务未执行。该记录只供本地串行核对，不提供持久审计或物理效果证明。
+
+[只读调用的关键受理事件](../../framework/observability/include/entelea/admission_audit.h)
+固定为 97 字节，与[同一序号的回执和预留](../integration/broker-admission.md#record)
+一同提交。记录主体、逻辑来源、时点和调用摘要，事件不含原始触觉数据。
+关键事件写满或写入失败时，Broker 拒绝确认受理并保留故障计数。
+恢复时按受理记录重新编码核对，不能以普通队列中的事件补齐缺口。
+
 ## 访问与删除
 
 查询、导出和保留按主体、用途、数据域和范围控制。默认给摘要或受控引用。
@@ -99,8 +110,10 @@
 
 | 范围 | 状态 |
 | --- | --- |
-| [最小宿主的诊断记录绑定](../integration/task-lifecycle.md#host-diagnostics) | 第 32 批已获所有者批准。[UCRT64 单元测试](../../tests/unit/host/host_diagnostics.c)通过。仅验证记录借用、计数保留和复用，尚未接入事件采集或计数更新 |
-| [宿主启动与退出中的诊断记录](../integration/task-lifecycle.md#host-lifecycle) | 第 34 批已获所有者批准。[UCRT64 集成测试](../testing/minimal-host.md#startup-cases)已验证争用隔离、启动回退、解除受阻时保留记录和重启清零。尚未采集任务事件 |
+| [最小宿主的诊断记录绑定](../integration/task-lifecycle.md#host-diagnostics) | 第 32 批已获所有者批准。[UCRT64 单元测试](../../tests/unit/host/host_diagnostics.c)通过。该批仅验证记录借用、计数保留和复用 |
+| [宿主启动与退出中的诊断记录](../integration/task-lifecycle.md#host-lifecycle) | 第 34 批已获所有者批准。[UCRT64 集成测试](../testing/minimal-host.md#startup-cases)已验证争用隔离、启动回退、解除受阻时保留记录和重启清零 |
+| [宿主任务诊断](../integration/task-lifecycle.md#host-task-diagnostics) | 第 37 批已获所有者批准。[UCRT64 离线回放](../testing/minimal-host.md#diagnostic-cases)已核对执行端证据、三项独立计数、丢失条数和满载下的停止与回收。单元测试已验证计数饱和和队列复用 |
+| [关键受理事件](../integration/broker-admission.md#acceptance) | 第 40 批已获所有者批准。UCRT64 已核对事件字节、普通队列满载、关键事件写满与损坏。未实现完整审计服务 |
 | 分路观测、回执归属、模型关联与评估分账 | 原设计已获所有者批准；未实现 |
 | 操作选择、信息价值与受管执行证据 | 本版设计已获所有者批准；未实现、未实测 |
 | 持续操作与工作单的证据关联 | 本轮修订待所有者评审，未实现、未测 |

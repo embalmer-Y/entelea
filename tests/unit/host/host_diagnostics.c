@@ -146,6 +146,121 @@ static bool check_startup_cleanup(void)
 	       !timer.source.read && !timer.source.context;
 }
 
+/* 从队首取走一部分，再从数组开头补写，检查回绕顺序和丢新策略。 */
+static bool check_queue(void)
+{
+	struct entelea_host_diagnostics binding = { 0 };
+	struct entelea_host_diagnostic_record record = { 0 };
+	struct entelea_host_event event = {
+		.kind = ENTELEA_HOST_QUEUED,
+		.id = { 7, 1 },
+		.occupied = true,
+		.result = ENTELEA_PENDING,
+	};
+	struct entelea_host_event out = { .id = { 4, UINT64_MAX } };
+	unsigned int i;
+
+	if (entelea_host_diagnostics_bind(&binding, &record) != ENTELEA_OK)
+		return false;
+	if (entelea_host_diagnostics_pop(NULL, &out) != ENTELEA_E_INVALID ||
+	    entelea_host_diagnostics_pop(&record, &out) !=
+		    ENTELEA_E_UNAVAILABLE ||
+	    out.id.sequence != UINT64_MAX || out.id.generation != 4)
+		return false;
+
+	event.kind = (enum entelea_host_event_kind)UINT8_MAX;
+	entelea_host_diagnostics_note(&binding, event);
+	if (record.count || !counts_zero(&record))
+		return false;
+	event.kind = ENTELEA_HOST_QUEUED;
+	for (i = 1; i <= 8; i++) {
+		event.id.sequence = i;
+		entelea_host_diagnostics_note(&binding, event);
+	}
+	if (entelea_host_diagnostics_pop(&record, NULL) != ENTELEA_E_INVALID ||
+	    record.count != 8 || record.dropped)
+		return false;
+	for (i = 1; i <= 3; i++) {
+		if (entelea_host_diagnostics_pop(&record, &out) != ENTELEA_OK ||
+		    out.id.sequence != i)
+			return false;
+	}
+	for (i = 9; i <= 13; i++) {
+		event.id.sequence = i;
+		entelea_host_diagnostics_note(&binding, event);
+	}
+	if (entelea_host_diagnostics_unbind(&binding) != ENTELEA_OK ||
+	    record.count != 8 || record.dropped != 2)
+		return false;
+
+	/* 解绑不清空。最后两项未能入队，剩下的八项仍按原顺序可取。 */
+	for (i = 4; i <= 11; i++) {
+		if (entelea_host_diagnostics_pop(&record, &out) != ENTELEA_OK ||
+		    out.id.sequence != i || out.id.generation != 7)
+			return false;
+	}
+	return !record.count && !record.handoffs && !record.executions &&
+	       !record.reclaims && record.dropped == 2 &&
+	       entelea_host_diagnostics_pop(&record, &out) ==
+		       ENTELEA_E_UNAVAILABLE && out.id.sequence == 11;
+}
+
+/* 每种计数各自到达上限。丢失项本身不产生诊断，避免满队列递归。 */
+static bool check_limits(void)
+{
+	struct entelea_host_diagnostics binding = { 0 };
+	struct entelea_host_diagnostic_record record = { 0 };
+	struct entelea_host_event event = { .id = { 1, 1 } };
+	const enum entelea_host_event_kind kinds[] = {
+		ENTELEA_HOST_HANDOFF, ENTELEA_HOST_EXECUTED,
+		ENTELEA_HOST_RECLAIMED, ENTELEA_HOST_QUEUED,
+	};
+	uint64_t *counters[] = {
+		&record.handoffs, &record.executions,
+		&record.reclaims, &record.dropped,
+	};
+	size_t i, j;
+
+	for (i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
+		if (entelea_host_diagnostics_bind(&binding, &record) !=
+			    ENTELEA_OK ||
+		    record.overflow || record.count || !counts_zero(&record))
+			return false;
+		event.kind = kinds[i];
+		if (event.kind == ENTELEA_HOST_QUEUED) {
+			for (j = 0; j < ENTELEA_HOST_EVENT_CAPACITY; j++)
+				entelea_host_diagnostics_note(&binding, event);
+		}
+		*counters[i] = UINT64_MAX - 1;
+		entelea_host_diagnostics_note(&binding, event);
+		if (*counters[i] != UINT64_MAX || record.overflow)
+			return false;
+		entelea_host_diagnostics_note(&binding, event);
+		if (*counters[i] != UINT64_MAX || !record.overflow)
+			return false;
+
+		/* 一项饱和不能冻结其余统计。丢失数饱和时队列仍是满的。 */
+		if (event.kind == ENTELEA_HOST_RECLAIMED) {
+			event.kind = ENTELEA_HOST_HANDOFF;
+			entelea_host_diagnostics_note(&binding, event);
+			if (record.handoffs != 1)
+				return false;
+		} else {
+			event.kind = ENTELEA_HOST_RECLAIMED;
+			entelea_host_diagnostics_note(&binding, event);
+			if (record.reclaims != 1)
+				return false;
+		}
+		if (entelea_host_diagnostics_unbind(&binding) != ENTELEA_OK ||
+		    *counters[i] != UINT64_MAX || !record.overflow)
+			return false;
+	}
+	if (entelea_host_diagnostics_bind(&binding, &record) != ENTELEA_OK)
+		return false;
+	return !record.count && !record.overflow && counts_zero(&record) &&
+	       entelea_host_diagnostics_unbind(&binding) == ENTELEA_OK;
+}
+
 int main(void)
 {
 	if (!check_arguments()) {
@@ -158,6 +273,10 @@ int main(void)
 	}
 	if (!check_startup_cleanup()) {
 		fprintf(stderr, "host diagnostics startup cleanup\n");
+		return 1;
+	}
+	if (!check_queue() || !check_limits()) {
+		fprintf(stderr, "host diagnostic queue or counter limits\n");
 		return 1;
 	}
 	return 0;

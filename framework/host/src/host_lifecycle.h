@@ -34,7 +34,7 @@ struct entelea_host_executor {
  * @executor: 执行端的回调及上下文。成功接入后宿主保存这份描述，
  *            关闭时调用原执行端，不能通过改写配置切换解除对象。
  * @tasks: 同一执行端的任务接口。只验证启动与退出时可以留空。
- *         提交任务前必须同时具备交接和查询能力。
+ *         提交任务前必须同时具备交接、查询和按标识停止的能力。
  *
  * 配置和来源描述只在启动期间借用，调用过程中须保持稳定。时钟和
  * 执行端的上下文、诊断记录由调用方持有，直到相应绑定解除。
@@ -92,7 +92,7 @@ struct entelea_host {
 
 /**
  * entelea_host_callback_result() - 核对执行端同步回调的返回码
- * @result: 接入、解除、交接或查询回调返回的调用结果。
+ * @result: 接入、解除、交接、查询或停止回调返回的调用结果。
  *
  * Return: 成功和已定义的负值原样返回。未知值和 ENTELEA_PENDING
  * 返回 ENTELEA_E_STATE。等待中的任务用报告的结果字段表达。
@@ -126,11 +126,14 @@ entelea_result_t entelea_host_start(struct entelea_host *host,
  * entelea_host_close() - 尝试关闭宿主一次，不等待资源释放
  * @host: 已停止、就绪或正在清理的宿主。重复关闭已停止的实例安全。
  *
- * 先离开就绪状态。执行端解除未确认时，保留它以及槽、诊断和时钟。
+ * 先离开就绪状态。可能仍在执行时按原标识请求停止，继续由调用方
+ * 推进、查询和处理结果。关闭本身不替调用方取消、确认或放弃结果。
+ * 执行端解除未确认时，保留它以及槽、诊断和时钟。
  * 解除成功后即使槽清理受阻，重试也不会重复解除执行端。
  *
  * Return: 清理完成返回 ENTELEA_OK。空指针返回 ENTELEA_E_INVALID，
- * 槽被占用返回 ENTELEA_E_BUSY。启动中、状态未知或回调结果不符合
+ * 槽被占用返回 ENTELEA_E_BUSY，停止失败优先返回该错误，均留在
+ * 关闭中并保留全部依赖。启动中、状态未知或回调结果不符合
  * 约定返回 ENTELEA_E_STATE。其余解除及清理错误原样返回。
  */
 entelea_result_t entelea_host_close(struct entelea_host *host);

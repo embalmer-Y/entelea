@@ -1,0 +1,151 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "call_encode.h"
+
+#include <string.h>
+
+/* 固定字段最多 40 个整数，各占至多 9 字节。所有头、键和布尔值
+ * 合计少于 64 字节。另有三个摘要和一份参数，无可变长度输入。
+ */
+_Static_assert(40 * 9 + 64 + 3 * 32 + 16 <= ENTELEA_CALL_MAX_BYTES,
+	       "call encoding must fit the owned buffer");
+
+static void put(struct entelea_call_bytes *out, uint8_t value)
+{
+	out->data[out->size++] = value;
+}
+
+static void put_uint(struct entelea_call_bytes *out, uint64_t value)
+{
+	unsigned int width;
+
+	if (value < 24) {
+		put(out, (uint8_t)value);
+		return;
+	}
+	if (value <= UINT8_MAX) {
+		put(out, 0x18);
+		width = 1;
+	} else if (value <= UINT16_MAX) {
+		put(out, 0x19);
+		width = 2;
+	} else if (value <= UINT32_MAX) {
+		put(out, 0x1a);
+		width = 4;
+	} else {
+		put(out, 0x1b);
+		width = 8;
+	}
+	while (width)
+		put(out, (uint8_t)(value >> (8 * --width)));
+}
+
+static void put_bytes(struct entelea_call_bytes *out, const uint8_t *data,
+		      size_t size)
+{
+	if (size == 16) {
+		put(out, 0x50);
+	} else {
+		put(out, 0x58);
+		put(out, 32);
+	}
+	memcpy(out->data + out->size, data, size);
+	out->size += size;
+}
+
+static void put_request(struct entelea_call_bytes *out,
+			const struct entelea_action_request *request)
+{
+	put(out, 0xa4);
+	put(out, 1);
+	put_uint(out, request->request_id);
+	put(out, 3);
+	put_uint(out, request->target_kind);
+	put(out, 4);
+	put(out, 0xa2);
+	put(out, 1);
+	put_uint(out, request->deadline.clock_id);
+	put(out, 2);
+	put_uint(out, request->deadline.ticks);
+	put(out, 5);
+	put(out, request->idempotent ? 0xf5 : 0xf4);
+}
+
+static void put_target(struct entelea_call_bytes *out,
+		       const struct entelea_call_target *t)
+{
+	put(out, 0x89);
+	put_uint(out, t->device);
+	put_uint(out, t->app);
+	put_uint(out, t->manager);
+	put_uint(out, t->slot);
+	put_uint(out, t->generation);
+	put_uint(out, t->operation);
+	put_uint(out, t->version);
+	put_uint(out, t->input);
+	put_uint(out, t->output);
+}
+
+/* 重建确定性字节，不比较结构体填充，也不保存传入对象的地址。 */
+void entelea_call_encode(const struct entelea_action_envelope *e,
+			 struct entelea_call_bytes *out)
+{
+	size_t i;
+
+	out->size = 0;
+	put(out, 0xb0);
+	put(out, 1);
+	put(out, 1);
+	put(out, 2);
+	put_request(out, &e->request);
+	put(out, 3);
+	put(out, 0x82);
+	put_uint(out, e->parent_goal);
+	put_uint(out, e->origin);
+	put(out, 4);
+	put(out, 0x82);
+	put_uint(out, e->profile);
+	put_uint(out, e->profile_epoch);
+	put(out, 5);
+	put(out, 0x83);
+	put_uint(out, e->requester);
+	put_uint(out, e->key_id);
+	put_bytes(out, e->auth_digest, 32);
+	put(out, 6);
+	put_target(out, &e->target);
+	put(out, 7);
+	put_bytes(out, e->scope_digest, 32);
+	put(out, 8);
+	put_bytes(out, e->arguments, 16);
+	put(out, 9);
+	put_bytes(out, e->arguments_digest, 32);
+	put(out, 10);
+	put(out, 0x82);
+	for (i = 0; i < ENTELEA_CALL_RESOURCES; i++) {
+		const struct entelea_resource_request *item = &e->resources[i];
+
+		put(out, 0x84);
+		put_uint(out, item->resource);
+		put_uint(out, item->access);
+		put_uint(out, item->constraint);
+		put_uint(out, item->revision);
+	}
+	put(out, 11);
+	put(out, 0x82);
+	put_uint(out, e->budget.cpu_us);
+	put_uint(out, e->budget.memory_bytes);
+	put(out, 12);
+	put(out, 0x82);
+	put_uint(out, e->risk);
+	put_uint(out, e->effect);
+	put(out, 13);
+	put_uint(out, e->idempotency_key);
+	put(out, 14);
+	put(out, 0x83);
+	put_uint(out, e->approval);
+	put_uint(out, e->permit);
+	put_uint(out, e->work_permit);
+	put(out, 15);
+	put_uint(out, e->observation);
+	put(out, 16);
+	put_uint(out, e->cancel_policy);
+}

@@ -191,4 +191,165 @@ entelea_action_envelope_read_request(const struct entelea_action_field *fields,
 				     size_t count,
 				     struct entelea_action_request *out);
 
+/* 完整只读调用使用独立入口。M1 的双字段片段不能作为受理依据。 */
+#define ENTELEA_CALL_MAX_BYTES 640
+#define ENTELEA_CALL_RESOURCES 2
+
+enum {
+	ENTELEA_RESOURCE_WINDOW = 1,	/* 读取既有触觉窗口 */
+	ENTELEA_RESOURCE_COMPUTE = 2,	/* 使用本机计算额度 */
+	ENTELEA_ACCESS_READ = 1,
+	ENTELEA_ACCESS_USE = 2,
+	ENTELEA_GOAL_OWNER = 1,		/* 所有者提出，仍须判权 */
+	ENTELEA_GOAL_SELF = 2,		/* 本机提出，不由此提升权限 */
+	ENTELEA_RISK_READ_ONLY = 1,
+	ENTELEA_EFFECT_READ_ONLY = 1,
+	ENTELEA_CANCEL_SINGLE_CALL = 1,	/* 只取消调用，不停用实例 */
+};
+
+/**
+ * struct entelea_call_target - 一次只读调用选定的目标
+ * @device: 执行设备，不能用网络对端替代。
+ * @app: 提供者编号，不是包版本。
+ * @manager: 实例管理服务的启动代次。
+ * @slot: 管理服务内的实例槽，不是包的部署槽。
+ * @generation: 实例代际。三项引用必须完整，禁止重新发现后换绑。
+ * @operation: 该 App 内的操作号。
+ * @version: 操作接口版本，独立于外层消息版本。
+ * @input: 经核实的窗口输入定义，含触点顺序与时间要求。
+ * @output: 经核实的输出含义，信号质量不能替代滑动迹象。
+ */
+struct entelea_call_target {
+	uint64_t device;
+	uint64_t app;
+	uint64_t manager;
+	uint64_t slot;
+	uint64_t generation;
+	uint64_t operation;
+	uint32_t version;
+	uint64_t input;
+	uint64_t output;
+};
+
+/**
+ * struct entelea_resource_request - 同一项资源的完整约束
+ * @resource: 本批依次为窗口和计算资源，不能合并或重复。
+ * @access: 窗口只读，计算只允许使用。不能拼接两条授权。
+ * @constraint: 分别绑定窗口号和 CPU 微秒数，不按位解释。
+ * @revision: 期望的资源定义版本。版本变化必须重新申请。
+ */
+struct entelea_resource_request {
+	uint64_t resource;
+	uint64_t access;
+	uint64_t constraint;
+	uint64_t revision;
+};
+
+/**
+ * struct entelea_call_budget - 同时预留的两个维度，均为正数
+ * @cpu_us: 单次调用的 CPU 时间上限，单位为微秒。
+ * @memory_bytes: 工作内存上限，单位为字节。
+ */
+struct entelea_call_budget {
+	uint64_t cpu_us;
+	uint64_t memory_bytes;
+};
+
+/**
+ * struct entelea_action_envelope - 完整的本机单次只读调用
+ * @request: M1 已定义的四个请求字段。版本仅在字节边界核对。
+ * @parent_goal: 非零父目标引用，不能代替调用者身份。
+ * @origin: 目标来源，不授予权限或调度优先级。
+ * @profile: 已选的执行配置，须与宿主当前配置相同。
+ * @profile_epoch: 配置代次，切换后原有许可不可复用。
+ * @requester: 待核实的主体声明，不能用来选择私有通道。
+ * @key_id: 声明的凭据标识，独立于凭据版本。
+ * @auth_digest: 可信认证上下文的 SHA-256 声明，逐字节核对。
+ * @target: 选定的唯一操作和具体实例。
+ * @scope_digest: 授权范围规范字节的 SHA-256，不是权限票据。
+ * @arguments: 两个非零大端 64 位引用，依次为对象和触觉窗口。
+ * @arguments_digest: 仅对上述 16 个原始参数字节计算的 SHA-256。
+ * @resources: 按资源编号严格递增的两项申请。
+ * @budget: 单次额度，判权后仍要检查并发可用量。
+ * @risk: 声明的风险类型，由可信操作合同复核。
+ * @effect: 只读操作的预期影响类别，独立于回执中的实际效果。
+ * @idempotency_key: 设备内非零的去重键，不能跨请求换绑。
+ * @approval: 独立审批记录引用，不能只凭引用放行。
+ * @permit: 只读操作许可引用，须与审批和完整请求同时匹配。
+ * @work_permit: 本操作没有制造工作单，必须显式为零。
+ * @observation: 无物理回读窗口，必须显式为零。
+ * @cancel_policy: 只允许取消这一次调用，不授予管理权限。
+ */
+struct entelea_action_envelope {
+	struct entelea_action_request request;
+	uint64_t parent_goal;
+	uint64_t origin;
+	uint64_t profile;
+	uint64_t profile_epoch;
+	uint64_t requester;
+	uint64_t key_id;
+	uint8_t auth_digest[32];
+	struct entelea_call_target target;
+	uint8_t scope_digest[32];
+	uint8_t arguments[16];
+	uint8_t arguments_digest[32];
+	struct entelea_resource_request resources[ENTELEA_CALL_RESOURCES];
+	struct entelea_call_budget budget;
+	uint64_t risk;
+	uint64_t effect;
+	uint64_t idempotency_key;
+	uint64_t approval;
+	uint64_t permit;
+	uint64_t work_permit;
+	uint64_t observation;
+	uint64_t cancel_policy;
+};
+
+/**
+ * struct entelea_call_requirements - 宿主从可信只读操作合同取得
+ * @target: 已核验的操作与语义，不从请求反填。
+ * @object_id: 允许分析的对象，必须与窗口归属一致。
+ * @window_id: 由宿主验证属于该对象的只读窗口。
+ * @window_revision: 当前触觉窗口的版本。
+ * @compute_revision: 当前计算资源约束的版本。
+ * @sha256: 可信平台同步计算完整摘要，失败不使用其输出。
+ */
+struct entelea_call_requirements {
+	struct entelea_call_target target;
+	uint64_t object_id;
+	uint64_t window_id;
+	uint64_t window_revision;
+	uint64_t compute_revision;
+	entelea_result_t (*sha256)(const uint8_t *data, size_t size,
+				   uint8_t out[32]);
+};
+
+/**
+ * entelea_action_envelope_decode() - 严格解码一份完整调用
+ * @data: 只读确定性 CBOR 字节，仅调用内借用。
+ * @size: 整份消息字节数，最多 ENTELEA_CALL_MAX_BYTES。
+ * @out: 独立存储，成功写入值副本，失败保持不变。
+ *
+ * Return: 成功为 ENTELEA_OK，格式错误为 ENTELEA_E_INVALID，
+ * 超限为 ENTELEA_E_RANGE，未知消息版本为 ENTELEA_E_UNSUPPORTED。
+ */
+entelea_result_t
+entelea_action_envelope_decode(const uint8_t *data, size_t size,
+			       struct entelea_action_envelope *out);
+
+/**
+ * entelea_action_envelope_validate() - 复核目标、实际参数及必需资源
+ * @envelope: 已解码对象，调用期间只读。
+ * @requirements: 当前可信要求及摘要服务，串行只读借用。
+ *
+ * Return: 匹配为 ENTELEA_OK，非法组合为 ENTELEA_E_INVALID，
+ * 未支持的操作或版本为 ENTELEA_E_UNSUPPORTED，旧代次为
+ * ENTELEA_E_STALE，摘要不符为 ENTELEA_E_INVALID_SIG，越范围为
+ * ENTELEA_E_PERM。成功也不代表已授权或受理。
+ */
+entelea_result_t
+entelea_action_envelope_validate(
+	const struct entelea_action_envelope *envelope,
+	const struct entelea_call_requirements *requirements);
+
 #endif /* ENTELEA_ACTION_ENVELOPE_H */

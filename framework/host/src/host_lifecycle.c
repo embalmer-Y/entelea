@@ -92,8 +92,10 @@ entelea_result_t entelea_host_close(struct entelea_host *host)
 
 	/* 先关闭入口。任务仍占槽时，后续清理还需要原执行端的证据。 */
 	host->state = ENTELEA_HOST_CLOSING;
-	if (host->slot.state == ENTELEA_TASK_SLOT_OCCUPIED)
-		return ENTELEA_E_BUSY;
+	if (host->slot.state == ENTELEA_TASK_SLOT_OCCUPIED) {
+		result = entelea_host_request_stop(host);
+		return result == ENTELEA_OK ? ENTELEA_E_BUSY : result;
+	}
 	if (host->slot.state != ENTELEA_TASK_SLOT_EMPTY)
 		return ENTELEA_E_STATE;
 

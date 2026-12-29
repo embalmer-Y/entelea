@@ -36,9 +36,11 @@ SDK、交叉编译器、sysroot 和完整的厂商工具链安装在仓库外。
 [宿主时钟绑定与解绑](integration/task-lifecycle.md#host-clock)、
 [宿主诊断记录的借用与归还](integration/task-lifecycle.md#host-diagnostics)、
 [任务槽的准备与清理](integration/task-lifecycle.md#task-slot)、
-[宿主启动、退出与重启](integration/task-lifecycle.md#host-lifecycle)、动作请求、
-[单项截止时间判断](lld/action-broker.md#request-deadline)、
-[单槽任务交接与回收](integration/task-lifecycle.md#host-task)、封装中的逻辑字段读取、
+动作请求、[单项截止时间判断](lld/action-broker.md#request-deadline)、
+[宿主启动、退出与重启](integration/task-lifecycle.md#host-lifecycle)、
+[单槽任务交接与回收](integration/task-lifecycle.md#host-task)（含[超时、取消与关闭](testing/minimal-host.md#stop-cases)
+以及[诊断与离线回放](testing/minimal-host.md#diagnostic-cases)）、
+封装中的逻辑字段读取、
 字节前缀与请求号读取、执行入口读取、截止时间读取、幂等声明读取、
 版本与请求片段解码、回执单字段校验、回执组合与完整对象校验、
 初始回执构造，共二十组合同测试、三组宿主单元测试和两组宿主集成测试。
@@ -55,12 +57,14 @@ SDK、交叉编译器、sysroot 和完整的厂商工具链安装在仓库外。
 [长度与写入测试](../tests/contract/host/task_buffer_write.c)链接由
 [宿主缓冲区实现](../framework/host/src/task_buffer.c)单独编译的 `task_buffer.o`。
 
-[宿主时钟](../framework/host/src/host_clock.c)、[诊断绑定](../framework/host/src/host_diagnostics.c)、
+[宿主时钟](../framework/host/src/host_clock.c)、[诊断记录](../framework/host/src/host_diagnostics.c)、
 [任务槽](../framework/host/src/task_slot.c)、[生命周期](../framework/host/src/host_lifecycle.c)
 和[任务管理](../framework/host/src/host_task.c)各自单独编译。私有头文件与实现放在
 同一目录，仅宿主单元和集成测试通过 `-iquote framework/host/src` 引入该目录。
+诊断和任务管理共用私有的[任务标识](../framework/host/src/task_id.h)。
 生命周期和任务管理使用宿主的公开输入输出类型。任务管理另用 Broker 的公开
-期限接口。执行端替身只编入集成测试程序。运行脚本后，可在构建目录分别运行
+期限接口。关闭时要请求停止原任务，因此两组集成测试链接同一套宿主实现。
+执行端替身只编入集成测试程序。运行脚本后，可在构建目录分别运行
 `test-host-lifecycle.exe` 和 `test-host-task.exe`。
 
 | 宿主测试 | 链接的目标文件 |
@@ -68,11 +72,10 @@ SDK、交叉编译器、sysroot 和完整的厂商工具链安装在仓库外。
 | [时钟](../tests/unit/host/host_clock.c) | `time.o`、`host_clock.o` |
 | [诊断](../tests/unit/host/host_diagnostics.c) | `time.o`、`host_clock.o`、`host_diagnostics.o` |
 | [任务槽](../tests/unit/host/task_slot.c) | `time.o`、`host_clock.o`、`host_diagnostics.o`、`task_slot.o` |
-| [生命周期集成](../tests/integration/minimal-host/lifecycle.c) | `time.o`、`host_clock.o`、`host_diagnostics.o`、`task_slot.o`、`host_lifecycle.o` |
-| [单槽任务集成](../tests/integration/minimal-host/task.c) | 生命周期集成的五份目标文件，加上 `task_buffer.o`、`action_request.o`、`host_task.o` |
+| [生命周期集成](../tests/integration/minimal-host/lifecycle.c)与[单槽任务集成](../tests/integration/minimal-host/task.c) | `time.o`、`host_clock.o`、`host_diagnostics.o`、`task_slot.o`、`host_lifecycle.o`、`task_buffer.o`、`action_request.o`、`host_task.o` |
 
 [Action Broker](lld/action-broker.md#broker-linkage) 的三份实现各编译一次。
-单项截止时间判断测试和任务集成测试共用 `action_request.o` 与 Common 的 `time.o`。
+单项截止时间判断测试和两组宿主集成测试共用 `action_request.o` 与 Common 的 `time.o`。
 六组封装测试只链接 `action_envelope.o`。回执组合与更新、初始回执构造
 这两组测试只链接 `action_receipt.o`。动作请求校验和回执单字段取值测试
 只需头文件。生产代码的编译均不引入 `tests/support/`。
@@ -87,6 +90,23 @@ SDK、交叉编译器、sysroot 和完整的厂商工具链安装在仓库外。
 副本上核对写入结果，并在每次合法迁移后再次提交同一候选回执。
 脚本使用当前 MSYS2 安装的 `/ucrt64/bin/gcc`，要求 GCC 16.2.0 和
 `x86_64-w64-mingw32` 目标。测试程序写入 `build/windows-x86_64/ucrt64/`。
+
+在同一终端运行 [`bash build-support/test-app-discovery-ucrt64.sh`](../build-support/test-app-discovery-ucrt64.sh)
+验证[可信主体与只读实例](integration/app-discovery.md#acceptance)。该入口独立编译
+Common 时间、[身份](../framework/safety-identity/src/identity.c)、
+[交付资格](../framework/update-delivery/src/delivery.c)和[只读查找](../framework/app-manager/src/app_discovery.c)。
+前两个领域模块各自只依赖 Common。App Manager 使用它们的公开接口和 Broker 的入口常量。
+只有测试源码引入 `tests/support/`。两个单元测试和一个集成测试的产物写在
+`build/windows-x86_64/ucrt64/app-discovery/`，无需预先运行其他构建脚本。
+
+运行 [`bash build-support/test-broker-admission-ucrt64.sh`](../build-support/test-broker-admission-ucrt64.sh)
+独立验证[完整调用、受理和恢复](integration/broker-admission.md#acceptance)。合同测试、
+账本与关键审计单元测试、双线程集成测试写入 `build/windows-x86_64/ucrt64/broker-admission/`。
+[故障介质](../tests/support/admission_store.c)只供测试。生产模块通过回调使用摘要服务。
+[UCRT64 测试适配器](../tests/support/sha256_ucrt64.c)用 `-lbcrypt` 连接本机
+Microsoft Windows 自带的 CNG，实测 `System32/bcrypt.dll` 文件版本 `10.0.26100.9949`。
+该系统组件随 Windows 许可使用，项目不分发其二进制文件。头文件和导入库来自下表的
+MinGW-w64。无需下载额外依赖。
 
 本次使用本机已有的工具。下表按 MSYS2 包元数据记录来源、版本和许可证。
 GCC、Binutils、MinGW-w64 的包名前缀均为 `mingw-w64-ucrt-x86_64-`。

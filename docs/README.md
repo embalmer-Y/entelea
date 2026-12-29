@@ -23,7 +23,7 @@ Entelea 的设计目标是让设备能根据自身需要作出选择，并从经
 | --- | --- | --- |
 | 高层设计（HLD） | [系统设计](hld.md) · [总架构图](hld.md#architecture) | 系统目标、五个平面的分工、设计取舍和验证路线 |
 | 模块低层设计（LLD） | [按职责查模块](lld/README.md) | 谁定义一项事实、允许哪些输入、失败时保留什么、如何验收 |
-| 跨模块集成设计 | [宿主任务的交接与回收](integration/task-lifecycle.md) | 一项工作如何跨越模块，结果和资源怎样分别交接 |
+| 跨模块集成设计 | [宿主任务的交接与回收](integration/task-lifecycle.md)、[可信主体与只读实例](integration/app-discovery.md)、[只读调用的准入与受理](integration/broker-admission.md) | 任务如何交接和回收，宿主如何查找实例，Broker 如何受理、去重和恢复 |
 | 参考资料 | [术语表](terminology.md) | 概念之间的区别、代码符号和原始合同入口 |
 
 页面类型说明内容的用途。判断某个功能能否使用，请从[总开发进度](hld.md#总开发进度)

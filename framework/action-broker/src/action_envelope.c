@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include <entelea/action_envelope.h>
+#include "request_body.h"
 
 /*
  * 公开合同见 <entelea/action_envelope.h>。字节读取和逻辑字段读取
@@ -79,22 +79,12 @@ entelea_action_envelope_read_prefix(const uint8_t *data, size_t size,
 	return ENTELEA_OK;
 }
 
-entelea_result_t
-entelea_action_envelope_read_request_id(const uint8_t *data, size_t size,
-					uint64_t *request_id,
-					size_t *next_offset)
+static entelea_result_t
+read_id_at(const uint8_t *data, size_t size, size_t offset,
+	   uint64_t *request_id, size_t *next_offset)
 {
-	entelea_result_t result;
-	size_t offset, width;
 	uint64_t id;
-
-	if (!request_id || !next_offset)
-		return ENTELEA_E_INVALID;
-
-	/* 遇到未知版本立即返回，不能按格式 1 解释后续的请求字段。 */
-	result = entelea_action_envelope_read_prefix(data, size, &offset);
-	if (result != ENTELEA_OK)
-		return result;
+	size_t width;
 
 	/*
 	 * A4 声明请求对象有四个字段。内层从头编号，首个 01 指请求号。
@@ -112,6 +102,25 @@ entelea_action_envelope_read_request_id(const uint8_t *data, size_t size,
 	*request_id = id;
 	*next_offset = offset + width;
 	return ENTELEA_OK;
+}
+
+entelea_result_t
+entelea_action_envelope_read_request_id(const uint8_t *data, size_t size,
+					uint64_t *request_id,
+					size_t *next_offset)
+{
+	entelea_result_t result;
+	size_t offset;
+
+	if (!request_id || !next_offset)
+		return ENTELEA_E_INVALID;
+
+	/* 遇到未知版本立即返回，不能按格式 1 解释后续的请求字段。 */
+	result = entelea_action_envelope_read_prefix(data, size, &offset);
+	if (result != ENTELEA_OK)
+		return result;
+
+	return read_id_at(data, size, offset, request_id, next_offset);
 }
 
 entelea_result_t
@@ -219,26 +228,20 @@ entelea_action_envelope_read_idempotent(const uint8_t *data, size_t size,
 }
 
 entelea_result_t
-entelea_action_envelope_decode_request(const uint8_t *data, size_t size,
-				       struct entelea_action_request *out)
+entelea_request_body_read(const uint8_t *data, size_t size, size_t *position,
+			  struct entelea_action_request *out)
 {
 	struct entelea_action_request request;
 	entelea_result_t result;
 	size_t offset;
 
-	if (!out)
+	if (!data || !position || !out || *position > size)
 		return ENTELEA_E_INVALID;
 
-	/*
-	 * 请求号读取会先核对版本前缀。未知版本也可能只有四字节前缀，
-	 * 不能提前套用格式 1 的长度范围，否则会误报为截断。
-	 */
-	result = entelea_action_envelope_read_request_id(data, size,
-							 &request.request_id,
-							 &offset);
+	result = read_id_at(data, size, *position, &request.request_id,
+			    &offset);
 	if (result != ENTELEA_OK)
 		return result;
-
 	/* 偏移始终相对同一片段。按请求内的编号顺序接续，不能跳过字段。 */
 	result = entelea_action_envelope_read_target_kind(data, size,
 							  &request.target_kind,
@@ -256,12 +259,30 @@ entelea_action_envelope_decode_request(const uint8_t *data, size_t size,
 	if (result != ENTELEA_OK)
 		return result;
 
-	/*
-	 * 单字段读取允许后面还有数据，整个片段必须恰好在布尔值后结束。
-	 * 最后与逻辑字段读取共用请求校验，通过后才一次写回所有字段。
-	 */
-	if (offset != size ||
-	    entelea_action_request_validate(&request) != ENTELEA_OK)
+	if (entelea_action_request_validate(&request) != ENTELEA_OK)
+		return ENTELEA_E_INVALID;
+
+	*out = request;
+	*position = offset;
+	return ENTELEA_OK;
+}
+
+entelea_result_t
+entelea_action_envelope_decode_request(const uint8_t *data, size_t size,
+				       struct entelea_action_request *out)
+{
+	struct entelea_action_request request;
+	entelea_result_t result;
+	size_t offset;
+
+	if (!out)
+		return ENTELEA_E_INVALID;
+
+	result = entelea_action_envelope_read_prefix(data, size, &offset);
+	if (result != ENTELEA_OK)
+		return result;
+	result = entelea_request_body_read(data, size, &offset, &request);
+	if (result != ENTELEA_OK || offset != size)
 		return ENTELEA_E_INVALID;
 
 	*out = request;

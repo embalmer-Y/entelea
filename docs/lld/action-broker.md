@@ -105,7 +105,8 @@ Broker 内部各使用一种请求和回执表示。按[命名规则](../coding-
 | --- | --- |
 | [`action_request.h`](../../framework/action-broker/include/entelea/action_request.h) | 请求表示及其校验只需头文件。[期限判断](#request-deadline)需链接 [`action_request.c`](../../framework/action-broker/src/action_request.c) 和 [Common 时间实现](common.md#time-linkage) |
 | [`action_receipt.h`](../../framework/action-broker/include/entelea/action_receipt.h) | 单独检查状态或效果编号只需头文件。组合校验、回执校验与初始化、迁移判断、更新检查及内存更新由 [`action_receipt.c`](../../framework/action-broker/src/action_receipt.c) 提供 |
-| [`action_envelope.h`](../../framework/action-broker/include/entelea/action_envelope.h) | 逻辑字段查找与读取、整数及各字段的字节读取、请求片段解码由 [`action_envelope.c`](../../framework/action-broker/src/action_envelope.c) 提供 |
+| [`action_envelope.h`](../../framework/action-broker/include/entelea/action_envelope.h) | 逻辑字段查找与读取、整数及各字段的字节读取、请求片段解码由 [`action_envelope.c`](../../framework/action-broker/src/action_envelope.c) 提供。完整只读调用另链接 [`action_call.c`](../../framework/action-broker/src/action_call.c) |
+| [`broker.h`](../../framework/action-broker/include/entelea/broker.h) | [准入、查询和恢复](../../framework/action-broker/src/broker.c)使用[规范编码](../../framework/action-broker/src/call_encode.c)和[受理记录](../../framework/action-broker/src/admission_record.c)，模块依赖与链接命令见[测试脚本](../../build-support/test-broker-admission-ucrt64.sh) |
 
 只解码请求片段时无需链接回执实现或期限判断实现。
 编译示例见 [UCRT64 测试入口](../development-layout.md#21-windows-宿主测试)。
@@ -295,7 +296,7 @@ C11 接口在 [`<entelea/action_request.h>`](../../framework/action-broker/inclu
    未知必选字段一律拒绝。此版未允许跳过请求或截止时间中的任何未知字段。
    上述请求错误均返回 `ENTELEA_E_INVALID`，解码失败保持输出不变。
 3. 本表只覆盖版本和请求。外层其余字段仍按[完整封装](#4-公共与扩展数据类型)
-   约束，编号另行评审。仅凭本表的字段不得受理、创建回执或派发动作。
+   约束。只读调用的编号见[完整只读调用](#read-only-envelope)。仅凭本表的字段不得受理、创建回执或派发动作。
 
 **评审样例**
 
@@ -567,6 +568,73 @@ A2 01 01 02 A4 01 18 29 03 02 04 A2 01 07 02 00 05 F5
 [幂等声明](#action-envelope-idempotent)仍成功并停在偏移 18，但整段有
 19 字节，解码必须失败。版本仅用于解释字节，输出请求仍只有四个字段。
 此片段缺少操作绑定、参数和授权依据，不能据此受理或派发。
+
+<a id="read-only-envelope"></a>
+#### 4.2.10 完整只读调用
+
+[第 4.2.9 节](#action-envelope-decode-request) 的 `A2` 片段只用于单独核对请求。
+本机滑动观察员使用独立入口
+[`entelea_action_envelope_decode(data, size, out)`](../../framework/action-broker/include/entelea/action_envelope.h)。
+它只接受 `B0` 开头的十六项确定性 CBOR 映射。版本和请求沿用原编号。
+所有键必须出现一次，按 1 至 16 递增。数组长度和位置固定，禁止尾随数据。
+数字采用[最短无符号表示](#action-envelope-bytes)，除注明外为正的 64 位整数。
+下表的偏移仅适用于所列样例，从零计数，指向键。方括号表示定长数组。
+
+| 键 | 偏移 | 值及样例 | 约束和用途 |
+| --- | --- | --- | --- |
+| 1 | 1 | `1` | 消息格式版本。操作升级不能改变它的解释 |
+| 2 | 3 | [请求](#action-envelope-fields) 41，入口 1，时钟 7、截止刻度 20，`true` | 只接受 App 操作。保留缺省截止时间规则和两个布尔值。幂等声明不授予重试权 |
+| 3 | 18 | `[11, 1]` | 父目标号、来源。1 代表所有者，2 代表本机自主提出。来源不改变权限 |
+| 4 | 22 | `[12, 13]` | 当前执行配置和代次，切换后旧申请不得沿用 |
+| 5 | 26 | `[31, 14, 认证摘要]` | 主体号、凭据号和认证上下文声明。宿主独立解析实际通道 |
+| 6 | 65 | `[4294967303, 41, 51, 52, 53, 54, 2, 61, 63]` | 设备、App、管理服务代次、实例槽、实例代际、操作、非零 32 位接口版本、输入和输出语义。实例更新须重新绑定 |
+| 7 | 91 | 范围摘要 | 绑定本轮授权范围，权限仍需逐项核实 |
+| 8 | 126 | 16 字节参数 | 两个大端 64 位非零引用，依次为对象 71 和已有触觉窗口 72。宿主确认归属 |
+| 9 | 144 | 参数摘要 | 仅覆盖键 8 的 16 字节内容，不含字节串头 |
+| 10 | 179 | `[[1,1,72,73],[2,2,100,74]]` | 每项依次为资源、访问方式、限制和版本。必须只读窗口 72 并申请使用 100 微秒计算，分别核对版本 73、74 |
+| 11 | 195 | `[100,4096]` | CPU 微秒数与工作内存字节数。计算申请与此处必须相等，不能只核对其中一维 |
+| 12 | 202 | `[1,1]` | 只读风险和预期影响类别。回执效果另记，不能据此宣称成功 |
+| 13 | 206 | `88` | 本设备内去重键，与请求号双向绑定 |
+| 14 | 209 | `[91,92,0]` | 审批号和许可号必须一起核实。零号表示没有依据，合同检查拒绝。工作单不适用，必须显式填零 |
+| 15 | 216 | `0` | 没有物理回读窗口，保留必填项，不能省略 |
+| 16 | 218 | `1` | 取消只针对这次调用，不能据此停止常驻 App |
+
+三个摘要均为 32 字节 SHA-256，字节串头为 `58 20`。参数的字节串头为 `50`。
+样例的认证摘要和范围摘要分别取 ASCII 串 `offline-private-channel-31` 和
+`offline-read-scope-37` 的摘要，不含换行和结束符。它们仅供离线对照。
+以下[固定样例](../../tests/support/admission_vector.h)共 220 字节，完整调用的摘要为
+`41cd942da8f40bd9ffaf12896c74c6098caec36e7beafaa97a8c1fdf167319f9`。
+
+```text
+B0 01 01 02 A4 01 18 29 03 01 04 A2 01 07 02 14
+05 F5 03 82 0B 01 04 82 0C 0D 05 83 18 1F 0E 58
+20 A9 C8 6C 34 28 A8 93 26 48 DA 6B FC 15 D6 CD
+58 84 67 1F 9D 60 2B CE A0 D9 1D F1 B3 B8 53 2A
+75 06 89 1B 00 00 00 01 00 00 00 07 18 29 18 33
+18 34 18 35 18 36 02 18 3D 18 3F 07 58 20 8D 02
+CD 0E F7 CA 96 B3 74 43 24 BF F2 BD B0 3D 32 88
+F3 9E B9 B2 9C 48 4E D2 19 FF AF 1E 05 09 08 50
+00 00 00 00 00 00 00 47 00 00 00 00 00 00 00 48
+09 58 20 0A DC 4B 8E BC DB 5F 4B 21 5A 81 DB F7
+AA 5F 3C 1A DC 55 B6 21 2E 18 37 08 5B D0 CB A7
+4E F8 04 0A 82 84 01 01 18 48 18 49 84 02 02 18
+64 18 4A 0B 82 18 64 19 10 00 0C 82 01 01 0D 18
+58 0E 83 18 5B 18 5C 00 0F 00 10 01
+```
+
+1. [解码](../../framework/action-broker/src/action_call.c)先检查空指针和 640 字节总上限，
+   超限返回 `E_RANGE`。读到 `B0 01 <正整数版本> 02` 后，未知版本立即返回
+   `E_UNSUPPORTED`。其余结构、类型、范围、字段组合或长度错误返回 `E_INVALID`。
+   仅成功后写出独立值副本。请求体与 M1 共用同一读取实现。
+2. `entelea_action_envelope_validate(envelope, requirements)` 也适用于内存对象。
+   复核应用和操作版本、实例、资源、语义、摘要与对象归属。未知操作或版本返回
+   `E_UNSUPPORTED`，实例或资源版本变化返回 `E_STALE`，语义错配返回 `E_INVALID`，
+   无摘要服务返回 `E_UNAVAILABLE`，参数摘要不符返回 `E_INVALID_SIG`。
+   设备、对象或窗口越权及缺少审批或许可返回 `E_PERM`。
+3. [规范编码](../../framework/action-broker/src/call_encode.c)用于比对重投、核对整份
+   审批及写入账本。按字段写出，不保存结构体填充或指针。
+   上述读取和检查不创建回执。[受理流程](../integration/broker-admission.md#flow)
+   另行核实实际身份、授权、可用额度及提交点。
 
 <a id="receipt-source"></a>
 ### 4.3 回执来源
@@ -1094,19 +1162,19 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 | --- | --- |
 | LLD 术语与领域合同 | T1 已获所有者批准，Common/Broker 边界已确认 |
 | 模型提案与实际提交关联 | 已获所有者批准，未实现 |
-| Goal 来源、Experiment profile 与 permit envelope 准入 | 已获所有者批准，未实现 |
+| Goal 来源、Experiment profile 与 permit envelope 准入 | 设计已获所有者批准。只读调用核对来源、配置代次与单次审批引用，未实现通用许可签发 |
 | 模型替换：预测前提与已受理请求复查 | 已获所有者批准；未实现 |
-| 控制时钟命名与[取消迁移的宿主用例](#121-aic-1-取消迁移的宿主用例) | 设计已获所有者批准。已测试两条取消路径的内存更新、取消终态的重放和冲突。账本持久化尚未实现 |
-| 回执恢复、执行额度与清理 | 已获所有者批准，未实现 |
+| 控制时钟命名与[取消迁移的宿主用例](#121-aic-1-取消迁移的宿主用例) | 设计已获所有者批准。已测试两条取消路径的内存更新、取消终态的重放和冲突。取消终态的持久化尚未实现 |
+| 回执恢复、执行额度与清理 | 设计已获所有者批准。离线受理可重建初始回执和预留，运行中的对账及清理未实现 |
 | 自动响应与系统 App 管理判权 | 已获所有者批准，未实现 |
 | 受管进程、动态操作及关联复核 | 既有设计已获所有者批准，未实现 |
 | 跨 App 的逐层委托、并发预算、撤权与工具准入 | 设计修订已获所有者批准，未实现 |
 | [动作请求的表示与校验](#41-动作请求的表示与校验) | `struct entelea_action_request` 使用 `uint32_t target_kind`。三个入口的映射与只读字段校验已获所有者批准 |
 | [请求宿主测试](../../tests/contract/action-broker/request.c) | UCRT64 下映射和字段类型检查通过。每个模板分别测试两种幂等声明，共 12 个合法请求、26 个非法请求，另测空指针。逐字段检查非空输入不变 |
-| [执行入口与消息版本](#target-kind)、[持续执行与撤权](#bounded-operation) | [总架构图](../hld.md#architecture)已标明调用结果、提交证据和独立保护路径。设计修订待所有者评审。消息解码、操作绑定与持续授权尚未实现，回执状态机语义不变 |
+| [执行入口与消息版本](#target-kind)、[持续执行与撤权](#bounded-operation) | [总架构图](../hld.md#architecture)已标明调用结果、提交证据和独立保护路径。[只读查找](../integration/app-discovery.md#contracts)使用已确定的 App 入口。仅为本机滑动观察员增加完整消息解码。单次派发与持续授权未实现，相关设计修订仍待所有者评审。回执状态机语义不变 |
 | [回执状态与效果的数值校验](../../framework/action-broker/include/entelea/action_receipt.h) | 5 个状态和 3 个效果的单字段校验已获所有者批准。[UCRT64 宿主测试](../../tests/contract/action-broker/receipt_values.c)覆盖编号映射、零值差异、越界与整数截断 |
 | [回执字段组合校验](#4-公共与扩展数据类型) | `entelea_receipt_combination_is_valid()` 只检查同一条回执的三个字段。[UCRT64 宿主测试](../../tests/contract/action-broker/receipt_combinations.c)逐项核对 270 种组合，允许 32 种，拒绝 238 种，另拒绝 10 个含未知值的输入。已获所有者批准 |
-| [回执来源](#receipt-source) | [合同及验收用例](#122-回执来源的验收用例)已获所有者批准。已验证编号非零和同一请求换来源时的冲突，登记与恢复尚未实现 |
+| [回执来源](#receipt-source) | [合同及验收用例](#122-回执来源的验收用例)已获所有者批准。已验证编号非零和同一请求换来源时的冲突，离线受理使用宿主绑定的来源并核对恢复归属，未接入实际来源登记服务 |
 | [已解码回执的表示与校验](#44-已解码回执的表示与校验) | [UCRT64 宿主测试](../../tests/contract/action-broker/receipt_combinations.c)通过，覆盖 270 种组合、18 个边界用例和空指针，逐字段核对非空输入不变。已获所有者批准 |
 | [初始回执构造](#45-初始回执构造) | [UCRT64 宿主测试](../../tests/contract/action-broker/receipt_init.c)通过。覆盖 64 种编号组合和空输出指针，核对五个初始字段及失败时输出不变。已获所有者批准 |
 | [回执状态迁移判断](#receipt-transition) | [UCRT64 宿主测试](../../tests/contract/action-broker/receipt_combinations.c)通过。逐项核对 25 个状态对的 1,350 种组合，允许 31 种，拒绝 1,319 种，另拒绝 12 个越界输入。已获所有者批准 |
@@ -1124,4 +1192,9 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 | [回执与封装的接口和实现分离](#broker-linkage) | 已获所有者批准。回执 6 个函数、封装 9 个函数已独立编译，UCRT64 合同测试与多文件链接检查通过 |
 | [单项截止时间判断](#request-deadline) | 第 27 批已获所有者批准。[UCRT64 合同测试](../../tests/contract/action-broker/request_deadline.c)通过，覆盖缺省、到期边界、极值、不可比时点及测试驱动的读取失败和回退处理 |
 | [宿主在提交和交接前复核期限](../integration/task-lifecycle.md#host-task) | 第 35 批已获所有者批准。[单槽任务集成测试](../testing/minimal-host.md#task-cases)已验证到期拒绝、时钟错误和排队失败的结果查询。只复用期限判断，未受理动作 |
-| 其余实现与验收 | 未开始，含各入口准入规则和账本持久化 |
+| [宿主交接后复核期限](../integration/task-lifecycle.md#host-task-stop) | 第 36 批已获所有者批准。[UCRT64 集成测试](../testing/minimal-host.md#stop-cases)已验证截止刻度与查询跨期、迟到结果不改调用方结论。只复用期限判断，未创建或结算动作回执 |
+| [宿主查询跨期](../integration/task-lifecycle.md#host-task-diagnostics) | 第 37 批已获所有者批准。[UCRT64 离线回放](../testing/minimal-host.md#diagnostic-cases)已验证查询未带回可信终态时当步判定到期，并按需停止。未扩展 Broker 接口，执行次数不证明动作效果 |
+| [只读操作的入口核对](../integration/app-discovery.md#acceptance) | 第 38 批已获所有者批准。UCRT64 已验证平台和管理入口不能用于受管 App 查找。未改变 Broker 代码或授权规则 |
+| [完整只读调用](#read-only-envelope) | 第 39 批与第 40 批已获所有者批准。[UCRT64 合同测试](../../tests/contract/action-broker/action_call.c)已核对字段、固定样例、截断、目标、参数和资源，保留 M1 片段入口 |
+| [受理与恢复](../integration/broker-admission.md) | 第 40 批已获所有者批准。[UCRT64 集成测试](../../tests/integration/broker-admission/admission.c)已核对准入、授权查询、双线程争用、去重、故障隔离与恢复。仅到 `ACCEPTED` |
+| 其余实现与验收 | 未开始，含其他操作准入、派发、结算与生产持久化 |

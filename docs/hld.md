@@ -4,7 +4,8 @@
 
 这里说明设备要具备哪些能力、为什么这样划分职责，以及如何验证一次选择
 产生的实际效果。查具体行为时，从[合同归属](#41-合同归属)进入负责模块。
-跨模块协作可沿[宿主任务的交接与回收](integration/task-lifecycle.md)阅读。
+跨模块协作可沿[宿主任务的交接与回收](integration/task-lifecycle.md)、
+[只读实例的查找](integration/app-discovery.md)或[调用的准入与受理](integration/broker-admission.md)阅读。
 
 [运行主线](#2-一次选择怎样成为经验) · [总架构图](#architecture) ·
 [何时向 Broker 申请](#action-classes) · [部署与扩展](#6-部署与扩展) ·
@@ -532,9 +533,9 @@ Broker 准入不要求人逐次确认。已有授权覆盖的操作可以按策�
 | [试用期能力退步的判据](lld/update-delivery.md#retention)、[版本晋升中断后的恢复步骤](lld/update-delivery.md#中断撤销与回滚) | 以实验为准，待定 |
 | 公共控制合同（[Architecture Increment](terminology.md#term-aic) 1，AIC-1） | 进行中。[Common 结果码与时点表示](lld/common.md#11-开发进度)已获所有者批准 |
 | [动作请求与内存回执](lld/action-broker.md#14-开发进度) | 请求校验、回执来源合同、回执表示与校验、初始构造、状态迁移判断、更新检查及内存更新已获所有者批准 |
-| [版本与请求片段](lld/action-broker.md#action-envelope-decode-request) | [字段规则](lld/action-broker.md#action-envelope-fields)、[逻辑读取](lld/action-broker.md#action-envelope-read-request)、[字节格式与样例](lld/action-broker.md#action-envelope-bytes)、版本识别、四个字段的分步读取及整段解码已获所有者批准。完整动作封装解码、账本持久化和逐层判权尚未实现 |
+| [版本与请求片段](lld/action-broker.md#action-envelope-decode-request) | [字段规则](lld/action-broker.md#action-envelope-fields)、[逻辑读取](lld/action-broker.md#action-envelope-read-request)、[字节格式与样例](lld/action-broker.md#action-envelope-bytes)、版本识别、四个字段的分步读取及整段解码已获所有者批准。片段不能单独受理。完整只读调用见下方 M3 记录 |
 | [Action Broker 回执与封装的接口和实现分离](lld/action-broker.md#broker-linkage) | 已获所有者批准。两份实现分别编译，17 组 UCRT64 合同测试和多文件链接检查通过 |
-| [M2 最小宿主](integration/task-lifecycle.md) | 第 21 批集成设计与[单槽离线测试方案](testing/minimal-host.md#setup)已获所有者批准。UCRT64 已验证[启动中断](testing/minimal-host.md#startup-cases)、[正常完成与队列满](testing/minimal-host.md#task-cases)。运行中超时未退出尚未验证 |
+| [M2 最小宿主](integration/task-lifecycle.md) | 第 21 批集成设计与[单槽离线测试方案](testing/minimal-host.md#setup)已获所有者批准。UCRT64 已验证[启动中断](testing/minimal-host.md#startup-cases)、[正常完成与队列满](testing/minimal-host.md#task-cases)、[超时未退出](testing/minimal-host.md#stop-cases)。[诊断与 M2 离线验收](testing/minimal-host.md#diagnostic-cases)已获所有者批准 |
 | [M2 同步时钟读取](lld/common.md#clock-read) | 第 22 批已获所有者批准。Common 读取接口已通过 UCRT64 合同测试 |
 | [M2 测试侧可控时钟](testing/minimal-host.md#test-clock) | 第 23 批已获所有者批准。UCRT64 下已验证可重复的读数、故障、回退和重启 |
 | [M2 时基快照与连续读数检查](lld/common.md#timebase-check) | 第 24 批已获所有者批准。已在 UCRT64 验证 Common 对宿主提供的时基和读数的检查。真实平台时钟尚未接入 |
@@ -549,8 +550,12 @@ Broker 准入不要求人逐次确认。已有授权覆盖的操作可以按策�
 | [M2 宿主诊断记录绑定与解绑](integration/task-lifecycle.md#host-diagnostics) | 第 32 批已获所有者批准。UCRT64 已验证独占借用、解绑保留、成功复用时清零，以及测试驱动下的两步逆序清理 |
 | [M2 最小宿主的任务槽初始化与清理](integration/task-lifecycle.md#task-slot) | 第 33 批已获所有者批准。UCRT64 已验证固定容量、占用保护和测试驱动下的三步逆序清理 |
 | [M2 宿主启动、退出与重启](integration/task-lifecycle.md#host-lifecycle) | 第 34 批已获所有者批准。UCRT64 已验证四步装配、失败回退、延迟解除、重启与代次边界。本组生命周期测试不提交任务 |
-| [M2 单槽排队、执行与回收](integration/task-lifecycle.md#host-task) | 第 35 批已获所有者批准。UCRT64 已运行 A、B 两项测试任务，验证满载、交接前期限、应答丢失、结果重取、提前放弃和旧通知。尚未实现运行中超时、主动取消和诊断计数更新 |
-| [命名与版本边界](#modular-upgrade) | 请求类型、Common 注释与测试诊断的修订已通过评审。已核对版本与请求片段的格式版本，完整封装和操作版本核验尚未实现。回执状态和迁移规则不变 |
+| [M2 单槽排队、执行与回收](integration/task-lifecycle.md#host-task) | 第 35 批已获所有者批准。UCRT64 已运行 A、B 两项测试任务，验证满载、交接前期限、应答丢失、结果重取、提前放弃和旧通知 |
+| [M2 运行中超时、取消与带任务关闭](integration/task-lifecycle.md#host-task-stop) | 第 36 批已获所有者批准。[UCRT64 单槽测试](testing/minimal-host.md#stop-cases)已验证运行中核时、停止应答丢失、迟到结果与释放、关闭重启及旧通知。未验证真实执行端或独立停止 |
+| [M2 宿主诊断与离线验收](integration/task-lifecycle.md#host-task-diagnostics) | 第 37 批已获所有者批准。[UCRT64 离线回放](testing/minimal-host.md#diagnostic-cases)已验证四条主路径、七组所有权对照、执行证据去重、查询跨期和满载清理。限单槽测试执行端 |
+| [M3 可信主体与只读实例](integration/app-discovery.md) | 第 38 批已获所有者批准。[UCRT64 离线测试](integration/app-discovery.md#acceptance)已核对私有通道、测试包资格、实例代际、语义与健康期限。仅返回宿主内部匹配结果，未准入或派发 |
+| [M3 完整只读调用与受理](integration/broker-admission.md) | 第 39、40 批已获所有者批准。[UCRT64 离线测试](integration/broker-admission.md#acceptance)已核对整份调用、授权、争用、重投、关键审计和故障恢复。仅到 `ACCEPTED`，未派发，未验证实际掉电持久性 |
+| [命名与版本边界](#modular-upgrade) | 请求类型、Common 注释与测试诊断的修订已通过评审。已核对版本与请求片段的格式版本，只读操作的接口版本另行核对。[本机只读调用](lld/action-broker.md#read-only-envelope)也分别核对两种版本。回执状态和迁移规则不变 |
 | [总架构图](#architecture)与[执行入口](#action-classes)、[持续授权](lld/action-broker.md#bounded-operation)、[网络通道](lld/communication.md#network-channel)与[物理作业](lld/physical-io.md#work-permit) | 设计修订待所有者评审。[入口映射](lld/action-broker.md#target-kind)已在宿主验证。实际目标绑定、持续执行、网络与设备行为未验收 |
 | 认知、感知、App 与实际 I/O | 未实现。优先验证本地闭环、能力迁移与学习对照，不将模型选型或真机性能视为已确认 |
 | 其他平台、协作与物理扩展 | 未实现。按具体需求单独评审 |

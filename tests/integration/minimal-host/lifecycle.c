@@ -191,6 +191,9 @@ static bool check_start_failures(void)
 	f.attach_result = INT32_MIN;
 	CHECK(entelea_host_start(host, &f.config) == ENTELEA_E_STATE);
 	CHECK(stopped(&f, 0) && f.attaches == 3 && !f.detaches);
+	/* 接入失败和逆序清理不产生交接、执行、回收或普通事件。 */
+	CHECK(!f.record.handoffs && !f.record.executions && !f.record.reclaims);
+	CHECK(!f.record.count && !f.record.dropped && !f.record.overflow);
 
 	f.attach_result = ENTELEA_OK;
 	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
