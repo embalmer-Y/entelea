@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "broker_internal.h"
 
+#include <entelea/counter.h>
+
 /* 身份来自宿主通道。即使只排队或查询，也不能凭消息里的主体号代领。 */
 static entelea_result_t caller(struct entelea_broker *b,
 			       const struct entelea_broker_context *c,
@@ -184,6 +186,7 @@ entelea_broker_enqueue(struct entelea_broker *b,
 	struct entelea_principal who;
 	struct entelea_broker_pending *q;
 	entelea_result_t rc;
+	uint64_t number;
 	size_t i, end;
 
 	if (!b || !c || !p || !ticket)
@@ -201,8 +204,10 @@ entelea_broker_enqueue(struct entelea_broker *b,
 		return broker_leave(b, ENTELEA_E_PERM);
 	if (b->writer != b->storage->runtime->writer)
 		return broker_leave(b, ENTELEA_E_STALE);
-	if (b->serial == UINT64_MAX)
-		return broker_leave(b, ENTELEA_E_RANGE);
+	/* 互斥区内只试算。找不到本类空位时不消耗排队号。 */
+	rc = entelea_counter_next(b->serial, &number);
+	if (rc)
+		return broker_leave(b, rc);
 
 	/*
 	 * 两类排队位互不挤占。即使普通队列全部等候领取，
@@ -217,7 +222,8 @@ entelea_broker_enqueue(struct entelea_broker *b,
 			continue;
 		q->owner = who;
 		q->proposal = *p;
-		q->number = ++b->serial;
+		b->serial = number;
+		q->number = number;
 		q->status = ENTELEA_PENDING;
 		ticket->number = q->number;
 		ticket->writer = b->storage->runtime->writer;

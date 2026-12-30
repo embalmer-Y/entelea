@@ -2,6 +2,7 @@
 #include "host_lifecycle.h"
 
 #include <entelea/action_request.h>
+#include <entelea/counter.h>
 
 #include <string.h>
 
@@ -98,6 +99,7 @@ entelea_host_submit(struct entelea_host *host, struct entelea_task_input input,
 	};
 	entelea_instant_t observed = no_sample;
 	entelea_result_t result;
+	uint64_t sequence;
 
 	if (!host || !out || !entelea_action_deadline_is_valid(deadline))
 		return ENTELEA_E_INVALID;
@@ -114,8 +116,9 @@ entelea_host_submit(struct entelea_host *host, struct entelea_task_input input,
 	/* 即使没有期限，交接应答丢失后也必须能停止并查询原任务。 */
 	if (!host->tasks.handoff || !host->tasks.poll || !host->tasks.stop)
 		return ENTELEA_E_UNAVAILABLE;
-	if (host->sequence == UINT64_MAX)
-		return ENTELEA_E_RANGE;
+	result = entelea_counter_next(host->sequence, &sequence);
+	if (result)
+		return result;
 
 	if (!entelea_instant_is_zero(deadline)) {
 		if (!deadline_saved)
@@ -130,7 +133,7 @@ entelea_host_submit(struct entelea_host *host, struct entelea_task_input input,
 	/* 长度已经精确匹配。所有可能失败的检查均在复制和分配序号前。 */
 	memcpy(host->slot.input, input.data, sizeof(host->slot.input));
 	host->task = next;
-	host->sequence++;
+	host->sequence = sequence;
 	host->slot.state = ENTELEA_TASK_SLOT_OCCUPIED;
 	*out = active_id(host);
 	note_event(host, ENTELEA_HOST_QUEUED, ENTELEA_PENDING, observed);

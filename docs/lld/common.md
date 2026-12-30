@@ -138,6 +138,20 @@ API 调用成功，被查询 Action 仍未终结。
 解码方负责检查输入字节是否完整、原值能否无损表示为 `int64_t`。
 已经丢失的高位无法通过数值校验恢复。
 
+<a id="result-encoding"></a>
+### 3.3 固定宽度数值的字节表示
+
+需要大端定宽字段的记录使用 [encoding.h](../../framework/common/include/entelea/encoding.h)。
+`entelea_read_u64_be`、`entelea_write_u64_be` 读写八字节无符号整数。
+`entelea_read_result_be`、`entelea_write_result_be` 读写四字节有符号补码。
+读写都从调用方给出的字节偏移开始，采用[有界读写](#byte-views)的失败约定。
+未定义的结果码返回 `ENTELEA_E_INVALID`，保留原偏移和输出。
+
+例如 `FF FF FF F7` 读取得到 `ENTELEA_E_TIMEOUT`。解码函数本身返回
+`ENTELEA_OK`。解码时先在 64 位有符号整数中恢复正负号，核对公共值表后
+才写入结果。这个表示适用于声明了该编码的字段。确定性 CBOR 消息仍按各自
+合同解码。旧账本的偏移值只在[对应的兼容入口](../integration/broker-lifecycle.md#journal)还原。
+
 ## 4. 标识、版本与 revision
 
 Common 只固定基础表示：
@@ -165,6 +179,13 @@ Common 只固定基础表示：
 
 ID、digest 和网络 sender 都不自动构成
 [`principal`](../terminology.md#term-principal)。
+
+[counter.h](../../framework/common/include/entelea/counter.h) 中的
+`entelea_counter_next(current, out)` 只试算下一值。初始计数 0 得到 1，
+`UINT64_MAX - 1` 得到最后一个可用值。空输出优先返回 `ENTELEA_E_INVALID`，
+已达最大值返回 `ENTELEA_E_RANGE`，失败保留输出。宿主在启动和任务提交成功后
+发布候选值。Broker 在互斥区找到排队位置后才发布，同一写入代次内不回退。
+允许饱和的诊断计数继续按宿主合同处理。
 
 ## 5. 时间与时基
 
@@ -383,6 +404,20 @@ Common 不决定：
 
 这些规则由生成或验证该对象的领域 LLD 定义。
 
+<a id="digest-ref"></a>
+### 6.1 在调用期间借用摘要
+
+[摘要引用](../../framework/common/include/entelea/digest.h)的 `algorithm_id`
+和 `byte_length` 都是 32 位无符号数。当前公共编号 1 对应完整 SHA-256。
+`bytes` 借用原始范围，实际长度由已验证的字段边界或数组容量给出，不能直接
+抄写声明的长度。例如声明为 32 而实际只剩 31 字节时，不能继续比较。
+
+`entelea_digest_validate` 和 `entelea_digest_equal` 都拒绝空指针、未知算法、
+声明或实际长度不等于 32 的引用，返回 `ENTELEA_E_INVALID`。两份引用都合规
+时，比较函数成功写入布尔结论，失败不改输出。交付服务显式映射本地编号。
+账本和日志依据各自固定格式取得算法与长度。若同一组字节末位改变，交付
+核对报告 `ENTELEA_E_INVALID_SIG`，日志读回报告 `ENTELEA_E_CORRUPT`。
+
 ## 7. Schema、序列化与版本投影
 
 所有跨模块、跨线程、跨进程、跨网络或持久化合同均使用显式
@@ -435,6 +470,22 @@ Common 不统一存储保留、[audit](../terminology.md#term-audit) 记录追�
 [Receipt ledger](../terminology.md#term-receipt-ledger) 的所有权；这些仍由
 对应领域合同定义。
 
+<a id="byte-views"></a>
+**进程内有界读写。** [bytes.h](../../framework/common/include/entelea/bytes.h)
+定义只读的 `struct entelea_bytes` 与可写的 `struct entelea_buffer`。
+前者带有效字节数，后者带总容量。按值传递描述不会转移所有权。
+调用方保证实际范围有效、输入稳定、输出和偏移独占，存储互不重叠。
+
+| 接口 | 成功时 | 失败时 |
+| --- | --- | --- |
+| `entelea_bytes_read(input, length, offset, out)` | 子视图借用原字节，寿命不超过输入。空段得到空地址和零长度 | 偏移越界或读取不足返回 `E_RANGE` |
+| `entelea_bytes_write(input, output, offset)` | 一次复制整个输入，返回后不保留地址 | 偏移越界返回 `E_RANGE`，剩余容量不足返回 `E_NOMEM` |
+
+两者都先排除空参数及非空范围缺少地址的情况，返回 `E_INVALID`。随后先查偏移，
+再用容量减偏移检查剩余空间。成功才推进偏移，失败保留原偏移及全部输出。
+空范围允许空地址，不读写底层字节。异步任务仍按[宿主交接约定](../integration/task-lifecycle.md#task-ownership)
+复制输入，不能靠保存子视图延长借用。
+
 ### 8.1 可替换端口的合同检查
 
 Common 只给出 [可替换端口的检查词汇](../hld.md#modular-upgrade)；
@@ -456,6 +507,23 @@ Common 只给出 [可替换端口的检查词汇](../hld.md#modular-upgrade)；
 验收应包含未知必需字段、被允许跳过的可选字段、容量耗尽、异步取消后引用
 仍在使用、旧代际结果和有损转换被拒绝。转换不能改变授权或领域状态。
 
+<a id="common-checks"></a>
+### 8.2 离线对照
+
+- [边界用例](../../tests/contract/common/boundaries.c)用非零偏移读写定宽字段，
+  逐字节截断，检查哨兵、原偏移、原数值与缓冲区。计数和摘要分别覆盖极值及不一致的长度。
+- [Python 端](../../tests/contract/common/projection.py)构造消息，
+  [C 端](../../tests/contract/common/projection.c)返回数值和规范字节，两者独立核对。
+  测试端口只接受 64 字节以内、版本为 1 的样例。每项由单字节编号、单字节长度和内容组成。
+  结果、序号、一个 UTF-8 标量分别使用编号 1、2、3，必须各出现一次。
+  仅编号 128 的附注允许出现零或一次并跳过。拒绝有损转换和未知项。
+  此规则仅适用于互测，不能用于放宽控制消息的解析。
+- [使用方对照](../../tests/integration/common/consumers.c)沿用同一时基和同一摘要，
+  比较宿主、Broker、身份、交付和日志的行为。固定池测试端口在交接成功时才接管输入，
+  允许在归还前保留引用。取消和提前放弃另由[真实宿主逻辑](../testing/minimal-host.md#stop-cases)验证。
+- [账本升级](../integration/broker-lifecycle.md#journal)用原实现留下的字节对照
+  新旧记录，分别检查介质完整性、证据去重和实际占用。
+
 ## 9. 负向测试
 
 公共基础合同至少验证：
@@ -473,9 +541,9 @@ Common 只给出 [可替换端口的检查词汇](../hld.md#modular-upgrade)；
 ## 10. 未决项
 
 1. 其余 Common 头文件布局和各字段编号随对应实现批次确定。
-2. 允许的 digest 算法和算法 ID 由验证依赖合同确定。
+2. 新增摘要算法与编号时，按所属格式和验证依赖另行评审。
 3. 接入实际时钟时确定 `clock_id` 到具体 tick 单位、epoch 和平台时钟的装配表。
-4. Common C ABI 与跨语言生成工具未实现。
+4. 稳定的跨语言 C ABI 与生成工具尚未实现。离线互测仅覆盖字节投影。
 5. 是否增加预定义 duration、bounded span 或其他基础类型，按实际两个以上
    模块的共同需求评审，不预先扩张 Common。
 
@@ -484,7 +552,7 @@ Common 只给出 [可替换端口的检查词汇](../hld.md#modular-upgrade)；
 | 项目 | 状态 |
 | --- | --- |
 | LLD 术语与基础合同 | T1 已获所有者批准 |
-| 可替换端口与兼容检查 | 已获所有者批准；未实现 |
+| 可替换端口与兼容检查 | 设计已获所有者批准。第 42 批的[离线对照](#common-checks)已获所有者批准，不覆盖真实跨进程适配 |
 | 公共结果码定义 | 类型、18 个常量和编译期断言已获所有者批准 |
 | [公共结果码校验](#32-公共结果码校验) | 整数校验已获所有者批准 |
 | [结果码宿主测试](../../tests/contract/common/result.c) | UCRT64 下 18 项数值映射正确。校验函数接受全部 18 个合法值，拒绝 11 个非法值，覆盖未知正负数、整数边界和截断风险。另测位宽、符号和各常量误改，均触发对应断言 |
@@ -505,6 +573,6 @@ Common 只给出 [可替换端口的检查词汇](../hld.md#modular-upgrade)；
 | [单槽任务的输入和结果寿命](../integration/task-lifecycle.md#host-task-delivery) | 第 35 批已获所有者批准。[UCRT64 集成测试](../../tests/integration/minimal-host/task.c)已验证输入副本、连续读数、确认与释放顺序、提前放弃及旧通知。Common 接口未变 |
 | [运行中核时与输入寿命](../integration/task-lifecycle.md#host-task-stop) | 第 36 批已获所有者批准。[UCRT64 集成测试](../testing/minimal-host.md#stop-cases)已验证读钟失败、回退、换代、无期限、取消及超时后保留输入至可信释放。Common 接口未变 |
 | [宿主的查询后核时与诊断时点](../integration/task-lifecycle.md#host-task-diagnostics) | 第 37 批已获所有者批准。[UCRT64 离线回放](../testing/minimal-host.md#diagnostic-cases)已验证查询失败、待定和无效报告仍核时，未采样时不补读或借用旧时点。Common 接口未变 |
-| 其余实现与验收 | 未开始，含字节截断检查、跨语言投影、digest、编码和其他缓冲所有权场景 |
+| [公共表示与跨模块使用](#common-checks) | 第 42 批已获所有者批准。UCRT64 已核对计数、定宽整数与结果、摘要、缓冲边界、测试端口所有权、C 与 Python 投影和账本跨版本恢复。真实时钟和平台 ABI 未验收 |
 | 平台与进程间表示 | 本版设计已获所有者批准；公共结果码与时点合同不变 |
 | [内部命名与外部版本](#7-schema序列化与版本投影) | 注释、断言诊断和测试输出修订已通过评审。结果码和时点的类型、数值、行为不变，UCRT64 宿主测试通过 |

@@ -1,13 +1,26 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <entelea/delivery.h>
 
-#include <string.h>
+#include <entelea/digest.h>
 
-/* 长度先通过固定上限检查，绝不拿外部提供的长度作为比较范围。 */
+/* 本地算法编号需显式映射。实际范围来自存放数组，不来自声明。 */
+static struct entelea_digest_ref
+reference(const struct entelea_delivery_digest *digest)
+{
+	bool sha256 = digest->algorithm_id == ENTELEA_DELIVERY_SHA256;
+
+	return (struct entelea_digest_ref){
+		.algorithm_id = sha256 ? ENTELEA_DIGEST_SHA256 : 0,
+		.byte_length = digest->byte_length,
+		.bytes = { digest->bytes, sizeof(digest->bytes) },
+	};
+}
+
 static bool digest_valid(const struct entelea_delivery_digest *digest)
 {
-	return digest->algorithm_id == ENTELEA_DELIVERY_SHA256 &&
-	       digest->byte_length == sizeof(digest->bytes);
+	struct entelea_digest_ref ref = reference(digest);
+
+	return entelea_digest_validate(&ref) == ENTELEA_OK;
 }
 
 static bool package_valid(const struct entelea_delivery_package *package)
@@ -23,8 +36,11 @@ static bool package_valid(const struct entelea_delivery_package *package)
 static bool digest_equal(const struct entelea_delivery_digest *a,
 			 const struct entelea_delivery_digest *b)
 {
-	/* 两侧均已核对算法和长度。只比较原始字节，避开结构体填充。 */
-	return memcmp(a->bytes, b->bytes, sizeof(a->bytes)) == 0;
+	struct entelea_digest_ref left = reference(a), right = reference(b);
+	bool same;
+
+	/* 两份包已分别通过格式检查，此处只判定同一类内容是否相符。 */
+	return !entelea_digest_equal(&left, &right, &same) && same;
 }
 
 entelea_result_t

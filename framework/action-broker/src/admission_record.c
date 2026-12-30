@@ -2,6 +2,7 @@
 #include "admission_internal.h"
 
 #include <entelea/admission_audit.h>
+#include <entelea/encoding.h>
 
 #include <string.h>
 
@@ -14,26 +15,6 @@
 
 _Static_assert(HEADER + ENTELEA_CALL_MAX_BYTES + AUDIT <= ENTELEA_JOURNAL_BYTES,
 	       "admission record exceeds journal bound");
-
-static void write_word(uint8_t *data, uint64_t value)
-{
-	size_t i;
-
-	for (i = 8; i; i--) {
-		data[i - 1] = (uint8_t)value;
-		value >>= 8;
-	}
-}
-
-static uint64_t read_word(const uint8_t *data)
-{
-	uint64_t value = 0;
-	size_t i;
-
-	for (i = 0; i < 8; i++)
-		value = (value << 8) | data[i];
-	return value;
-}
 
 /*
  * 审计与初始回执共享请求号、来源和同一笔物理序号。
@@ -79,7 +60,8 @@ entelea_admission_store(const struct entelea_journal *journal, size_t index,
 		e->call.budget.cpu_us, e->call.budget.memory_bytes,
 	};
 	struct entelea_journal_record record;
-	size_t i, offset = HEADER + bytes->size;
+	struct entelea_buffer header = { record.data, HEADER };
+	size_t i, pos = 4, offset = HEADER + bytes->size;
 	entelea_result_t result;
 
 	_Static_assert(sizeof(words) == HEADER - 4, "record field count");
@@ -88,7 +70,8 @@ entelea_admission_store(const struct entelea_journal *journal, size_t index,
 	record.data[2] = (uint8_t)e->receipt.result;
 	record.data[3] = (uint8_t)e->receipt.effect;
 	for (i = 0; i < sizeof(words) / sizeof(words[0]); i++)
-		write_word(record.data + 4 + i * 8, words[i]);
+		if (entelea_write_u64_be(header, &pos, words[i]))
+			return ENTELEA_E_RANGE;
 	memcpy(record.data + HEADER, bytes->data, bytes->size);
 	result = audit_bytes(e, index, digest, record.data + offset);
 	if (result != ENTELEA_OK)
@@ -104,8 +87,9 @@ read_header(const uint8_t *data, size_t index,
 	    struct entelea_admission_entry *e)
 {
 	struct entelea_principal *p = &e->owner;
+	struct entelea_bytes header = { data, HEADER };
 	uint64_t words[17];
-	size_t i;
+	size_t i, pos = 4;
 
 	/* 此版本只表示受理。未知状态不能当作较早的 ACCEPTED 恢复。 */
 	if (data[0] != 1 || data[1] != ENTELEA_RECEIPT_STATE_ACCEPTED ||
@@ -113,7 +97,8 @@ read_header(const uint8_t *data, size_t index,
 	    data[3] != ENTELEA_RECEIPT_EFFECT_NONE)
 		return ENTELEA_E_CORRUPT;
 	for (i = 0; i < 17; i++) {
-		words[i] = read_word(data + 4 + i * 8);
+		if (entelea_read_u64_be(header, &pos, &words[i]))
+			return ENTELEA_E_CORRUPT;
 		/* 只有时点的 ticks 允许为零。 */
 		if (!words[i] && i != 12)
 			return ENTELEA_E_CORRUPT;

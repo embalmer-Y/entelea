@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "broker_internal.h"
 #include <broker_fixture.h>
+#include <ledger_history.h>
+#include <entelea/bytes.h>
 
 #include <inttypes.h>
 #include <process.h>
@@ -753,6 +755,212 @@ static bool fault_matrix(void)
 	return true;
 }
 
+/*
+ * 旧输入来自改动前的双副本介质，测试本身不生成旧编码。
+ * 可以只装入前几条，复现发生在两次提交之间的升级。
+ */
+static const struct entelea_bytes history[] = {
+	{ old_accepted, sizeof(old_accepted) },
+	{ old_running, sizeof(old_running) },
+	{ old_timeout, sizeof(old_timeout) },
+	{ old_failure, sizeof(old_failure) },
+};
+
+static void install(size_t index, struct entelea_bytes bytes)
+{
+	struct test_slot *s = &f->medium.copies[0][index];
+
+	memcpy(s->data, bytes.data, bytes.size);
+	s->length = bytes.size;
+	f->medium.copies[1][index] = *s;
+	f->medium.heads[0] = f->medium.heads[1] = index + 1;
+}
+
+static bool restore_history(size_t count)
+{
+	struct entelea_broker_proposal p;
+	size_t i;
+
+	CHECK(setup(1));
+	p = proposal(41, 2, 0);
+	CHECK(issue(&p));
+	for (i = 0; i < count; i++)
+		install(i, history[i]);
+	lab.rt.writer = ++lab.writer;
+	/* 交接发生于 12，关闭和迟到结果都在 20。 */
+	f->current.now.ticks = count == 2 ? 12 : 20;
+	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
+	CHECK(!f->medium.commits && !lab.executed);
+	return true;
+}
+
+/* 旧关闭原因 -9 与迟到的执行结果 -8 分开恢复。后者仍要确认消费。 */
+static bool upgrade(void)
+{
+	struct entelea_broker_evidence proof;
+	struct entelea_broker_view view;
+	size_t i, copy;
+
+	CHECK(restore_history(4));
+	CHECK(inspect(41, ENTELEA_E_TIMEOUT, 0));
+	CHECK(f->broker.held_slots == 1);
+	proof = event(41, 1, ENTELEA_RESULT);
+	proof.result = ENTELEA_E_IO;
+	proof.usage.value[0] = 7;
+	/* 跨格式重投仍须验证来源，不能仅凭相同摘要绕过验证。 */
+	lab.trust = ENTELEA_E_INVALID_SIG;
+	CHECK(send_proof(&proof) == ENTELEA_E_INVALID_SIG);
+	lab.trust = ENTELEA_OK;
+	CHECK(!send_proof(&proof));
+	proof.result = ENTELEA_E_TIMEOUT;
+	CHECK(send_proof(&proof) == ENTELEA_E_CONFLICT);
+	CHECK(!f->medium.commits && !lab.executed);
+
+	/* 清理与确认写入新格式。原四条记录及两份副本保持原样。 */
+	lab.next = event(41, 2, ENTELEA_CLEANED);
+	lab.next.usage.value[0] = 7;
+	CHECK(!entelea_broker_step(&f->broker));
+	CHECK(lab.calls[ENTELEA_ACK_RESULT] == 1 && f->medium.commits == 2);
+	for (copy = 0; copy < 2; copy++) {
+		for (i = 0; i < 4; i++) {
+			const struct test_slot *s = &f->medium.copies[copy][i];
+
+			CHECK(s->length == history[i].size);
+			CHECK(!memcmp(s->data, history[i].data, s->length));
+		}
+		CHECK(lab.extra[0][copy].data[0] == 3);
+		CHECK(lab.extra[1][copy].data[0] == 3);
+	}
+	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
+	CHECK(!entelea_broker_inspect(&f->broker, &f->context, 41, &view));
+	CHECK(view.receipt.result == ENTELEA_E_TIMEOUT && view.sequence == 2);
+	CHECK(view.acknowledged && view.released && !f->broker.held_slots);
+	CHECK(view.usage.value[0] == 7 && f->broker.held.cpu_us == 7);
+	CHECK(send_proof(&proof) == ENTELEA_E_STALE);
+	proof = event(41, 2, ENTELEA_CLEANED);
+	proof.usage.value[0] = 7;
+	CHECK(!send_proof(&proof));
+	CHECK(!lab.executed && !lab.calls[ENTELEA_DISPATCH]);
+	CHECK(f->medium.commits == 2 && f->broker.held.cpu_us == 7);
+	return true;
+}
+
+/*
+ * 故障注入后重算两层校验，两个副本给出同一份故障记录。
+ * 多段用例只改段头，整笔摘要不变。参数仅取前四个测试槽。
+ */
+static bool reseal(size_t index, bool single)
+{
+	struct test_slot *s = &f->medium.copies[0][index];
+	size_t size = s->length - 32;
+
+	if (single)
+		CHECK(!test_sha256(s->data + 66, size - 66, s->data + 34));
+	CHECK(!test_sha256(s->data, size, s->data + size));
+	f->medium.copies[1][index] = *s;
+	return true;
+}
+
+static bool corrupt_history(void)
+{
+	CHECK(entelea_broker_recover(&f->broker, &f->storage) ==
+	      ENTELEA_E_CORRUPT);
+	CHECK(f->broker.blocked && f->broker.held_slots == 1);
+	CHECK(!lab.executed && !lab.calls[ENTELEA_DISPATCH]);
+	return true;
+}
+
+/* 每项偏差都从独立的健康账本开始，只改变指定条件。 */
+enum damage {
+	BAD_RESULT,
+	SHORT_BODY,
+	EXTRA_BYTE,
+	UNKNOWN_FORMAT,
+	WIDE_OLD_RESULT,
+};
+
+static bool damage_result(enum damage fault)
+{
+	struct entelea_broker_evidence proof;
+	struct test_slot *s = &f->medium.copies[0][3];
+
+	if (fault == WIDE_OLD_RESULT) {
+		CHECK(restore_history(4));
+		/* 低位仍为合法值 8，不能在检查前丢掉高位。 */
+		s->data[s->length - 48] = 1;
+	} else {
+		CHECK(restore_history(3));
+		proof = event(41, 1, ENTELEA_RESULT);
+		proof.result = ENTELEA_E_IO;
+		CHECK(!send_proof(&proof));
+		CHECK(s->data[0] == 3 && s->length == 482);
+		if (fault == BAD_RESULT) {
+			/* 将 -8 改成表外的 -17。 */
+			s->data[s->length - 41] = 0xef;
+		} else if (fault == UNKNOWN_FORMAT) {
+			s->data[0] = 99;
+		} else {
+			/* 单段长度 384，调整总长末字节不会进位或借位。 */
+			int delta = fault == SHORT_BODY ? -1 : 1;
+
+			s->length = (size_t)(482 + delta);
+			s->data[25] = (uint8_t)(128 + delta);
+		}
+	}
+	CHECK(reseal(3, true) && corrupt_history());
+	return true;
+}
+
+static bool ledger_formats(void)
+{
+	const uint8_t timeout[] = { 0xff, 0xff, 0xff, 0xf7 };
+	const uint8_t failure[] = { 0xff, 0xff, 0xff, 0xf8 };
+	struct entelea_broker_evidence proof;
+	struct test_slot *s;
+	struct entelea_broker_proposal p;
+
+	/* 升级时只完成了交接，之后由原任务的证明触发终态。 */
+	CHECK(restore_history(2));
+	proof = event(41, 1, ENTELEA_RESULT);
+	proof.result = ENTELEA_E_IO;
+	CHECK(!send_proof(&proof));
+	s = &f->medium.copies[0][2];
+	CHECK(s->data[0] == 3 && s->length == sizeof(old_failure) - 8);
+	/* 最后一个字段是八字节结果长度，此后只有介质封印。 */
+	CHECK(!memcmp(s->data + s->length - 44, failure, sizeof(failure)));
+	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
+	CHECK(inspect(41, ENTELEA_E_IO, 0) && !lab.executed);
+
+	CHECK(damage_result(BAD_RESULT) && damage_result(SHORT_BODY));
+	CHECK(damage_result(EXTRA_BYTE) && damage_result(UNKNOWN_FORMAT));
+	CHECK(damage_result(WIDE_OLD_RESULT));
+
+	/* 新格式关闭原因从 66 字节段头之后的第 88 字节偏移开始。 */
+	CHECK(setup(1));
+	p = proposal(41, 2, 0);
+	CHECK(issue(&p) && submit(&p, 0));
+	CHECK(!entelea_broker_step(&f->broker));
+	f->current.now.ticks = 20;
+	CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_TIMEOUT);
+	s = &f->medium.copies[0][2];
+	CHECK(s->data[0] == 3 && s->length == sizeof(old_timeout) - 4);
+	CHECK(!memcmp(s->data + 154, timeout, sizeof(timeout)));
+	/* 关闭原因在事件头。表外值属于编码损坏，不是执行引用冲突。 */
+	s->data[157] = 0xef;
+	CHECK(reseal(2, true));
+	CHECK(entelea_broker_recover(&f->broker, &f->storage) ==
+	      ENTELEA_E_CORRUPT);
+	CHECK(f->broker.blocked && f->broker.held_slots == 1);
+	CHECK(lab.executed == 1 && lab.calls[ENTELEA_DISPATCH] == 1);
+
+	/* 版本回退。旧交接本身完全合法，且能绑定同一个请求。 */
+	CHECK(setup(1));
+	CHECK(issue(&p) && submit(&p, 0));
+	install(1, history[1]);
+	CHECK(corrupt_history());
+	return true;
+}
+
 static bool recovery(void)
 {
 	struct entelea_broker_proposal p;
@@ -790,6 +998,11 @@ static bool recovery(void)
 		};
 	CHECK(issue(&p) && submit(&p, 0));
 	CHECK(f->medium.heads[0] == 2 && f->broker.count == 1);
+	/* 首段标作旧版，续段仍为新版。不能在同一笔中升级。 */
+	f->medium.copies[0][0].data[0] = 2;
+	CHECK(reseal(0, false) && corrupt_history());
+	f->medium.copies[0][0].data[0] = 3;
+	CHECK(reseal(0, false));
 	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
 	CHECK(inspect(41, ENTELEA_PENDING, 0) && !lab.executed);
 	a = event(41, 1, ENTELEA_NOT_DELIVERED);
@@ -837,6 +1050,7 @@ static bool queue(void)
 	CHECK(entelea_broker_enqueue(&f->broker, &f->context, &p, &spare) ==
 	      ENTELEA_E_BUSY);
 	CHECK(spare.writer == 8 && spare.number == 9);
+	CHECK(f->broker.serial == 8);
 	CHECK(entelea_broker_take(&f->broker, &f->context, t[0], &a) ==
 	      ENTELEA_PENDING);
 	c = proposal(42, 3, ENTELEA_OP_CANCEL);
@@ -851,9 +1065,14 @@ static bool queue(void)
 	      ENTELEA_E_BUSY);
 	CHECK(entelea_broker_take(&f->broker, &f->context, t[0], &a) ==
 	      ENTELEA_E_STALE);
-	f->broker.serial = UINT64_MAX;
+	f->broker.serial = UINT64_MAX - 1;
+	CHECK(!entelea_broker_enqueue(&f->broker, &f->context, &p, &spare));
+	CHECK(spare.number == UINT64_MAX);
+	spare = (struct entelea_broker_ticket){ 8, 9 };
 	CHECK(entelea_broker_enqueue(&f->broker, &f->context, &p, &spare) ==
 	      ENTELEA_E_RANGE);
+	CHECK(spare.writer == 8 && spare.number == 9);
+	CHECK(f->broker.serial == UINT64_MAX);
 	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
 	CHECK(entelea_broker_take(&f->broker, &f->context, t[1], &a) ==
 	      ENTELEA_E_STALE);
@@ -1197,6 +1416,9 @@ int main(void)
 	if (!recovery())
 		return 1;
 	puts("PASS: Broker recovery");
+	if (!upgrade() || !ledger_formats())
+		return 1;
+	puts("PASS: Broker ledger upgrade and signed results");
 	if (!queue())
 		return 1;
 	puts("PASS: Broker queue");

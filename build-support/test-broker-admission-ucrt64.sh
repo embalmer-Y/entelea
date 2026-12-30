@@ -36,7 +36,9 @@ compile_module() {
 }
 
 # 生产源码不能访问测试夹具或注入故障的后端。
-compile_module framework/common/src/time.c
+for name in time bytes encoding digest; do
+	compile_module "framework/common/src/$name.c"
+done
 compile_module framework/safety-identity/src/identity.c "$identity"
 compile_module framework/update-delivery/src/delivery.c "$delivery"
 compile_module framework/app-manager/src/app_discovery.c "${app[@]}"
@@ -54,12 +56,14 @@ for name in broker admission_record "${lifecycle[@]}"; do
 	compile_module "framework/action-broker/src/$name.c" "${broker[@]}"
 done
 compile_module framework/host/src/host_diagnostics.c
+compile_module framework/host/src/host_clock.c
 
 test_flags=("${broker[@]}" -Itests/support)
 compile_module tests/support/sha256_ucrt64.c "${test_flags[@]}"
 compile_module tests/support/admission_store.c "${test_flags[@]}"
 calls=("$out"/{action_call,action_envelope,call_encode}.o)
-journal=("$out"/{journal,admission_store,admission_audit}.o)
+journal=("$out"/{journal,admission_store,admission_audit}.o
+	"$out"/{bytes,encoding,digest}.o)
 "$cc" "${flags[@]}" "${test_flags[@]}" -iquote framework/action-broker/src \
 	tests/contract/action-broker/action_call.c "${calls[@]}" \
 	"$out/sha256_ucrt64.o" -lbcrypt -o "$out/test-call.exe"
@@ -79,6 +83,13 @@ echo 'PASS: Mirrored journal, critical audit and commit boundary'
 	-o "$out/test-admission.exe"
 "$out/test-admission.exe"
 echo 'PASS: Admission, replay, faults, recovery and 32 two-thread races'
+
+# 对同一时点与相同摘要，分别核对公共表示及领域返回码。
+"$cc" "${flags[@]}" "${test_flags[@]}" -iquote framework/host/src \
+	tests/integration/common/consumers.c "${journal[@]}" \
+	"$out"/{time,host_clock,identity,delivery,action_request,sha256_ucrt64}.o \
+	-lbcrypt -o "$out/test-consumers.exe"
+"$out/test-consumers.exe"
 
 # 新模块仍链接同一份生产对象。测试可读取模块内部的规范编码器。
 for suite in contract/action-broker/proposal integration/action-broker/lifecycle; do

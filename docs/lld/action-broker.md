@@ -1200,4 +1200,5 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 | [完整只读调用](#read-only-envelope) | 第 39 批与第 40 批已获所有者批准。[UCRT64 合同测试](../../tests/contract/action-broker/action_call.c)已核对字段、固定样例、截断、目标、参数和资源，保留 M1 片段入口 |
 | [受理与恢复](../integration/broker-admission.md) | 第 40 批已获所有者批准。[UCRT64 集成测试](../../tests/integration/broker-admission/admission.c)已核对准入、授权查询、双线程争用、去重、故障隔离与恢复。仅到 `ACCEPTED` |
 | [从提案到清理](../integration/broker-lifecycle.md) | 第 41 批已获所有者批准。[UCRT64 场景](../integration/broker-lifecycle.md#acceptance)覆盖格式 2、三类入口、授权、一次交接、持续操作、回执结算、故障和恢复 |
+| [账本结果编码与排队号](../integration/broker-lifecycle.md#journal) | 第 42 批已获所有者批准。UCRT64 已验证格式 1、2 读取，格式 3 追加，跨版证明去重、混版拒绝和排队号耗尽。调用消息格式与回执迁移不变 |
 | 产品接入与验收 | 未验证真实介质断电、执行端隔离、物理效果、跨设备认证或独立保护抢占 |

@@ -556,6 +556,7 @@ Broker 准入不要求人逐次确认。已有授权覆盖的操作可以按策�
 | [M3 可信主体与只读实例](integration/app-discovery.md) | 第 38 批已获所有者批准。[UCRT64 离线测试](integration/app-discovery.md#acceptance)已核对私有通道、测试包资格、实例代际、语义与健康期限。仅返回宿主内部匹配结果，未准入或派发 |
 | [M3 完整只读调用与受理](integration/broker-admission.md) | 第 39、40 批已获所有者批准。[UCRT64 离线测试](integration/broker-admission.md#acceptance)已核对整份调用、授权、争用、重投、关键审计和故障恢复。仅到 `ACCEPTED`，未派发，未验证实际掉电持久性 |
 | [Action Broker 从提案到清理](integration/broker-lifecycle.md) | 第 41 批已获所有者批准。[UCRT64 离线验证](integration/broker-lifecycle.md#acceptance)覆盖三类入口、持续授权、取消、独立证据、回执结算、额度和恢复。使用测试执行端，未完成 M3 跨模块联调与产品验收 |
+| [Common 公共表示和跨模块验证](lld/common.md#common-checks) | 第 42 批已获所有者批准。UCRT64 已验证计数边界、有界字节、摘要、定宽结果码及跨模块时基，C 与 Python 双向样例通过。[生命周期账本](integration/broker-lifecycle.md#journal)保留旧记录读取，新事件写格式 3。未验证真实介质升级、硬件或产品行为 |
 | [命名与版本边界](#modular-upgrade) | 请求类型、Common 注释与测试诊断的修订已通过评审。已核对版本与请求片段的格式版本，只读操作的接口版本另行核对。[本机只读调用](lld/action-broker.md#read-only-envelope)也分别核对两种版本。回执状态和迁移规则不变 |
 | [总架构图](#architecture)与[执行入口](#action-classes)、[持续授权](lld/action-broker.md#bounded-operation)、[网络通道](lld/communication.md#network-channel)与[物理作业](lld/physical-io.md#work-permit) | 设计修订待所有者评审。[入口映射](lld/action-broker.md#target-kind)已在宿主验证。实际目标绑定、持续执行、网络与设备行为未验收 |
 | 认知、感知、App 与实际 I/O | 未实现。优先验证本地闭环、能力迁移与学习对照，不将模型选型或真机性能视为已确认 |

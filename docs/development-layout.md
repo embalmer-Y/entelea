@@ -43,7 +43,13 @@ SDK、交叉编译器、sysroot 和完整的厂商工具链安装在仓库外。
 封装中的逻辑字段读取、
 字节前缀与请求号读取、执行入口读取、截止时间读取、幂等声明读取、
 版本与请求片段解码、回执单字段校验、回执组合与完整对象校验、
-初始回执构造，共二十组合同测试、三组宿主单元测试和两组宿主集成测试。
+初始回执构造，以及[公共字节、摘要与计数边界](../tests/contract/common/boundaries.c)。
+共二十一组合同测试、三组宿主单元测试和两组宿主集成测试。
+
+该入口还编译 `test-projection.exe`。运行后在仓库根目录用本机 CPython 3.12.10
+执行 `python -I tests/contract/common/projection.py`，单独进行
+[双向字节验证](lld/common.md#common-checks)。脚本只使用标准库，临时数据放在
+测试程序所在的构建目录。Python 不参与生产构建。
 
 脚本将 [Common 时间实现](../framework/common/src/time.c)单独编译一次，
 生成 `build/windows-x86_64/ucrt64/time.o`。同步时钟读取、可控时钟、时基检查、
@@ -55,7 +61,7 @@ SDK、交叉编译器、sysroot 和完整的厂商工具链安装在仓库外。
 宿主缓冲区实现及其两组测试使用 Common 和 `framework/host/include/` 的公开头文件。
 [缓冲区表示检查](../tests/contract/host/task_buffer.c)只需头文件。
 [长度与写入测试](../tests/contract/host/task_buffer_write.c)链接由
-[宿主缓冲区实现](../framework/host/src/task_buffer.c)单独编译的 `task_buffer.o`。
+[宿主缓冲区实现](../framework/host/src/task_buffer.c)单独编译的 `task_buffer.o` 和 Common 的 `bytes.o`。
 
 [宿主时钟](../framework/host/src/host_clock.c)、[诊断记录](../framework/host/src/host_diagnostics.c)、
 [任务槽](../framework/host/src/task_slot.c)、[生命周期](../framework/host/src/host_lifecycle.c)
@@ -72,7 +78,7 @@ SDK、交叉编译器、sysroot 和完整的厂商工具链安装在仓库外。
 | [时钟](../tests/unit/host/host_clock.c) | `time.o`、`host_clock.o` |
 | [诊断](../tests/unit/host/host_diagnostics.c) | `time.o`、`host_clock.o`、`host_diagnostics.o` |
 | [任务槽](../tests/unit/host/task_slot.c) | `time.o`、`host_clock.o`、`host_diagnostics.o`、`task_slot.o` |
-| [生命周期集成](../tests/integration/minimal-host/lifecycle.c)与[单槽任务集成](../tests/integration/minimal-host/task.c) | `time.o`、`host_clock.o`、`host_diagnostics.o`、`task_slot.o`、`host_lifecycle.o`、`task_buffer.o`、`action_request.o`、`host_task.o` |
+| [生命周期集成](../tests/integration/minimal-host/lifecycle.c)与[单槽任务集成](../tests/integration/minimal-host/task.c) | `time.o`、`host_clock.o`、`host_diagnostics.o`、`task_slot.o`、`host_lifecycle.o`、`task_buffer.o`、`bytes.o`、`action_request.o`、`host_task.o` |
 
 [Action Broker](lld/action-broker.md#broker-linkage) 的三份实现各编译一次。
 单项截止时间判断测试和两组宿主集成测试共用 `action_request.o` 与 Common 的 `time.o`。
@@ -93,7 +99,7 @@ SDK、交叉编译器、sysroot 和完整的厂商工具链安装在仓库外。
 
 在同一终端运行 [`bash build-support/test-app-discovery-ucrt64.sh`](../build-support/test-app-discovery-ucrt64.sh)
 验证[可信主体与只读实例](integration/app-discovery.md#acceptance)。该入口独立编译
-Common 时间、[身份](../framework/safety-identity/src/identity.c)、
+Common 时间与摘要、[身份](../framework/safety-identity/src/identity.c)、
 [交付资格](../framework/update-delivery/src/delivery.c)和[只读查找](../framework/app-manager/src/app_discovery.c)。
 前两个领域模块各自只依赖 Common。App Manager 使用它们的公开接口和 Broker 的入口常量。
 只有测试源码引入 `tests/support/`。两个单元测试和一个集成测试的产物写在
@@ -103,17 +109,21 @@ Common 时间、[身份](../framework/safety-identity/src/identity.c)、
 独立验证[完整调用与受理](integration/broker-admission.md#acceptance)和
 [动作从提案到清理](integration/broker-lifecycle.md#acceptance)。合同测试、
 账本与关键审计单元测试、双线程集成测试写入 `build/windows-x86_64/ucrt64/broker-admission/`。
+该入口也运行[多使用方对照](../tests/integration/common/consumers.c)和
+[账本升级测试](integration/broker-lifecycle.md#journal)。固定的
+[旧账本样本](../tests/support/ledger_history.h)只含测试数据。
 [故障介质](../tests/support/admission_store.c)只供测试。生产模块通过回调使用摘要服务。
 [UCRT64 测试适配器](../tests/support/sha256_ucrt64.c)用 `-lbcrypt` 连接本机
 Microsoft Windows 自带的 CNG，实测 `System32/bcrypt.dll` 文件版本 `10.0.26100.9949`。
 该系统组件随 Windows 许可使用，项目不分发其二进制文件。头文件和导入库来自下表的
 MinGW-w64。无需下载额外依赖。
 
-本次使用本机已有的工具。下表按 MSYS2 包元数据记录来源、版本和许可证。
+本次使用本机已有的工具。CPython 按本机安装信息记录，其余按 MSYS2 包元数据记录。
 GCC、Binutils、MinGW-w64 的包名前缀均为 `mingw-w64-ucrt-x86_64-`。
 
 | 工具 | 包版本 | 许可证 |
 | --- | --- | --- |
+| [CPython](https://www.python.org/downloads/release/python-31210/) 本机解释器及标准库，仅用于离线互测 | `3.12.10` | PSF-2.0，附带许可见安装目录的 `LICENSE.txt` |
 | [GCC](https://gcc.gnu.org/) 的 `gcc`、`libgcc` | `16.2.0-7` | GPL-3.0-or-later WITH GCC-exception-3.1 AND GFDL-1.3-or-later |
 | [Binutils](https://www.gnu.org/software/binutils/) | `2.47-5` | GPL-3.0-or-later AND GPL-2.0-or-later AND LGPL-3.0-or-later AND LGPL-2.0-or-later |
 | [MinGW-w64](https://www.mingw-w64.org/) 的 `crt`、`headers` | `14.0.0.r777.g38da246f8-2` | `crt` 为 ZPL-2.1，`headers` 为 ZPL-2.1 AND LGPL-2.1-or-later |

@@ -461,6 +461,8 @@ sequenceDiagram
 给一个或三个都返回 `ENTELEA_E_RANGE`。长度相等返回 `ENTELEA_OK`，不读取内容。
 
 `entelea_task_buffer_write(input, output, &offset)` 只负责同步复制。
+宿主保留任务参数类型，按值转成[Common 的只读和可写视图](../lld/common.md#byte-views)，
+由 `entelea_bytes_write` 核对偏移与剩余空间。视图不延长输入寿命。
 `output.capacity` 是从缓冲区起点算起的总容量，`offset` 是下一次写入的
 字节位置。按下表从上到下判断，任何错误都保留整个目标缓冲区和原偏移。
 

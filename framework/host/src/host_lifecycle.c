@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "host_lifecycle.h"
 
+#include <entelea/counter.h>
+
 /* 执行端已解除或从未接入。清理槽失败时，保留它依赖的两项绑定。 */
 static entelea_result_t release_slot_and_bindings(struct entelea_host *host)
 {
@@ -22,6 +24,7 @@ entelea_result_t entelea_host_start(struct entelea_host *host,
 {
 	const struct entelea_host_executor *executor;
 	entelea_result_t result, cleanup;
+	uint64_t generation;
 
 	if (!host || !config || !config->source || !config->record)
 		return ENTELEA_E_INVALID;
@@ -29,8 +32,9 @@ entelea_result_t entelea_host_start(struct entelea_host *host,
 		return ENTELEA_E_STATE;
 
 	/* 在采样或清零诊断记录前，先排除无法分配代次或解除的配置。 */
-	if (host->generation == UINT64_MAX)
-		return ENTELEA_E_RANGE;
+	result = entelea_counter_next(host->generation, &generation);
+	if (result)
+		return result;
 	executor = &config->executor;
 	if (!executor->attach || !executor->detach)
 		return ENTELEA_E_UNAVAILABLE;
@@ -63,7 +67,7 @@ entelea_result_t entelea_host_start(struct entelea_host *host,
 	host->tasks = config->tasks;
 	/* 新代次的首项任务从 1 开始。重复启动失败不能消耗或重置序号。 */
 	host->sequence = 0;
-	host->generation++;
+	host->generation = generation;
 	host->state = ENTELEA_HOST_READY;
 	return ENTELEA_OK;
 

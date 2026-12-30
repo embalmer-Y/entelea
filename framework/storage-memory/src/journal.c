@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <entelea/journal.h>
 
+#include <entelea/digest.h>
+
 #include <string.h>
 
-#define SEAL_SIZE 32
+#define SEAL_SIZE ENTELEA_SHA256_BYTES
 
 /* 存储回调必须同步给出结论，不能把 PENDING 误认为已经提交。 */
 static entelea_result_t status(entelea_result_t code)
@@ -42,6 +44,24 @@ entelea_result_t entelea_journal_count(const struct entelea_journal *j,
 	return ENTELEA_OK;
 }
 
+/*
+ * 日志格式只允许整份 SHA-256。调用方已按记录长度切出末尾封印，
+ * 不把封印本身纳入计算。相等仅说明内容匹配，不能证明写入来源。
+ */
+static bool seal_matches(const uint8_t *digest, const uint8_t *seal)
+{
+	struct entelea_digest_ref calculated = {
+		.algorithm_id = ENTELEA_DIGEST_SHA256,
+		.byte_length = SEAL_SIZE,
+		.bytes = { digest, SEAL_SIZE },
+	};
+	struct entelea_digest_ref stored = calculated;
+	bool same;
+
+	stored.bytes.data = seal;
+	return !entelea_digest_equal(&calculated, &stored, &same) && same;
+}
+
 /* 暂存核对也走同一路径，但调用者必须先确认序号和提交边界。 */
 static entelea_result_t
 read_pair(const struct entelea_journal *j, size_t index,
@@ -65,7 +85,7 @@ read_pair(const struct entelea_journal *j, size_t index,
 		result = status(j->sha256(data, size, digest));
 		if (result != ENTELEA_OK)
 			return result;
-		if (memcmp(digest, data + size, SEAL_SIZE))
+		if (!seal_matches(digest, data + size))
 			return ENTELEA_E_CORRUPT;
 
 		/*

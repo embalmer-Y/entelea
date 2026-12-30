@@ -27,6 +27,7 @@ app=(-Iframework/app-manager/include -Iframework/action-broker/include)
 
 # 生产代码只使用模块公开头文件。身份和交付各自只依赖 Common。
 "$cc" "${common[@]}" -c framework/common/src/time.c -o "$out/time.o"
+"$cc" "${common[@]}" -c framework/common/src/digest.c -o "$out/digest.o"
 "$cc" "${common[@]}" "$identity" -c framework/safety-identity/src/identity.c \
 	-o "$out/identity.o"
 "$cc" "${common[@]}" "$delivery" -c framework/update-delivery/src/delivery.c \
@@ -42,12 +43,12 @@ tests=("${common[@]}" "$identity" "$delivery" -Itests/support)
 echo 'PASS: Trusted caller and credential lifetime'
 
 "$cc" "${tests[@]}" tests/unit/update-delivery/delivery.c \
-	"$out/delivery.o" "$out/time.o" -o "$out/test-delivery.exe"
+	"$out/delivery.o" "$out/digest.o" "$out/time.o" -o "$out/test-delivery.exe"
 "$out/test-delivery.exe"
 echo 'PASS: Offline package qualification and deployment binding'
 
 "$cc" "${tests[@]}" "${app[@]}" tests/integration/app-discovery/discovery.c \
 	"$out/app_discovery.o" "$out/identity.o" "$out/delivery.o" \
-	"$out/time.o" -o "$out/test-discovery.exe"
+	"$out/time.o" "$out/digest.o" -o "$out/test-discovery.exe"
 "$out/test-discovery.exe"
 echo 'PASS: Read-only app registration, discovery and revalidation'

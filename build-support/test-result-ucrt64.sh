@@ -59,6 +59,17 @@ echo 'PASS: Common instant comparison'
 "$out/test-instant-delta.exe"
 echo 'PASS: Common instant deltas in ticks and nanoseconds'
 
+# 跨语言样例由独立的 Python 入口调用。此脚本只需 UCRT64。
+for name in bytes digest encoding; do
+	"$cc" "${cflags[@]}" -c "framework/common/src/$name.c" \
+		-o "$out/$name.o"
+done
+"$cc" "${cflags[@]}" tests/contract/common/boundaries.c \
+	"$out"/{bytes,encoding,digest}.o -o "$out/test-boundaries.exe"
+"$out/test-boundaries.exe"
+"$cc" "${cflags[@]}" tests/contract/common/projection.c \
+	"$out"/{bytes,encoding}.o -o "$out/test-projection.exe"
+
 # 宿主缓冲区只依赖 Common。独立的表示检查仍然只需要头文件。
 host_flags=("${cflags[@]}" -Iframework/host/include)
 "$cc" "${host_flags[@]}" tests/contract/host/task_buffer.c \
@@ -69,7 +80,7 @@ echo 'PASS: Host task input and output buffers'
 "$cc" "${host_flags[@]}" -c framework/host/src/task_buffer.c \
 	-o "$out/task_buffer.o"
 "$cc" "${host_flags[@]}" tests/contract/host/task_buffer_write.c \
-	"$out/task_buffer.o" -o "$out/test-task-buffer-write.exe"
+	"$out/task_buffer.o" "$out/bytes.o" -o "$out/test-task-buffer-write.exe"
 "$out/test-task-buffer-write.exe"
 echo 'PASS: Host task input length and bounded writes'
 
@@ -129,7 +140,7 @@ host_flags+=(-Iframework/action-broker/include)
 
 # 生命周期与任务管理共用同一份停止实现。测试替身只编入对应测试。
 host_objects=("$out/host_task.o" "$out/host_lifecycle.o" "$out/task_slot.o"
-	"$out/task_buffer.o" "$out/host_diagnostics.o" "$out/host_clock.o"
+	"$out/task_buffer.o" "$out/bytes.o" "$out/host_diagnostics.o" "$out/host_clock.o"
 	"$out/action_request.o" "$out/time.o")
 "$cc" "${host_flags[@]}" -iquote framework/host/src -Itests/support \
 	tests/integration/minimal-host/lifecycle.c "${host_objects[@]}" \
