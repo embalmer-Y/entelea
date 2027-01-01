@@ -89,19 +89,19 @@ static const struct limit_case limits[] = {
 	{ { source, SIZE_MAX / 2 + 1 }, true, 2, 0, ENTELEA_E_NOMEM },
 };
 
-static bool check_unchanged(const struct limit_case *c)
+static bool check_unchanged(const struct limit_case *test_case)
 {
 	uint8_t bytes[] = { 0xaa, 0xbb };
 	const uint8_t before[] = { 0xaa, 0xbb };
 	struct entelea_task_output output = {
-		.data = c->has_output ? bytes : NULL,
-		.capacity = c->capacity,
+		.data = test_case->has_output ? bytes : NULL,
+		.capacity = test_case->capacity,
 	};
-	size_t offset = c->start;
+	size_t offset = test_case->start;
 	entelea_result_t result;
 
-	result = entelea_task_buffer_write(c->input, output, &offset);
-	return result == c->expected && offset == c->start &&
+	result = entelea_task_buffer_write(test_case->input, output, &offset);
+	return result == test_case->expected && offset == test_case->start &&
 	       !memcmp(bytes, before, sizeof(bytes));
 }
 
@@ -137,10 +137,11 @@ int main(void)
 	size_t i, size, capacity, start;
 
 	for (i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
-		const struct size_case *c = &sizes[i];
+		const struct size_case *test_case = &sizes[i];
 
-		if (entelea_task_input_check_size(c->input, c->required) !=
-		    c->expected) {
+		if (entelea_task_input_check_size(test_case->input,
+						  test_case->required) !=
+		    test_case->expected) {
 			fprintf(stderr, "task input size case %zu\n", i);
 			return 1;
 		}

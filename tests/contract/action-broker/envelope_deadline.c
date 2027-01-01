@@ -58,7 +58,7 @@ static bool check_handoff(void)
 {
 	const entelea_instant_t expected[] = { { 0, 0 }, { 7, 0 } };
 	size_t i, offset;
-	uint64_t id;
+	uint64_t request_id;
 	uint32_t kind;
 	entelea_result_t result;
 
@@ -67,8 +67,9 @@ static bool check_handoff(void)
 		size_t size = sizeof(examples[i]);
 
 		result = entelea_action_envelope_read_request_id(data, size,
-								 &id, &offset);
-		if (result != ENTELEA_OK || id != 41)
+								 &request_id,
+			&offset);
+		if (result != ENTELEA_OK || request_id != 41)
 			return false;
 		result = entelea_action_envelope_read_target_kind(data, size,
 								  &kind,

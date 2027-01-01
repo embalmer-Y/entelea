@@ -8,7 +8,8 @@
 本文描述[最小宿主](../development-plan.md#m2)内一项本地计算从提交到回收的过程。
 具体的任务、时钟读数和容量选择见[测试条件](../testing/minimal-host.md#setup)。
 这个场景不启动受管 App，不授予设备权限，也不创建动作回执。
-线程模型、通用调度器、进程隔离和持久化恢复均在本文范围之外。
+多槽调度、并发推进与动作恢复见[宿主集成设计](host-runtime.md)。这里保留单槽反例，
+进程隔离由运行平台另行验证。
 设计和验证状态见[总开发进度](../hld.md#总开发进度)。
 
 <a id="dependencies"></a>
@@ -372,7 +373,7 @@ sequenceDiagram
 <a id="host-task-diagnostics"></a>
 ### 3.4 怎样核实执行次数并记录任务经过
 
-**谁能证明任务已经开始计算？** 执行端在实际进入计算时，按[启动代次和任务序号](../../framework/host/src/task_id.h)
+**谁能证明任务已经开始计算？** 执行端在实际进入计算时，按[启动代次和任务序号](../../framework/host/include/entelea/task_id.h)
 累计次数。宿主只处理 `poll` 成功返回、标识匹配且整份合法的[报告](../../framework/host/src/host_task.h)。
 交接成功、收到停止请求、调用方超时都不能证明任务是否执行。
 

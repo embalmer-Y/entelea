@@ -21,12 +21,13 @@ static const struct read_step steps[] = {
 };
 
 /* 只比较有意义的字段，结构体填充字节不属于时钟状态。 */
-static bool same_state(const struct entelea_test_clock *a,
-		       const struct entelea_test_clock *b)
+static bool same_state(const struct entelea_test_clock *left,
+		       const struct entelea_test_clock *right)
 {
-	return a->now.clock_id == b->now.clock_id &&
-	       a->now.ticks == b->now.ticks && a->epoch == b->epoch &&
-	       a->fail_read == b->fail_read;
+	return left->now.clock_id == right->now.clock_id &&
+	       left->now.ticks == right->now.ticks &&
+	       left->epoch == right->epoch &&
+	       left->fail_read == right->fail_read;
 }
 
 static bool check_sequence(void)
@@ -121,13 +122,13 @@ static bool check_limits_and_isolation(void)
 	};
 	struct entelea_test_clock other = { .now = { 7, 12 }, .epoch = 1 };
 	const struct entelea_test_clock saved = other;
-	const entelea_clock_t a = { &source, entelea_test_clock_read };
-	const entelea_clock_t b = { &other, entelea_test_clock_read };
+	const entelea_clock_t left = { &source, entelea_test_clock_read };
+	const entelea_clock_t right = { &other, entelea_test_clock_read };
 	struct entelea_test_clock before;
 	entelea_instant_t out = { 0 };
 
 	/* 最后一个非零代次仍然可用，不能提前一代报告耗尽。 */
-	if (entelea_clock_read(&a, &out) != ENTELEA_OK ||
+	if (entelea_clock_read(&left, &out) != ENTELEA_OK ||
 	    out.clock_id != UINT32_MAX || out.ticks != UINT64_MAX ||
 	    entelea_test_clock_restart(&source) != ENTELEA_OK ||
 	    source.epoch != UINT64_MAX || source.now.clock_id != UINT32_MAX ||
@@ -140,9 +141,10 @@ static bool check_limits_and_isolation(void)
 	before = source;
 	return entelea_test_clock_restart(&source) == ENTELEA_E_RANGE &&
 	       same_state(&source, &before) &&
-	       entelea_clock_read(&b, &out) == ENTELEA_OK &&
+	       entelea_clock_read(&right, &out) == ENTELEA_OK &&
 	       out.clock_id == 7 && out.ticks == 12 &&
-	       check_read_error(&a, ENTELEA_E_IO) && same_state(&other, &saved);
+	       check_read_error(&left, ENTELEA_E_IO) &&
+	       same_state(&other, &saved);
 }
 
 int main(void)

@@ -7,13 +7,13 @@
  */
 static entelea_result_t read_head(void *context, unsigned int copy, size_t *out)
 {
-	struct test_medium *m = context;
+	struct test_medium *medium = context;
 
-	if (copy > 1 || m->fault == HEAD_IO)
+	if (copy > 1 || medium->fault == HEAD_IO)
 		return ENTELEA_E_IO;
-	if (m->fault == VERIFY_IO && m->commits)
+	if (medium->fault == VERIFY_IO && medium->commits)
 		return ENTELEA_E_IO;
-	*out = m->heads[copy];
+	*out = medium->heads[copy];
 	return ENTELEA_OK;
 }
 
@@ -21,18 +21,19 @@ static entelea_result_t
 read_slot(void *context, unsigned int copy, size_t index, uint8_t *out,
 	  size_t capacity, size_t *size)
 {
-	struct test_medium *m = context;
-	struct test_slot *s;
+	struct test_medium *medium = context;
+	struct test_slot *slot;
 
-	if (copy > 1 || (index >= 4 && (!m->extra || index >= 96)) ||
-	    m->fault == READ_IO)
+	if (copy > 1 || (index >= 4 && (!medium->extra || index >= 96)) ||
+	    medium->fault == READ_IO)
 		return ENTELEA_E_IO;
-	s = index < 4 ? &m->copies[copy][index] : &m->extra[index - 4][copy];
-	if (s->length > capacity)
+	slot = index < 4 ? &medium->copies[copy][index] :
+		&medium->extra[index - 4][copy];
+	if (slot->length > capacity)
 		return ENTELEA_E_CORRUPT;
-	memcpy(out, s->data, s->length);
-	*size = s->length;
-	if (m->fault == BAD_READBACK && copy && s->length)
+	memcpy(out, slot->data, slot->length);
+	*size = slot->length;
+	if (medium->fault == BAD_READBACK && copy && slot->length)
 		out[0] ^= 1;
 	return ENTELEA_OK;
 }
@@ -44,30 +45,31 @@ read_slot(void *context, unsigned int copy, size_t index, uint8_t *out,
 static entelea_result_t stage(void *context, unsigned int copy, size_t index,
 			      size_t offset, const uint8_t *data, size_t size)
 {
-	struct test_medium *m = context;
-	struct test_slot *s;
+	struct test_medium *medium = context;
+	struct test_slot *slot;
 
-	if (copy > 1 || (index >= 4 && (!m->extra || index >= 96)) ||
-	    index != m->heads[copy])
+	if (copy > 1 || (index >= 4 && (!medium->extra || index >= 96)) ||
+	    index != medium->heads[copy])
 		return ENTELEA_E_CONFLICT;
-	m->stages++;
-	if (m->fault == NO_WRITE)
+	medium->stages++;
+	if (medium->fault == NO_WRITE)
 		return ENTELEA_E_IO;
-	s = index < 4 ? &m->copies[copy][index] : &m->extra[index - 4][copy];
-	if ((offset && offset != s->length) || offset > sizeof(s->data) ||
-	    size > sizeof(s->data) - offset)
+	slot = index < 4 ? &medium->copies[copy][index] :
+		&medium->extra[index - 4][copy];
+	if ((offset && offset != slot->length) || offset > sizeof(slot->data) ||
+	    size > sizeof(slot->data) - offset)
 		return ENTELEA_E_RANGE;
-	if (m->fault == PARTIAL) {
-		s->length = size / 2;
-		memcpy(s->data, data, s->length);
+	if (medium->fault == PARTIAL) {
+		slot->length = size / 2;
+		memcpy(slot->data, data, slot->length);
 		return ENTELEA_E_IO;
 	}
-	if (offset && m->fault == AUDIT_FULL)
+	if (offset && medium->fault == AUDIT_FULL)
 		return ENTELEA_E_NOMEM;
-	if (offset && copy && m->fault == AUDIT_IO)
+	if (offset && copy && medium->fault == AUDIT_IO)
 		return ENTELEA_E_IO;
-	memcpy(s->data + offset, data, size);
-	s->length = offset + size;
+	memcpy(slot->data + offset, data, size);
+	slot->length = offset + size;
 	return ENTELEA_OK;
 }
 
@@ -78,20 +80,20 @@ static entelea_result_t stage(void *context, unsigned int copy, size_t index,
  */
 static entelea_result_t commit(void *context, size_t index)
 {
-	struct test_medium *m = context;
+	struct test_medium *medium = context;
 
-	m->commits++;
-	if (m->heads[0] != index || m->heads[1] != index)
+	medium->commits++;
+	if (medium->heads[0] != index || medium->heads[1] != index)
 		return ENTELEA_E_CONFLICT;
-	if (m->fault == LOST_BEFORE_COMMIT)
+	if (medium->fault == LOST_BEFORE_COMMIT)
 		return ENTELEA_E_IO;
-	if (m->fault == NO_ADVANCE)
+	if (medium->fault == NO_ADVANCE)
 		return ENTELEA_OK;
-	m->heads[0]++;
-	if (m->fault == SPLIT_COMMIT)
+	medium->heads[0]++;
+	if (medium->fault == SPLIT_COMMIT)
 		return ENTELEA_E_IO;
-	m->heads[1]++;
-	return m->fault == LOST_AFTER_COMMIT ? ENTELEA_E_IO : ENTELEA_OK;
+	medium->heads[1]++;
+	return medium->fault == LOST_AFTER_COMMIT ? ENTELEA_E_IO : ENTELEA_OK;
 }
 
 struct entelea_journal test_journal(struct test_medium *medium)

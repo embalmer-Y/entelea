@@ -46,32 +46,33 @@ static const struct mapping_case cases[] = {
 };
 
 /* 逐字段核对输入保持，避免把结构体填充字节当成合同的一部分。 */
-static bool unchanged(const struct entelea_timebase *a,
-		      const struct entelea_timebase *b)
+static bool unchanged(const struct entelea_timebase *left,
+		      const struct entelea_timebase *right)
 {
-	return a->clock_id == b->clock_id && a->epoch == b->epoch &&
-	       a->ticks_per_second == b->ticks_per_second &&
-	       a->valid == b->valid;
+	return left->clock_id == right->clock_id &&
+	       left->epoch == right->epoch &&
+	       left->ticks_per_second == right->ticks_per_second &&
+	       left->valid == right->valid;
 }
 
-static bool check_pair(const struct entelea_timebase *a,
-		       const struct entelea_timebase *b,
+static bool check_pair(const struct entelea_timebase *left,
+		       const struct entelea_timebase *right,
 		       entelea_result_t expected)
 {
-	struct entelea_timebase saved = *a;
-	struct entelea_timebase current = *b;
+	struct entelea_timebase saved = *left;
+	struct entelea_timebase current = *right;
 	const entelea_instant_t at = { 7, 10 };
 	entelea_result_t result;
 
 	/* 两次采样落在同一刻度，结果应当只由时基决定。 */
 	result = entelea_instant_check_timebase(at, &saved, &current);
-	if (result != expected || !unchanged(&saved, a) ||
-	    !unchanged(&current, b))
+	if (result != expected || !unchanged(&saved, left) ||
+	    !unchanged(&current, right))
 		return false;
 
 	result = entelea_clock_check_progress(at, &saved, at, &current);
-	return result == expected && unchanged(&saved, a) &&
-	       unchanged(&current, b);
+	return result == expected && unchanged(&saved, left) &&
+	       unchanged(&current, right);
 }
 
 struct domain_case {
@@ -112,15 +113,18 @@ static bool check_missing_and_domains(void)
 	size_t i;
 
 	for (i = 0; i < sizeof(domains) / sizeof(domains[0]); i++) {
-		const struct domain_case *c = &domains[i];
+		const struct domain_case *test_case = &domains[i];
 		entelea_result_t single, progress;
 
-		single = entelea_instant_check_timebase(c->previous, c->saved,
-							c->current);
-		progress = entelea_clock_check_progress(c->previous, c->saved,
-							c->now, c->current);
-		if (single != c->instant_result ||
-		    progress != c->progress_result) {
+		single = entelea_instant_check_timebase(test_case->previous,
+			test_case->saved,
+							test_case->current);
+		progress = entelea_clock_check_progress(test_case->previous,
+			test_case->saved,
+							test_case->now,
+			test_case->current);
+		if (single != test_case->instant_result ||
+		    progress != test_case->progress_result) {
 			fprintf(stderr, "domain case %zu failed\n", i);
 			return false;
 		}
@@ -207,11 +211,13 @@ int main(void)
 	size_t i;
 
 	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-		const struct mapping_case *c = &cases[i];
+		const struct mapping_case *test_case = &cases[i];
 
 		/* 分别替换两侧，确保旧快照与当前映射都会被检查。 */
-		if (!check_pair(&c->mapping, &reference, c->expected) ||
-		    !check_pair(&reference, &c->mapping, c->expected)) {
+		if (!check_pair(&test_case->mapping, &reference,
+				test_case->expected) ||
+		    !check_pair(&reference, &test_case->mapping,
+				test_case->expected)) {
 			fprintf(stderr, "timebase case %zu failed\n", i);
 			return 1;
 		}

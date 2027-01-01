@@ -8,17 +8,18 @@ static bool ref_valid(const struct entelea_app_ref *ref)
 	return ref->manager_generation && ref->slot && ref->generation;
 }
 
-static bool same_instance(const struct entelea_app_ref *a,
-			  const struct entelea_app_ref *b)
+static bool same_instance(const struct entelea_app_ref *left,
+			  const struct entelea_app_ref *right)
 {
-	return a->manager_generation == b->manager_generation &&
-	       a->slot == b->slot && a->generation == b->generation;
+	return left->manager_generation == right->manager_generation &&
+	       left->slot == right->slot &&
+	       left->generation == right->generation;
 }
 
-static bool operation_valid(const struct entelea_app_operation *op)
+static bool operation_valid(const struct entelea_app_operation *operation)
 {
-	return op->operation_id && op->interface_version && op->input_binding &&
-	       op->output_binding;
+	return operation->operation_id && operation->interface_version &&
+	       operation->input_binding && operation->output_binding;
 }
 
 /* 区分接口不可用与字段含义错误。二者都不能靠解释同名字段来补救。 */

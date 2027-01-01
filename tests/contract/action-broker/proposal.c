@@ -49,19 +49,20 @@ static bool rejected(const uint8_t *data, size_t size, entelea_result_t rc)
 
 static bool check_wire(void)
 {
-	struct entelea_broker_proposal p, copy;
+	struct entelea_broker_proposal proposal, copy;
 	struct broker_bytes wire;
 	uint8_t bad[ENTELEA_BROKER_BYTES + 1] = { 0 };
 	size_t i;
 
-	CHECK(!entelea_broker_decode(message, sizeof(message), &p));
-	CHECK(!p.scope.purpose && p.request.request_id == 41);
-	CHECK(!broker_encode(&p, &wire) && wire.size == sizeof(message));
+	CHECK(!entelea_broker_decode(message, sizeof(message), &proposal));
+	CHECK(!proposal.scope.purpose && proposal.request.request_id == 41);
+	CHECK(!broker_encode(&proposal, &wire) && wire.size == sizeof(message));
 	CHECK(!memcmp(wire.data, message, wire.size));
-	CHECK(!entelea_broker_decode(full, sizeof(full), &p));
-	CHECK(p.scope.zone == 6 && p.scope.purpose == 1 && p.length == 16);
-	CHECK(p.budget.value[8] == 3 && p.target.version == 2);
-	CHECK(!broker_encode(&p, &wire) && wire.size == sizeof(full));
+	CHECK(!entelea_broker_decode(full, sizeof(full), &proposal));
+	CHECK(proposal.scope.zone == 6 && proposal.scope.purpose == 1 &&
+	      proposal.length == 16);
+	CHECK(proposal.budget.value[8] == 3 && proposal.target.version == 2);
+	CHECK(!broker_encode(&proposal, &wire) && wire.size == sizeof(full));
 	CHECK(!memcmp(wire.data, full, wire.size));
 	for (i = 0; i < sizeof(full); i++)
 		CHECK(rejected(full, i, ENTELEA_E_INVALID));
@@ -111,14 +112,14 @@ static bool check_wire(void)
 	 * 参数摘要是否与长度相符由受理用例另行验证。
 	 */
 	for (i = 0; i <= 256; i++) {
-		p.length = i;
-		CHECK(!broker_encode(&p, &wire));
+		proposal.length = i;
+		CHECK(!broker_encode(&proposal, &wire));
 		CHECK(!entelea_broker_decode(wire.data, wire.size, &copy));
 		CHECK(copy.length == i);
-		CHECK(!memcmp(copy.arguments, p.arguments, i));
+		CHECK(!memcmp(copy.arguments, proposal.arguments, i));
 	}
-	p.length++;
-	CHECK(broker_encode(&p, &wire) == ENTELEA_E_RANGE);
+	proposal.length++;
+	CHECK(broker_encode(&proposal, &wire) == ENTELEA_E_RANGE);
 	return true;
 }
 

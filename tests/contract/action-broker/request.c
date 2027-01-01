@@ -69,20 +69,20 @@ _Static_assert(_Generic(cases[0].input.idempotent, bool: 1, default: 0),
 	       "idempotent must be bool");
 
 /* 结构体可能有填充字节。逐字段比较，避免把填充当成请求内容。 */
-static bool same_request(const struct entelea_action_request *a,
-			 const struct entelea_action_request *b)
+static bool same_request(const struct entelea_action_request *left,
+			 const struct entelea_action_request *right)
 {
-	return a->request_id == b->request_id &&
-	       a->target_kind == b->target_kind &&
-	       a->deadline.clock_id == b->deadline.clock_id &&
-	       a->deadline.ticks == b->deadline.ticks &&
-	       a->idempotent == b->idempotent;
+	return left->request_id == right->request_id &&
+	       left->target_kind == right->target_kind &&
+	       left->deadline.clock_id == right->deadline.clock_id &&
+	       left->deadline.ticks == right->deadline.ticks &&
+	       left->idempotent == right->idempotent;
 }
 
 static bool check_case(size_t index, bool idempotent)
 {
-	const struct request_case *c = &cases[index];
-	struct entelea_action_request original = c->input;
+	const struct request_case *test_case = &cases[index];
+	struct entelea_action_request original = test_case->input;
 	struct entelea_action_request request;
 	entelea_result_t actual;
 
@@ -95,10 +95,10 @@ static bool check_case(size_t index, bool idempotent)
 			index, idempotent);
 		return false;
 	}
-	if (actual != c->expected) {
+	if (actual != test_case->expected) {
 		fprintf(stderr, "case %zu idempotent=%d: expected %" PRId32
 			", got %" PRId32 "\n", index, idempotent,
-			c->expected, actual);
+			test_case->expected, actual);
 		return false;
 	}
 

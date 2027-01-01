@@ -110,6 +110,7 @@
 
 | 范围 | 状态 |
 | --- | --- |
+| [第 43 批接口修订](../coding-style.md#interfaces) | 受理审计编码接口补充数据来源、输出与事务归属。行为不变，待集中评审 |
 | [最小宿主的诊断记录绑定](../integration/task-lifecycle.md#host-diagnostics) | 第 32 批已获所有者批准。[UCRT64 单元测试](../../tests/unit/host/host_diagnostics.c)通过。该批仅验证记录借用、计数保留和复用 |
 | [宿主启动与退出中的诊断记录](../integration/task-lifecycle.md#host-lifecycle) | 第 34 批已获所有者批准。[UCRT64 集成测试](../testing/minimal-host.md#startup-cases)已验证争用隔离、启动回退、解除受阻时保留记录和重启清零 |
 | [宿主任务诊断](../integration/task-lifecycle.md#host-task-diagnostics) | 第 37 批已获所有者批准。[UCRT64 离线回放](../testing/minimal-host.md#diagnostic-cases)已核对执行端证据、三项独立计数、丢失条数和满载下的停止与回收。单元测试已验证计数饱和和队列复用 |

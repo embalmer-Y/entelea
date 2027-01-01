@@ -55,11 +55,12 @@ struct integer_sample {
 static bool check_pair(const uint8_t *data, size_t size, size_t start,
 		       uint32_t expected)
 {
-	uint64_t id;
+	uint64_t request_id;
 	size_t offset;
 	entelea_result_t result;
 
-	result = entelea_action_envelope_read_request_id(data, size, &id,
+	result = entelea_action_envelope_read_request_id(data,
+		size, &request_id,
 							 &offset);
 	if (result != ENTELEA_OK || offset != start)
 		return false;

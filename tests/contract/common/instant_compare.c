@@ -27,15 +27,16 @@ static bool check_order(void)
 	 * 预期值只对两个 0 或 1 的判断结果做减法，不对刻度做减法。
 	 */
 	for (i = 0; i < count; i++) {
-		entelea_instant_t a = { limit.clock_id, ticks[i] };
+		entelea_instant_t left = { limit.clock_id, ticks[i] };
 
 		for (j = 0; j < count; j++) {
-			entelea_instant_t b = { limit.clock_id, ticks[j] };
+			entelea_instant_t right = { limit.clock_id, ticks[j] };
 			int expected = (i > j) - (i < j);
 			entelea_result_t result;
 			int order = 42;
 
-			result = entelea_instant_compare(a, &limit, b, &limit,
+			result = entelea_instant_compare(left,
+				&limit, right, &limit,
 							 &limit, &order);
 			if (result != ENTELEA_OK || order != expected) {
 				fprintf(stderr, "ticks[%zu] vs ticks[%zu]: "
@@ -59,10 +60,10 @@ static const struct entelea_timebase zero_rate = { 7, 0, 2, true };
 static const struct entelea_timebase zero_epoch = { 7, 1000, 0, true };
 
 struct rejected_pair {
-	uint32_t a_id;				/* 左侧时点的域 */
-	const struct entelea_timebase *a_saved;	/* 取得左侧时点时的快照 */
-	uint32_t b_id;				/* 右侧时点的域 */
-	const struct entelea_timebase *b_saved;	/* 取得右侧时点时的快照 */
+	uint32_t left_id;				/* 左侧时点的域 */
+	const struct entelea_timebase *left_saved;	/* 左侧时基快照 */
+	uint32_t right_id;				/* 右侧时点的域 */
+	const struct entelea_timebase *right_saved;	/* 右侧时基快照 */
 	const struct entelea_timebase *current;	/* 宿主当前提供的映射 */
 	entelea_result_t expected;		/* 两种顺序都应返回的错误 */
 };
@@ -93,55 +94,61 @@ static const struct rejected_pair rejected[] = {
 	{ 7, &old, 7, &zero_rate, &base, ENTELEA_E_INVALID },
 };
 
-static bool check_rejected(const struct rejected_pair *c)
+static bool check_rejected(const struct rejected_pair *test_case)
 {
-	entelea_instant_t a = { c->a_id, 10 };
-	entelea_instant_t b = { c->b_id, 10 };
+	entelea_instant_t left = { test_case->left_id, 10 };
+	entelea_instant_t right = { test_case->right_id, 10 };
 	entelea_result_t result;
 	int order = 42;
 
 	/* 刻度恰好相同也不能写入 0。哨兵值能暴露任一种顺序的误写。 */
-	result = entelea_instant_compare(a, c->a_saved, b, c->b_saved,
-					 c->current, &order);
-	if (result != c->expected || order != 42)
+	result = entelea_instant_compare(left, test_case->left_saved,
+					 right, test_case->right_saved,
+					 test_case->current, &order);
+	if (result != test_case->expected || order != 42)
 		return false;
 
-	result = entelea_instant_compare(b, c->b_saved, a, c->a_saved,
-					 c->current, &order);
-	return result == c->expected && order == 42;
+	result = entelea_instant_compare(right, test_case->right_saved,
+					 left, test_case->left_saved,
+					 test_case->current, &order);
+	return result == test_case->expected && order == 42;
 }
 
 /* 用字段核对快照，避免比较结构体填充字节。 */
-static bool same_timebase(const struct entelea_timebase *a,
-			  const struct entelea_timebase *b)
+static bool same_timebase(const struct entelea_timebase *left,
+			  const struct entelea_timebase *right)
 {
-	return a->clock_id == b->clock_id && a->epoch == b->epoch &&
-	       a->ticks_per_second == b->ticks_per_second &&
-	       a->valid == b->valid;
+	return left->clock_id == right->clock_id &&
+	       left->epoch == right->epoch &&
+	       left->ticks_per_second == right->ticks_per_second &&
+	       left->valid == right->valid;
 }
 
 static bool check_restart(void)
 {
-	struct entelea_timebase a_saved = old, b_saved = old, current = old;
-	const entelea_instant_t a = { 7, 21 };
-	const entelea_instant_t b = { 7, 10 };
+	struct entelea_timebase left_saved = old, right_saved = old,
+		current = old;
+	const entelea_instant_t left = { 7, 21 };
+	const entelea_instant_t right = { 7, 10 };
 	entelea_result_t result;
 	int order = 42;
 
 	/* 两份快照独立保存。较晚的时点放在左侧仍然可以比较。 */
-	result = entelea_instant_compare(a, &a_saved, b, &b_saved,
+	result = entelea_instant_compare(left, &left_saved, right, &right_saved,
 					 &current, &order);
 	if (result != ENTELEA_OK || order != 1 ||
-	    !same_timebase(&a_saved, &old) || !same_timebase(&b_saved, &old) ||
+	    !same_timebase(&left_saved, &old) ||
+	    !same_timebase(&right_saved, &old) ||
 	    !same_timebase(&current, &old))
 		return false;
 
 	/* 模拟重启后只更换当前映射。即使刻度不同也不能沿用旧结论。 */
 	current = base;
-	result = entelea_instant_compare(a, &a_saved, b, &b_saved,
+	result = entelea_instant_compare(left, &left_saved, right, &right_saved,
 					 &current, &order);
 	return result == ENTELEA_E_STALE && order == 1 &&
-	       same_timebase(&a_saved, &old) && same_timebase(&b_saved, &old) &&
+	       same_timebase(&left_saved, &old) &&
+	       same_timebase(&right_saved, &old) &&
 	       same_timebase(&current, &base);
 }
 

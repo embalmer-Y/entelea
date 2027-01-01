@@ -43,29 +43,29 @@ static const struct sample samples[] = {
 };
 
 /* 按语义逐字段比较，结构体之间的填充字节没有约定值。 */
-static bool same_request(const struct entelea_action_request *a,
-			 const struct entelea_action_request *b)
+static bool same_request(const struct entelea_action_request *left,
+			 const struct entelea_action_request *right)
 {
-	return a->request_id == b->request_id &&
-	       a->target_kind == b->target_kind &&
-	       a->deadline.clock_id == b->deadline.clock_id &&
-	       a->deadline.ticks == b->deadline.ticks &&
-	       a->idempotent == b->idempotent;
+	return left->request_id == right->request_id &&
+	       left->target_kind == right->target_kind &&
+	       left->deadline.clock_id == right->deadline.clock_id &&
+	       left->deadline.ticks == right->deadline.ticks &&
+	       left->idempotent == right->idempotent;
 }
 
 /* 从期望字段独立构造逻辑列表。编号 5 的布尔值在列表中用 0 或 1。 */
-static bool check_logical(const struct entelea_action_request *req)
+static bool check_logical(const struct entelea_action_request *request)
 {
-	const entelea_instant_t *deadline = &req->deadline;
+	const entelea_instant_t *deadline = &request->deadline;
 	const struct entelea_action_field time[] = {
 		{ 1, ENTELEA_ACTION_FIELD_UINT, .value = deadline->clock_id },
 		{ 2, ENTELEA_ACTION_FIELD_UINT, .value = deadline->ticks },
 	};
 	const struct entelea_action_field body[] = {
-		{ 1, ENTELEA_ACTION_FIELD_UINT, .value = req->request_id },
-		{ 3, ENTELEA_ACTION_FIELD_UINT, .value = req->target_kind },
+		{ 1, ENTELEA_ACTION_FIELD_UINT, .value = request->request_id },
+		{ 3, ENTELEA_ACTION_FIELD_UINT, .value = request->target_kind },
 		{ 4, ENTELEA_ACTION_FIELD_OBJECT, .object = { time, 2 } },
-		{ 5, ENTELEA_ACTION_FIELD_BOOL, .value = req->idempotent },
+		{ 5, ENTELEA_ACTION_FIELD_BOOL, .value = request->idempotent },
 	};
 	const struct entelea_action_field outer[] = {
 		{ 1, ENTELEA_ACTION_FIELD_UINT, .value = 1 },
@@ -75,7 +75,7 @@ static bool check_logical(const struct entelea_action_request *req)
 	entelea_result_t code;
 
 	code = entelea_action_envelope_read_request(outer, 2, &out);
-	return code == ENTELEA_OK && same_request(&out, req);
+	return code == ENTELEA_OK && same_request(&out, request);
 }
 
 static bool check(const uint8_t *data, size_t size, entelea_result_t code,
@@ -113,20 +113,21 @@ static bool check_boundaries(void)
 	size_t i, size;
 
 	for (i = 0; i < sizeof(samples) / sizeof(samples[0]); i++) {
-		const struct sample *s = &samples[i];
+		const struct sample *sample = &samples[i];
 
-		if (!check(s->data, s->size, ENTELEA_OK, &s->expected) ||
-		    !check_logical(&s->expected))
+		if (!check(sample->data, sample->size, ENTELEA_OK,
+			   &sample->expected) ||
+		    !check_logical(&sample->expected))
 			return false;
 
 		/* 对每例逐字节截断，再在有效载荷后追加一个零字节。 */
-		for (size = 0; size < s->size; size++) {
-			if (!check(s->data, size, ENTELEA_E_INVALID, NULL))
+		for (size = 0; size < sample->size; size++) {
+			if (!check(sample->data, size, ENTELEA_E_INVALID, NULL))
 				return false;
 		}
-		memcpy(data, s->data, s->size);
-		data[s->size] = 0;
-		if (!check(data, s->size + 1, ENTELEA_E_INVALID, NULL))
+		memcpy(data, sample->data, sample->size);
+		data[sample->size] = 0;
+		if (!check(data, sample->size + 1, ENTELEA_E_INVALID, NULL))
 			return false;
 	}
 	return true;
@@ -182,34 +183,37 @@ static bool check_encoding(void)
 		{ 17, 1, 1, { 0 }, ENTELEA_E_INVALID },
 		{ 17, 1, 1, { 1 }, ENTELEA_E_INVALID },
 	};
-	const struct sample *s = &samples[0];
+	const struct sample *sample = &samples[0];
 	uint8_t data[38];
 	size_t i;
 
 	/* 不定长映射即使以 FF 正确结束，也违反本片段的编码合同。 */
-	memcpy(data, s->data, s->size);
+	memcpy(data, sample->data, sample->size);
 	data[0] = 0xbf;
-	data[s->size] = 0xff;
-	if (!check(data, s->size + 1, ENTELEA_E_INVALID, NULL))
+	data[sample->size] = 0xff;
+	if (!check(data, sample->size + 1, ENTELEA_E_INVALID, NULL))
 		return false;
 
 	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-		const struct replacement *r = &cases[i];
+		const struct replacement *replacement = &cases[i];
 		size_t tail, size;
 
 		/* 先检查样例表本身，防止增补反例时错写替换范围。 */
-		if (r->start > s->size || r->remove > s->size - r->start ||
-		    r->count > sizeof(r->bytes))
+		if (replacement->start > sample->size ||
+		    replacement->remove > sample->size - replacement->start ||
+		    replacement->count > sizeof(replacement->bytes))
 			return false;
-		tail = r->start + r->remove;
-		size = s->size - r->remove + r->count;
+		tail = replacement->start + replacement->remove;
+		size = sample->size - replacement->remove + replacement->count;
 		if (size > sizeof(data))
 			return false;
-		memcpy(data, s->data, r->start);
-		memcpy(data + r->start, r->bytes, r->count);
-		memcpy(data + r->start + r->count, s->data + tail,
-		       s->size - tail);
-		if (!check(data, size, r->code, NULL))
+		memcpy(data, sample->data, replacement->start);
+		memcpy(data + replacement->start, replacement->bytes,
+		       replacement->count);
+		memcpy(data + replacement->start + replacement->count,
+		       sample->data + tail,
+		       sample->size - tail);
+		if (!check(data, size, replacement->code, NULL))
 			return false;
 	}
 	return true;
@@ -217,12 +221,13 @@ static bool check_encoding(void)
 
 int main(void)
 {
-	const struct sample *s = &samples[0];
+	const struct sample *sample = &samples[0];
 	entelea_result_t code;
 
-	code = entelea_action_envelope_decode_request(s->data, s->size, NULL);
+	code = entelea_action_envelope_decode_request(sample->data,
+						      sample->size, NULL);
 	if (code != ENTELEA_E_INVALID ||
-	    !check(NULL, s->size, ENTELEA_E_INVALID, NULL))
+	    !check(NULL, sample->size, ENTELEA_E_INVALID, NULL))
 		return 1;
 	if (!check_boundaries() || !check_versions() || !check_encoding())
 		return 1;

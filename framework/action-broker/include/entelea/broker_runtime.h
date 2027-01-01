@@ -316,16 +316,16 @@ struct entelea_broker_runtime {
 	struct entelea_cost limit;
 	entelea_result_t (*registered)(void *context, uint64_t device,
 				       uint64_t source, uint64_t writer);
-	entelea_result_t (*resolve)(void *context,
-				    const struct entelea_principal *owner,
-				    const struct entelea_broker_proposal *p,
-				    struct entelea_broker_context *current,
-				    struct entelea_broker_rule *rule);
+	entelea_result_t (*resolve)(
+		void *context, const struct entelea_principal *owner,
+		const struct entelea_broker_proposal *proposal,
+		struct entelea_broker_context *current,
+		struct entelea_broker_rule *rule);
 	entelea_result_t (*invoke)(void *context, uint32_t operation,
 				   const struct entelea_broker_job *job,
 				   struct entelea_broker_evidence *out);
-	entelea_result_t (*verify)(void *context,
-				   const struct entelea_broker_evidence *event);
+	entelea_result_t (*verify)(
+		void *context, const struct entelea_broker_evidence *evidence);
 };
 
 /**

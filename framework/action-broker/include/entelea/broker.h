@@ -107,14 +107,38 @@ struct entelea_broker_context {
 	bool adapter_available;
 };
 
+/* 仅用于内存票据容量。控制请求沿用独立队列，不参与此分类。 */
+enum entelea_queue_group {
+	ENTELEA_QUEUE_GENERAL,
+	ENTELEA_QUEUE_SHORT,
+	ENTELEA_QUEUE_CHILD,
+};
+
+/**
+ * struct entelea_broker_host - 可选的可信宿主绑定
+ * @closing: 两条推进路径共用的关停标记，宿主只在新装配时复位。
+ * @paused: 同一动作推进者在证据对账受阻时置位，暂停新许可，保留停止。
+ * @classify: 只查宿主本地的不可变通道绑定，不得访问介质或重入。
+ *            传入 runtime 的上下文及已核实的主体。分类不签发许可。
+ */
+struct entelea_broker_host {
+	const atomic_bool *closing;
+	const bool *paused;
+	enum entelea_queue_group (*classify)(
+		void *context, const struct entelea_broker_context *caller,
+		const struct entelea_principal *owner,
+		const struct entelea_broker_proposal *proposal);
+};
+
 /**
  * struct entelea_broker_storage - 可信宿主为单个逻辑 Broker 绑定的介质
  * @device_id: 执行设备。该设备内一个独占写入者维护请求号及键索引。
  * @source_id: 该账本登记的非零逻辑来源，重建后不变。
  * @slots: 普通调度槽总数。每个未释放的普通请求占一槽，含子请求。
  * @capacity: CPU 和内存总额度，均为正数。
- * @runtime: 可信操作端口。空指针保留只读受理模式，不能派发。
  * @journal: 独占的受保护双副本账本，包含同笔关键审计事件。
+ * @runtime: 可信操作端口。空指针保留只读受理模式，不能派发。
+ * @host: 可选宿主协作。为空时维持原排队和推进规则。
  *
  * 配置、回调和介质在绑定期间地址及含义不变。重建前须停止旧写入者。
  */
@@ -125,11 +149,16 @@ struct entelea_broker_storage {
 	struct entelea_call_budget capacity;
 	const struct entelea_journal *journal;
 	const struct entelea_broker_runtime *runtime;
+	const struct entelea_broker_host *host;
 };
 
 /**
  * struct entelea_admission_entry - 一笔已提交的受理与预留
  * @receipt: 最后一次可靠提交的五字段回执。
+ * @owner: 本次实际授权的主体快照，保护历史查询。
+ * @call: 格式 1 完整调用。格式 2 只在此保留公共索引使用的去重键。
+ * @observed: 最近一次核实的本机时点。
+ * @timebase: 当时可信映射，恢复不重解释旧刻度。
  * @proposal: 受理时的完整提案，旧记录按原字节导入。
  * @view: 对账状态，可能含待回读的结果。公开副本须经 inspect 裁剪。
  * @digest: 规范调用摘要，关联后续审计事件。
@@ -152,13 +181,9 @@ struct entelea_broker_storage {
  * @confirmed: 当前提交的独立效果判据已经满足。
  * @interrupted: 本次启动已收到停止请求回音。
  * @restored: 恢复得到的请求，禁止重新交接。
- * @disputed: 受理与执行证据矛盾，禁止派发及无效果取消，等待核查。
  * @legacy: 旧账本中缺少代次的记录，只允许对账。
  * @cooperative: 受理时登记的单次取消能力。
- * @owner: 本次实际授权的主体快照，保护历史查询。
- * @call: 格式 1 完整调用。格式 2 只在此保留公共索引使用的去重键。
- * @observed: 最近一次核实的本机时点。
- * @timebase: 当时可信映射，恢复不重解释旧刻度。
+ * @disputed: 受理与执行证据矛盾，禁止派发及无效果取消，等待核查。
  */
 struct entelea_admission_entry {
 	struct entelea_action_receipt receipt;
@@ -178,6 +203,7 @@ struct entelea_admission_entry {
 
 /**
  * struct entelea_broker_pending - 排队项只保存值，不保留宿主通道指针
+ * @group: 可信装配选定的排队组，领取或重建前一直占用。
  * @number: 本次启动签发的队号，零代表空位。
  * @owner: 实际入队主体，用于重新判权和领取。
  * @proposal: 独立的提案副本。
@@ -186,6 +212,7 @@ struct entelea_admission_entry {
  * @replay: 命中原调用时置位，领取不再次执行。
  */
 struct entelea_broker_pending {
+	enum entelea_queue_group group;
 	uint64_t number;
 	struct entelea_principal owner;
 	struct entelea_broker_proposal proposal;
@@ -276,10 +303,15 @@ entelea_broker_query(struct entelea_broker *broker,
 /**
  * entelea_broker_recover() - 从独占账本重建索引及预留
  * @broker: 首次启动或待核实的服务。禁止复制正在使用的服务。
- * @storage: 可信绑定，在服务整个使用期保持可用。
+ * @storage: 提供首轮绑定的原对象。地址和引用的后端在使用期保持稳定。
  *
- * Return: 成功为 ENTELEA_OK。损坏返回 ENTELEA_E_CORRUPT，归属、
- * 副本或重复记录冲突返回 ENTELEA_E_CONFLICT。失败保持受限，
+ * 首次调用前将服务置零。已绑定服务按对象地址核实 storage，不能用字段
+ * 相同的临时副本换绑。调用可能读取介质并重建索引和占用量，禁止持有
+ * 指向旧索引的地址。提交应答不明时，须据原请求号核实结果。
+ *
+ * Return: 参数非法返回 ENTELEA_E_INVALID，争用返回 ENTELEA_E_BUSY。
+ * 成功为 ENTELEA_OK。损坏返回 ENTELEA_E_CORRUPT，归属、
+ * 副本或重复记录冲突返回 ENTELEA_E_CONFLICT。重建失败保持受限，
  * 只允许查询已核清的记录，不重放任何操作。
  */
 entelea_result_t
@@ -305,9 +337,9 @@ entelea_broker_decode(const uint8_t *data,
 
 /**
  * entelea_broker_submit() - 同步核验并提交受理记录
- * @b: 独占装配的本机服务，争用直接返回忙。
- * @c: 当前可信通道和查询资格。
- * @p: 只借用本次调用期间的提案。
+ * @broker: 独占装配的本机服务，争用直接返回忙。
+ * @context: 当前可信通道和查询资格。
+ * @proposal: 只借用本次调用期间的提案。
  * @out: 成功写入独立副本，失败保持原值。
  *
  * 写入成功后返回受理回执。重投只返回原请求当前回执，不能据此
@@ -317,34 +349,35 @@ entelea_broker_decode(const uint8_t *data,
  * 缺执行额度返回 ENTELEA_E_BUSY，索引或记录空间不足返回 ENTELEA_E_NOMEM。
  */
 entelea_result_t
-entelea_broker_submit(struct entelea_broker *b,
-		      const struct entelea_broker_context *c,
-		      const struct entelea_broker_proposal *p,
+entelea_broker_submit(struct entelea_broker *broker,
+		      const struct entelea_broker_context *context,
+		      const struct entelea_broker_proposal *proposal,
 		      struct entelea_admission *out);
 
 /**
  * entelea_broker_enqueue() - 有界复制提案，不访问介质或执行端
- * @b: 独占装配的本机服务，争用直接返回忙。
- * @c: 当前可信通道和查询资格。
- * @p: 只借用本次调用期间的提案。
+ * @broker: 独占装配的本机服务，争用直接返回忙。
+ * @context: 当前可信通道和查询资格。
+ * @proposal: 只借用本次调用期间的提案。
  * @ticket: 成功写入独立副本，失败保持原值。
  *
  * 只复制提案和调用者身份，不读取账本或调用执行端。凭据只用于
  * 领取本次排队的判定，不能代替已提交回执。恢复后须按请求号对账。
  *
  * Return: 排队成功返回 ENTELEA_OK，争用或队满返回 ENTELEA_E_BUSY，
- * 本轮编号已耗尽返回 ENTELEA_E_RANGE。
+ * 本轮编号已耗尽返回 ENTELEA_E_RANGE。写入代次不符返回 ENTELEA_E_STALE，
+ * 隔离或关闭返回 ENTELEA_E_STATE。其余沿用提案、身份及绑定核对错误。
  */
 entelea_result_t
-entelea_broker_enqueue(struct entelea_broker *b,
-		       const struct entelea_broker_context *c,
-		       const struct entelea_broker_proposal *p,
+entelea_broker_enqueue(struct entelea_broker *broker,
+		       const struct entelea_broker_context *context,
+		       const struct entelea_broker_proposal *proposal,
 		       struct entelea_broker_ticket *ticket);
 
 /**
  * entelea_broker_take() - 领取排队判定，已决项只消费一次
- * @b: 独占装配的本机服务，争用直接返回忙。
- * @c: 当前可信通道和查询资格。
+ * @broker: 独占装配的本机服务，争用直接返回忙。
+ * @context: 当前可信通道和查询资格。
  * @ticket: 同一启动代次的排队凭据。
  * @out: 成功写入独立副本，失败保持原值。
  *
@@ -352,31 +385,35 @@ entelea_broker_enqueue(struct entelea_broker *b,
  * 未决时保留原排队项。若需了解受理后的状态，按请求号另行查询。
  *
  * Return: 未决返回 ENTELEA_PENDING，已决返回受理时的接口结果，
- * 凭据过期或已被领取返回 ENTELEA_E_STALE。
+ * 凭据过期或已被领取返回 ENTELEA_E_STALE。空参数或零票号返回
+ * ENTELEA_E_INVALID，争用返回 ENTELEA_E_BUSY。身份或绑定检查不通过
+ * 时保留排队项，其他主体不能替原主体领取或丢弃判定。
  */
 entelea_result_t
-entelea_broker_take(struct entelea_broker *b,
-		    const struct entelea_broker_context *c,
+entelea_broker_take(struct entelea_broker *broker,
+		    const struct entelea_broker_context *context,
 		    struct entelea_broker_ticket ticket,
 		    struct entelea_admission *out);
 
 /**
  * entelea_broker_step() - 推进一轮控制、证据、清理及调度
- * @b: 独占装配的本机服务，争用直接返回忙。
+ * @broker: 独占装配的本机服务，争用直接返回忙。
  *
  * 每轮先接纳至多一个控制提案，再推进在途请求和清理，最后处理
  * 至多一个普通提案和一次新交接。已恢复的请求只对账，不重新交接。
  *
  * Return: 有进展且无错误返回 ENTELEA_OK，无进展返回 ENTELEA_E_UNAVAILABLE。
- * 多个错误优先报告提交异常。动作本身的结果须另行查询。
+ * 空指针返回 ENTELEA_E_INVALID，争用返回 ENTELEA_E_BUSY。
+ * 多个错误优先报告提交异常。即使返回错误，仍可能已处理其他请求。
+ * 动作本身的结果须另行查询，禁止据此重复交接。
  */
 entelea_result_t
-entelea_broker_step(struct entelea_broker *b);
+entelea_broker_step(struct entelea_broker *broker);
 
 /**
  * entelea_broker_inspect() - 领取主体有权访问的当前结果副本
- * @b: 独占装配的本机服务，争用直接返回忙。
- * @c: 当前可信通道和查询资格。
+ * @broker: 独占装配的本机服务，争用直接返回忙。
+ * @context: 当前可信通道和查询资格。
  * @request_id: 当前设备内的非零请求号。
  * @out: 成功写入独立副本，失败保持原值。
  *
@@ -387,16 +424,16 @@ entelea_broker_step(struct entelea_broker *b);
  * 未知或他人请求统一返回 ENTELEA_E_PERM。
  */
 entelea_result_t
-entelea_broker_inspect(struct entelea_broker *b,
-		       const struct entelea_broker_context *c,
+entelea_broker_inspect(struct entelea_broker *broker,
+		       const struct entelea_broker_context *context,
 		       uint64_t request_id,
 		       struct entelea_broker_view *out);
 
 /**
  * entelea_broker_cancel() - 受理具有独立审批的单次取消
- * @b: 独占装配的本机服务，争用直接返回忙。
- * @c: 当前可信通道和查询资格。
- * @p: 只借用本次调用期间的提案。
+ * @broker: 独占装配的本机服务，争用直接返回忙。
+ * @context: 当前可信通道和查询资格。
+ * @proposal: 只借用本次调用期间的提案。
  * @out: 成功写入独立副本，失败保持原值。
  *
  * 使用独立的系统请求号和去重键，指明原请求、来源与实例代际。
@@ -406,15 +443,15 @@ entelea_broker_inspect(struct entelea_broker *b,
  * ENTELEA_E_UNSUPPORTED，不会自动改成停止整个实例。
  */
 entelea_result_t
-entelea_broker_cancel(struct entelea_broker *b,
-		      const struct entelea_broker_context *c,
-		      const struct entelea_broker_proposal *p,
+entelea_broker_cancel(struct entelea_broker *broker,
+		      const struct entelea_broker_context *context,
+		      const struct entelea_broker_proposal *proposal,
 		      struct entelea_admission *out);
 
 /**
  * entelea_broker_reconcile() - 核实独立证据并与原操作对账
- * @b: 独占装配的本机服务，争用直接返回忙。
- * @c: 宿主选择的来源。证据的真实性与资格由 verify 独立核验。
+ * @broker: 独占装配的本机服务，争用直接返回忙。
+ * @context: 宿主选择的来源。证据的真实性与资格由 verify 独立核验。
  * @evidence: 仍须独立验真的原始事件。
  *
  * 调用期间只读借用证据。逐项提交许可、新执行事实和迟到清理
@@ -425,8 +462,54 @@ entelea_broker_cancel(struct entelea_broker *b,
  * 同轮还可能报告关权、停止或写入错误，应查询原请求确认实际状态。
  */
 entelea_result_t
-entelea_broker_reconcile(struct entelea_broker *b,
-			 const struct entelea_broker_context *c,
+entelea_broker_reconcile(struct entelea_broker *broker,
+			 const struct entelea_broker_context *context,
 			 const struct entelea_broker_evidence *evidence);
+
+/**
+ * struct entelea_broker_position - 供原执行端核对的持久进展
+ * @ref: 原执行引用，恢复时仍含原写入代次。
+ * @sequence: 已落账的最后一份事实，之前的事实才可退出待交付集合。
+ * @acknowledged: 结果消费确认已落账。
+ * @released: 执行端清理和消费要求均已满足。
+ */
+struct entelea_broker_position {
+	struct entelea_broker_ref ref;
+	uint64_t sequence;
+	bool acknowledged;
+	bool released;
+};
+
+/**
+ * struct entelea_broker_progress - 仅供独占装配使用的只读快照
+ * @floor: 已确认的账本记录数，重建时不得倒退。
+ * @count: 下方有效普通引用数量，含已释放的历史记录。
+ * @positions: 不含提案参数和结果字节。控制操作无外部执行引用。
+ * @pending: 仍有待判定票据或未释放的请求，关闭不得解绑。
+ */
+struct entelea_broker_progress {
+	size_t floor;
+	size_t count;
+	struct entelea_broker_position positions[ENTELEA_BROKER_CAPACITY];
+	bool pending;
+};
+
+/**
+ * entelea_broker_progress() - 固定本轮成功提交的证据下界
+ * @broker: 已恢复的服务。
+ * @host: 原绑定对象，仅可信宿主持有，不能通过请求提供。
+ * @out: 成功才写入独立快照。失败时执行端继续保留原事实。
+ *
+ * 与记录发布共用独占权。读取快照不推进任务，也不代替执行端确认。
+ * 由原后端按完整执行引用核对各自序号，不能把其他请求的提交下界
+ * 当成本任务的释放证明。
+ *
+ * Return: 参数无效、争用、绑定不符或隔离分别返回 E_INVALID、
+ * E_BUSY、E_PERM、E_STATE。成功返回 ENTELEA_OK。
+ */
+entelea_result_t
+entelea_broker_progress(struct entelea_broker *broker,
+			const struct entelea_broker_host *host,
+			struct entelea_broker_progress *out);
 
 #endif /* ENTELEA_BROKER_H */

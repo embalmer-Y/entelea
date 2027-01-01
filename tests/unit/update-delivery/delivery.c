@@ -39,7 +39,8 @@ static bool check_digest(const struct entelea_delivery_qualification *approved)
 	return true;
 }
 
-static bool check_deployment(const struct entelea_delivery_qualification *q)
+static bool
+check_deployment(const struct entelea_delivery_qualification *qualification)
 {
 	struct entelea_delivery_package pkg;
 	uint64_t *fields[] = {
@@ -54,22 +55,24 @@ static bool check_deployment(const struct entelea_delivery_qualification *q)
 		pkg = *installed;
 		*fields[i] ^= UINT64_C(1) << 63;
 		CHECK(entelea_delivery_check_qualification(
-			&pkg, q, before, &mapping) ==
+			&pkg, qualification, before, &mapping) ==
 			(i < 5 ? ENTELEA_E_PERM : ENTELEA_E_STALE));
 		*fields[i] = 0;
 		CHECK(entelea_delivery_check_qualification(
-			&pkg, q, before, &mapping) == ENTELEA_E_INVALID);
+			&pkg, qualification, before,
+			&mapping) == ENTELEA_E_INVALID);
 	}
 	pkg = *installed;
 	pkg.test_only = false;
-	CHECK(entelea_delivery_check_qualification(&pkg, q, before, &mapping) ==
+	CHECK(entelea_delivery_check_qualification(&pkg, qualification,
+						   before, &mapping) ==
 	      ENTELEA_E_PERM);
 	return true;
 }
 
 static bool check_qualification(void)
 {
-	struct entelea_delivery_qualification q = {
+	struct entelea_delivery_qualification qualification = {
 		.package = observer_package,
 		.granted = true,
 		.expires = boundary,
@@ -77,36 +80,41 @@ static bool check_qualification(void)
 	};
 
 	CHECK(entelea_delivery_check_qualification(
-		installed, &q, before, &mapping) == ENTELEA_OK);
-	CHECK(check_digest(&q) && check_deployment(&q));
+		installed, &qualification, before, &mapping) == ENTELEA_OK);
+	CHECK(check_digest(&qualification) && check_deployment(&qualification));
 	CHECK(entelea_delivery_check_qualification(
-		NULL, &q, before, &mapping) == ENTELEA_E_INVALID);
+		NULL, &qualification, before, &mapping) == ENTELEA_E_INVALID);
 	CHECK(entelea_delivery_check_qualification(
 		installed, NULL, before, &mapping) == ENTELEA_E_INVALID);
 	CHECK(entelea_delivery_check_qualification(
-		installed, &q, boundary, &mapping) == ENTELEA_E_STALE);
+		installed, &qualification, boundary, &mapping) ==
+	      ENTELEA_E_STALE);
 	CHECK(entelea_delivery_check_qualification(
-		installed, &q, before, NULL) == ENTELEA_E_UNAVAILABLE);
+		installed, &qualification, before, NULL) ==
+	      ENTELEA_E_UNAVAILABLE);
 
-	q.granted = false;
+	qualification.granted = false;
 	CHECK(entelea_delivery_check_qualification(
-		installed, &q, before, &mapping) == ENTELEA_E_PERM);
-	q.granted = true;
-	q.revoked = true;
+		installed, &qualification, before, &mapping) == ENTELEA_E_PERM);
+	qualification.granted = true;
+	qualification.revoked = true;
 	CHECK(entelea_delivery_check_qualification(
-		installed, &q, before, &mapping) == ENTELEA_E_STALE);
-	q.revoked = false;
-	q.package.test_only = false;
+		installed, &qualification, before, &mapping) ==
+	      ENTELEA_E_STALE);
+	qualification.revoked = false;
+	qualification.package.test_only = false;
 	CHECK(entelea_delivery_check_qualification(
-		installed, &q, before, &mapping) == ENTELEA_E_PERM);
-	q.package = *installed;
-	q.package.manifest.byte_length = 0;
+		installed, &qualification, before, &mapping) == ENTELEA_E_PERM);
+	qualification.package = *installed;
+	qualification.package.manifest.byte_length = 0;
 	CHECK(entelea_delivery_check_qualification(
-		installed, &q, before, &mapping) == ENTELEA_E_INVALID);
-	q.package = *installed;
-	q.timebase.ticks_per_second++;
+		installed, &qualification, before, &mapping) ==
+	      ENTELEA_E_INVALID);
+	qualification.package = *installed;
+	qualification.timebase.ticks_per_second++;
 	CHECK(entelea_delivery_check_qualification(
-		installed, &q, before, &mapping) == ENTELEA_E_STALE);
+		installed, &qualification, before, &mapping) ==
+	      ENTELEA_E_STALE);
 	return true;
 }
 

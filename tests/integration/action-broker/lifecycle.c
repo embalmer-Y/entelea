@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "broker_internal.h"
-#include <broker_fixture.h>
+#include <action_fixture.h>
 #include <ledger_history.h>
 #include <entelea/bytes.h>
 
@@ -8,204 +7,8 @@
 #include <process.h>
 #include <windows.h>
 
-/*
- * 注册目录、许可、执行记录与证据分别存放。只有测试显式签发的调用
- * 才有对应摘要，运行时回调绝不把申请内容直接当作许可。
- */
-struct registration {
-	struct entelea_broker_rule rule;
-	struct entelea_broker_approval approval;
-};
-
-/**
- * struct lab - 每个用例重新初始化的离线实验环境
- * @f: 独立的通道、只读实例、时钟、双副本介质和被测服务。
- * @extra: 补足原四槽介质到 96 条物理记录，供多事件和重启测试使用。
- * @rt: 暴露给 Broker 的可信回调集合，测试直接控制其外部输入。
- * @table: 测试预先签发的目录和审批快照，按请求号 41～52 选取。
- * @next: 下次轮询可取走的一份外部事实，只交给匹配的请求。
- * @writer: 独立登记的现任写入者，用来模拟服务持有旧代次。
- * @jump: 非零时在轮询期间改变时钟，复现返回时刚好过期的竞态。
- * @calls: 按端口操作编号累计尝试次数，含出错的调用。
- * @executed: 实际接手执行的次数，独立于交接回调是否返回成功。
- * @commits: 已到达逐项提交端口的次数，用于发现撤权后的错误提交。
- * @error: 每种端口的可注入返回码，可模拟工作已发生但回音丢失。
- * @trust: 外部证据验证的返回码，可单独使来源认证失败。
- * @reject: 模拟执行端明确没有接手，未交付还须另报可信证明。
- * @supported: 独立测量确认已有支撑承重。
- * @aligned: 独立测量确认姿态合格，不能只靠承重推断。
- */
-struct lab {
-	struct fixture f;
-	struct test_slot extra[92][2];
-	struct entelea_broker_runtime rt;
-	struct registration table[12];
-	struct entelea_broker_evidence next;
-	uint64_t writer, jump;
-	unsigned int calls[7], executed, commits;
-	entelea_result_t error[7], trust;
-	bool reject, supported, aligned;
-};
-
-static struct lab lab;
-static struct fixture *const f = &lab.f;
-
-static entelea_result_t registered(void *ctx, uint64_t device, uint64_t source,
-				   uint64_t writer)
-{
-	struct lab *l = ctx;
-
-	if (device != l->f.channel.authenticated.device_id || source != 7)
-		return ENTELEA_E_PERM;
-	return writer == l->writer ? ENTELEA_OK : ENTELEA_E_STALE;
-}
-
-static entelea_result_t resolve(void *ctx, const struct entelea_principal *who,
-				const struct entelea_broker_proposal *p,
-				struct entelea_broker_context *current,
-				struct entelea_broker_rule *rule)
-{
-	struct lab *l = ctx;
-	uint64_t id = p->request.request_id;
-
-	if (id < 41 || id > 52 || who->subject_id != 31)
-		return ENTELEA_E_PERM;
-	*current = l->f.context;
-	current->approval = &l->table[id - 41].approval;
-	*rule = l->table[id - 41].rule;
-	return ENTELEA_OK;
-}
-
-/* 只有独立承重与姿态观测同时达标，测试观测端才认可正向证明。 */
-static entelea_result_t
-verify(void *ctx, const struct entelea_broker_evidence *p)
-{
-	struct lab *l = ctx;
-
-	if (p->kind == ENTELEA_READBACK && (!l->aligned || !l->supported))
-		return ENTELEA_E_INVALID_SIG;
-	return l->trust;
-}
-
-/*
- * 先记录端口调用和实际接手，再返回注入的错误。这样同一个 E_IO
- * 既可表示未接手，也可表示动作已经发生但回音丢失。测试应根据
- * 独立计数与后续证明判断结果，不能从回调返回码推断执行次数。
- */
-static entelea_result_t invoke(void *ctx, uint32_t op,
-			       const struct entelea_broker_job *job,
-			       struct entelea_broker_evidence *out)
-{
-	struct lab *l = ctx;
-
-	if (!op || op > ENTELEA_COMMIT_ITEM || !job->proposal ||
-	    job->proposal->request.request_id != job->ref.request)
-		return ENTELEA_E_INVALID;
-	l->calls[op]++;
-	if (op == ENTELEA_DISPATCH && !l->reject)
-		l->executed++;
-	if (op == ENTELEA_COMMIT_ITEM && job->item)
-		l->commits++;
-	if (op == ENTELEA_POLL) {
-		/*
-		 * 先推进时间再决定返回证据、错误或待处理，
-		 * 让三种路径都能跨过截止刻度。
-		 */
-		if (l->jump)
-			l->f.current.now.ticks = l->jump;
-		if (l->error[op])
-			return l->error[op];
-		if (l->next.ref.request != job->ref.request)
-			return ENTELEA_PENDING;
-		*out = l->next;
-		l->next = (struct entelea_broker_evidence){ 0 };
-	}
-	return l->error[op];
-}
-
-static bool setup(size_t slots)
-{
-	struct entelea_call_budget cap = { 800, 32768 };
-	size_t i;
-
-	memset(&lab, 0, sizeof(lab));
-	CHECK(prepare_capacity(f, slots, 96, cap));
-	f->medium.extra = lab.extra;
-	lab.writer = 101;
-	lab.rt = (struct entelea_broker_runtime){
-		.context = &lab, .writer = lab.writer,
-		.registered = registered, .resolve = resolve,
-		.invoke = invoke, .verify = verify,
-	};
-	for (i = 0; i < ENTELEA_COST_COUNT; i++)
-		lab.rt.limit.value[i] = UINT64_MAX;
-	f->current.now.ticks = 12;
-	f->storage.runtime = &lab.rt;
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
-	return true;
-}
-
-static struct entelea_broker_proposal proposal(uint64_t id, uint32_t kind,
-					       uint64_t flags)
-{
-	struct entelea_broker_proposal p;
-
-	broker_import(&f->call, &p);
-	p.request.request_id = id;
-	p.request.target_kind = kind;
-	p.idempotency_key = id + 100;
-	p.flags = flags;
-	p.scope = (struct entelea_broker_scope){ 1, 2, 3, 4, 5, 6 };
-	p.budget.value[ENTELEA_COST_UNITS] = 4;
-	if (flags & ENTELEA_OP_PHYSICAL) {
-		p.effect = 2;
-		p.observation = 88;
-		p.prediction = 66;
-	}
-	if (flags & ENTELEA_OP_CANCEL) {
-		p.cancel_id = 41;
-		p.cancel_source = 7;
-		p.cancel_generation = 53;
-	}
-	return p;
-}
-
-/*
- * 测试准备阶段为一份指定提案计算审批摘要并保存目录副本。
- * 用例随后可独立改提案、目录或凭据。运行期 resolve 只查原快照，
- * 不会因为收到一份篡改过的提案就同步更新授权。
- */
-static bool issue(const struct entelea_broker_proposal *p)
-{
-	struct registration *a = &lab.table[p->request.request_id - 41];
-	struct entelea_broker_rule *r = &a->rule;
-	struct broker_bytes bytes;
-	size_t i;
-
-	CHECK(!broker_encode(p, &bytes));
-	a->approval = f->approval;
-	CHECK(!test_sha256(bytes.data, bytes.size, a->approval.call_digest));
-	*r = (struct entelea_broker_rule){
-		.target = p->target, .kind = p->request.target_kind,
-		.risk = p->risk, .effect = p->effect, .flags = p->flags,
-		.revision = 5, .parent = p->parent, .root = p->root,
-		.model = p->model, .prediction = p->prediction,
-		.missing_reason = p->prediction ? 0U : 1U,
-		.observation = p->observation, .window = 4, .stop_window = 3,
-		.interval = 2, .work = p->work, .channel = 55, .sensor = 56,
-		.executor = observer_client, .command = { 9 },
-		.cooperative = true, .enabled = true,
-	};
-	r->required.scope = p->scope;
-	r->required.count = p->count;
-	r->required.limit = p->budget;
-	memcpy(r->required.resources, p->resources, sizeof(p->resources));
-	for (i = 0; i < 4; i++)
-		r->grants[i] = r->required;
-	return true;
-}
-
-static bool submit(const struct entelea_broker_proposal *p, entelea_result_t rc)
+static bool submit(const struct entelea_broker_proposal *proposal,
+		   entelea_result_t rc)
 {
 	struct entelea_admission out;
 	uint8_t saved[sizeof(out)];
@@ -213,50 +16,42 @@ static bool submit(const struct entelea_broker_proposal *p, entelea_result_t rc)
 
 	memset(&out, 0xa5, sizeof(out));
 	memcpy(saved, &out, sizeof(out));
-	actual = entelea_broker_submit(&f->broker, &f->context, p, &out);
+	actual = entelea_broker_submit(&fixture->broker,
+				       &fixture->context, proposal, &out);
 	if (actual != rc)
 		fprintf(stderr, "submit expected=%d actual=%d\n", rc, actual);
 	CHECK(actual == rc);
 	if (rc)
 		CHECK(!memcmp(saved, &out, sizeof(out)));
 	else
-		CHECK(out.receipt.request_id == p->request.request_id);
+		CHECK(out.receipt.request_id == proposal->request.request_id);
 	return true;
 }
 
-/*
- * 引用中的 101 是最初交接的写入代次。模拟重启时刻意保持它，
- * 用于验证新写入者能补记旧执行的事实，且不能改写其归属。
- */
-static struct entelea_broker_evidence event(uint64_t id, uint64_t seq,
-					    uint32_t kind)
+static entelea_result_t send_proof(struct entelea_broker_evidence *evidence)
 {
-	return (struct entelea_broker_evidence){
-		.ref = { f->storage.device_id, 7, id, 53, 101 },
-		.sequence = seq, .kind = kind, .ticks = f->current.now.ticks,
-		.epoch = 3, .clock_id = 7, .revision = 5, .command = { 9 },
-	};
+	return entelea_broker_reconcile(&fixture->broker,
+					&fixture->context, evidence);
 }
 
-static entelea_result_t send_proof(struct entelea_broker_evidence *p)
+static bool inspect(uint64_t request_id, entelea_result_t result,
+		    uint32_t effect)
 {
-	return entelea_broker_reconcile(&f->broker, &f->context, p);
-}
+	struct entelea_broker_view view;
 
-static bool inspect(uint64_t id, entelea_result_t result, uint32_t effect)
-{
-	struct entelea_broker_view v;
-
-	CHECK(!entelea_broker_inspect(&f->broker, &f->context, id, &v));
-	CHECK(v.receipt.result == result && v.receipt.effect == effect);
+	CHECK(!entelea_broker_inspect(&fixture->broker, &fixture->context,
+				      request_id, &view));
+	CHECK(view.receipt.result == result && view.receipt.effect == effect);
 	/* 回执由 Broker 提供。交接、执行和逐项提交次数由后端独立记录。 */
 	printf("id=%" PRIu64 " state=%u rc=%d effect=%u seq=%" PRIu64
 	       " dispatch=%u executed=%u items=%u held=%zu cpu=%" PRIu64
 	       " cleaned=%d released=%d\n",
-	       id, v.receipt.state, v.receipt.result, v.receipt.effect,
-	       v.sequence, lab.calls[ENTELEA_DISPATCH], lab.executed,
-	       lab.commits, f->broker.held_slots, f->broker.held.cpu_us,
-	       v.cleaned, v.released);
+	       request_id, view.receipt.state, view.receipt.result,
+	       view.receipt.effect,
+	       view.sequence, lab.calls[ENTELEA_DISPATCH], lab.executed,
+	       lab.commits, fixture->broker.held_slots,
+	       fixture->broker.held.cpu_us,
+	       view.cleaned, view.released);
 	return true;
 }
 
@@ -266,20 +61,22 @@ static bool inspect(uint64_t id, entelea_result_t result, uint32_t effect)
  */
 static bool observer(void)
 {
-	struct entelea_broker_proposal p;
+	struct entelea_broker_proposal proposal;
 	struct entelea_broker_evidence proof;
-	struct entelea_broker_view v;
-	struct entelea_admission a;
+	struct entelea_broker_view view;
+	struct entelea_admission admission;
 
 	CHECK(setup(1));
-	CHECK(!entelea_broker_decode(message, sizeof(message), &p));
-	CHECK(issue(&p));
-	CHECK(!entelea_broker_admit(&f->broker, &f->context, &f->call, &a));
-	CHECK(!a.replay && a.receipt.result == ENTELEA_PENDING);
-	CHECK(!entelea_broker_submit(&f->broker, &f->context, &p, &a));
-	CHECK(a.replay && f->broker.count == 1);
+	CHECK(!entelea_broker_decode(message, sizeof(message), &proposal));
+	CHECK(issue(&proposal));
+	CHECK(!entelea_broker_admit(&fixture->broker, &fixture->context,
+				    &fixture->call, &admission));
+	CHECK(!admission.replay && admission.receipt.result == ENTELEA_PENDING);
+	CHECK(!entelea_broker_submit(&fixture->broker, &fixture->context,
+				     &proposal, &admission));
+	CHECK(admission.replay && fixture->broker.count == 1);
 	CHECK(inspect(41, ENTELEA_PENDING, 0));
-	CHECK(!entelea_broker_step(&f->broker));
+	CHECK(!entelea_broker_step(&fixture->broker));
 	CHECK(inspect(41, ENTELEA_PENDING, 0));
 	CHECK(lab.executed == 1 && lab.calls[ENTELEA_DISPATCH] == 1);
 	proof = event(41, 1, ENTELEA_RESULT);
@@ -288,11 +85,13 @@ static bool observer(void)
 	proof.usage.value[0] = 7;
 	lab.next = proof;
 	lab.error[ENTELEA_ACK_RESULT] = ENTELEA_E_IO;
-	CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_IO);
-	CHECK(!entelea_broker_inspect(&f->broker, &f->context, 41, &v));
-	CHECK(!v.receipt.result && v.length == 1 && v.data[0] == 9);
+	CHECK(entelea_broker_step(&fixture->broker) == ENTELEA_E_IO);
+	CHECK(!entelea_broker_inspect(&fixture->broker, &fixture->context,
+				      41, &view));
+	CHECK(!view.receipt.result && view.length == 1 && view.data[0] == 9);
 	CHECK(inspect(41, ENTELEA_OK, 0));
-	CHECK(!v.acknowledged && !v.released && f->broker.held_slots == 1);
+	CHECK(!view.acknowledged && !view.released &&
+	      fixture->broker.held_slots == 1);
 	CHECK(!send_proof(&proof));
 	proof.data[0]++;
 	CHECK(send_proof(&proof) == ENTELEA_E_CONFLICT);
@@ -300,21 +99,24 @@ static bool observer(void)
 	proof.usage.value[0] = 7;
 	lab.error[ENTELEA_ACK_RESULT] = 0;
 	lab.next = proof;
-	CHECK(!entelea_broker_step(&f->broker));
+	CHECK(!entelea_broker_step(&fixture->broker));
 	CHECK(lab.calls[ENTELEA_ACK_RESULT] == 2);
 	CHECK(!send_proof(&proof));
-	CHECK(f->broker.held_slots == 0 && f->broker.held.cpu_us == 7);
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
-	CHECK(!entelea_broker_submit(&f->broker, &f->context, &p, &a));
-	CHECK(a.replay && !a.receipt.result);
-	CHECK(!entelea_broker_inspect(&f->broker, &f->context, 41, &v));
-	CHECK(v.released && v.data[0] == 9 && v.usage.value[0] == 7);
+	CHECK(fixture->broker.held_slots == 0 &&
+	      fixture->broker.held.cpu_us == 7);
+	CHECK(!entelea_broker_recover(&fixture->broker, &fixture->storage));
+	CHECK(!entelea_broker_submit(&fixture->broker, &fixture->context,
+				     &proposal, &admission));
+	CHECK(admission.replay && !admission.receipt.result);
+	CHECK(!entelea_broker_inspect(&fixture->broker, &fixture->context,
+				      41, &view));
+	CHECK(view.released && view.data[0] == 9 && view.usage.value[0] == 7);
 	CHECK(inspect(41, ENTELEA_OK, 0));
-	CHECK(lab.executed == 1 && f->broker.held.cpu_us == 7);
-	p.arguments[0]++;
-	CHECK(submit(&p, ENTELEA_E_CONFLICT));
-	p.subject++;
-	CHECK(submit(&p, ENTELEA_E_PERM));
+	CHECK(lab.executed == 1 && fixture->broker.held.cpu_us == 7);
+	proposal.arguments[0]++;
+	CHECK(submit(&proposal, ENTELEA_E_CONFLICT));
+	proposal.subject++;
+	CHECK(submit(&proposal, ENTELEA_E_PERM));
 	return true;
 }
 
@@ -325,14 +127,15 @@ static bool observer(void)
  */
 static bool physical(void)
 {
-	struct entelea_broker_proposal p;
+	struct entelea_broker_proposal proposal;
 	struct entelea_broker_evidence proof;
-	struct entelea_broker_view v;
+	struct entelea_broker_view view;
 
 	CHECK(setup(1));
-	p = proposal(41, 2, ENTELEA_OP_PHYSICAL | ENTELEA_OP_PREDICTION);
-	CHECK(issue(&p) && submit(&p, 0));
-	CHECK(!entelea_broker_step(&f->broker));
+	proposal = make_proposal(41, 2,
+				 ENTELEA_OP_PHYSICAL | ENTELEA_OP_PREDICTION);
+	CHECK(issue(&proposal) && submit(&proposal, 0));
+	CHECK(!entelea_broker_step(&fixture->broker));
 	proof = event(41, 1, ENTELEA_SUBMITTED);
 	proof.submission = 87;
 	proof.command[0]++;
@@ -343,9 +146,11 @@ static bool physical(void)
 	proof.length = 1;
 	proof.data[0] = 9;
 	CHECK(!send_proof(&proof));
-	CHECK(!entelea_broker_inspect(&f->broker, &f->context, 41, &v));
-	CHECK(v.receipt.result == ENTELEA_PENDING && !v.data[0] && !v.length);
-	f->current.now.ticks = 13;
+	CHECK(!entelea_broker_inspect(&fixture->broker, &fixture->context,
+				      41, &view));
+	CHECK(view.receipt.result == ENTELEA_PENDING && !view.data[0] &&
+	      !view.length);
+	fixture->current.now.ticks = 13;
 	proof = event(41, 3, ENTELEA_READBACK);
 	proof.submission = 87;
 	proof.channel = 55;
@@ -370,7 +175,7 @@ static bool physical(void)
 	CHECK(inspect(41, ENTELEA_PENDING, 0));
 	CHECK(!send_proof(&proof));
 	CHECK(inspect(41, 0, ENTELEA_RECEIPT_EFFECT_CONFIRMED));
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
+	CHECK(!entelea_broker_recover(&fixture->broker, &fixture->storage));
 	CHECK(inspect(41, 0, ENTELEA_RECEIPT_EFFECT_CONFIRMED));
 	return true;
 }
@@ -382,7 +187,7 @@ static bool physical(void)
  */
 static bool deadline(void)
 {
-	struct entelea_broker_proposal p;
+	struct entelea_broker_proposal proposal;
 	struct entelea_broker_evidence proof;
 	uint64_t tick;
 	size_t path;
@@ -392,10 +197,10 @@ static bool deadline(void)
 			entelea_result_t rc;
 
 			CHECK(setup(1));
-			p = proposal(41, 2, 0);
-			CHECK(issue(&p) && submit(&p, 0));
-			CHECK(!entelea_broker_step(&f->broker));
-			f->current.now.ticks = 19;
+			proposal = make_proposal(41, 2, 0);
+			CHECK(issue(&proposal) && submit(&proposal, 0));
+			CHECK(!entelea_broker_step(&fixture->broker));
+			fixture->current.now.ticks = 19;
 			lab.jump = tick;
 			if (!path || path == 3) {
 				lab.next = event(41, 1, ENTELEA_RESULT);
@@ -404,7 +209,7 @@ static bool deadline(void)
 			}
 			if (path == 2)
 				lab.error[ENTELEA_POLL] = ENTELEA_E_IO;
-			rc = entelea_broker_step(&f->broker);
+			rc = entelea_broker_step(&fixture->broker);
 			if (path == 2)
 				CHECK(rc == ENTELEA_E_IO);
 			else if (path == 3)
@@ -416,39 +221,39 @@ static bool deadline(void)
 			CHECK(inspect(41, tick >= 20 ? ENTELEA_E_TIMEOUT :
 				      path ? ENTELEA_PENDING : 0, 0));
 			CHECK(lab.calls[ENTELEA_INTERRUPT] == (tick >= 20));
-			CHECK(f->broker.held_slots == 1);
+			CHECK(fixture->broker.held_slots == 1);
 		}
 	}
 	/* 原结果已超时。换写入代次后，迟到证据仍关联原始执行代次。 */
-	lab.rt.writer = ++lab.writer;
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
-	p = proposal(42, 2, 0);
-	p.request.deadline.ticks = 23;
-	CHECK(issue(&p) && submit(&p, ENTELEA_E_BUSY));
+	lab.ports.writer = ++lab.writer;
+	CHECK(!entelea_broker_recover(&fixture->broker, &fixture->storage));
+	proposal = make_proposal(42, 2, 0);
+	proposal.request.deadline.ticks = 23;
+	CHECK(issue(&proposal) && submit(&proposal, ENTELEA_E_BUSY));
 	proof = event(41, 1, ENTELEA_STOPPED);
-	CHECK(!send_proof(&proof) && f->broker.held_slots == 1);
+	CHECK(!send_proof(&proof) && fixture->broker.held_slots == 1);
 	proof = event(41, 2, ENTELEA_CLEANED);
 	proof.ref.writer++;
 	CHECK(send_proof(&proof) == ENTELEA_E_CONFLICT);
 	proof.ref.writer--;
 	CHECK(!send_proof(&proof) && !send_proof(&proof));
-	CHECK(!f->broker.held_slots && submit(&p, 0));
+	CHECK(!fixture->broker.held_slots && submit(&proposal, 0));
 	CHECK(inspect(41, ENTELEA_E_TIMEOUT, 0));
 	CHECK(setup(1));
-	p = proposal(41, 2, ENTELEA_OP_PHYSICAL);
-	CHECK(issue(&p) && submit(&p, 0));
-	CHECK(!entelea_broker_step(&f->broker));
+	proposal = make_proposal(41, 2, ENTELEA_OP_PHYSICAL);
+	CHECK(issue(&proposal) && submit(&proposal, 0));
+	CHECK(!entelea_broker_step(&fixture->broker));
 	proof = event(41, 1, ENTELEA_SUBMITTED);
 	proof.submission = 1;
 	CHECK(!send_proof(&proof));
-	f->current.now.ticks += 4;
-	CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_TIMEOUT);
+	fixture->current.now.ticks += 4;
+	CHECK(entelea_broker_step(&fixture->broker) == ENTELEA_E_TIMEOUT);
 	CHECK(inspect(41, ENTELEA_E_TIMEOUT, ENTELEA_RECEIPT_EFFECT_UNKNOWN));
 	CHECK(setup(1));
-	p = proposal(41, 1, 0);
-	CHECK(issue(&p) && submit(&p, 0));
-	f->current.now.ticks = 11;
-	CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_STALE);
+	proposal = make_proposal(41, 1, 0);
+	CHECK(issue(&proposal) && submit(&proposal, 0));
+	fixture->current.now.ticks = 11;
+	CHECK(entelea_broker_step(&fixture->broker) == ENTELEA_E_STALE);
 	CHECK(inspect(41, ENTELEA_E_CANCELLED, 0) && !lab.executed);
 	return true;
 }
@@ -459,55 +264,58 @@ static bool deadline(void)
  */
 static bool cancellation(void)
 {
-	struct entelea_broker_proposal p, c;
+	struct entelea_broker_proposal proposal, cancel_proposal;
 	struct entelea_broker_evidence proof;
-	struct entelea_admission a;
+	struct entelea_admission admission;
 	unsigned int running;
 
 	for (running = 0; running <= 1; running++) {
 		CHECK(setup(1));
-		p = proposal(41, 1, 0);
-		c = proposal(42, 3, ENTELEA_OP_CANCEL);
-		CHECK(issue(&p) && submit(&p, 0) && issue(&c));
+		proposal = make_proposal(41, 1, 0);
+		cancel_proposal = make_proposal(42, 3, ENTELEA_OP_CANCEL);
+		CHECK(issue(&proposal) && submit(&proposal, 0) &&
+		      issue(&cancel_proposal));
 		if (running)
-			CHECK(!entelea_broker_step(&f->broker));
+			CHECK(!entelea_broker_step(&fixture->broker));
 		lab.table[1].rule.enabled = false;
-		CHECK(submit(&c, ENTELEA_E_PERM));
+		CHECK(submit(&cancel_proposal, ENTELEA_E_PERM));
 		lab.table[1].rule.enabled = true;
-		CHECK(!entelea_broker_cancel(&f->broker, &f->context, &c, &a));
-		CHECK(a.receipt.result == ENTELEA_PENDING);
-		CHECK(!entelea_broker_step(&f->broker));
+		CHECK(!entelea_broker_cancel(&fixture->broker,
+					     &fixture->context,
+					     &cancel_proposal, &admission));
+		CHECK(admission.receipt.result == ENTELEA_PENDING);
+		CHECK(!entelea_broker_step(&fixture->broker));
 		CHECK(inspect(41, ENTELEA_E_CANCELLED, running ? 2 : 0));
 		CHECK(lab.calls[ENTELEA_INTERRUPT] == running);
 		CHECK(lab.executed == running);
 		if (running) {
 			CHECK(inspect(42, ENTELEA_PENDING, 0));
-			f->current.now.ticks += 3;
-			CHECK(entelea_broker_step(&f->broker) ==
+			fixture->current.now.ticks += 3;
+			CHECK(entelea_broker_step(&fixture->broker) ==
 			      ENTELEA_E_TIMEOUT);
 			CHECK(lab.calls[ENTELEA_INTERRUPT] == 1);
 			proof = event(41, 1, ENTELEA_STOPPED);
 			CHECK(!send_proof(&proof));
-			CHECK(!entelea_broker_step(&f->broker));
-			CHECK(f->broker.held_slots == 1);
+			CHECK(!entelea_broker_step(&fixture->broker));
+			CHECK(fixture->broker.held_slots == 1);
 			proof = event(41, 2, ENTELEA_RESULT);
 			CHECK(!send_proof(&proof));
 			lab.next = event(41, 3, ENTELEA_CLEANED);
-			CHECK(!entelea_broker_step(&f->broker));
+			CHECK(!entelea_broker_step(&fixture->broker));
 			CHECK(inspect(41, ENTELEA_E_CANCELLED, 2));
 		}
-		CHECK(inspect(42, 0, 0) && !f->broker.held_slots);
-		p = proposal(43, 1, 0);
-		CHECK(issue(&p) && submit(&p, 0));
-		CHECK(!entelea_broker_step(&f->broker));
+		CHECK(inspect(42, 0, 0) && !fixture->broker.held_slots);
+		proposal = make_proposal(43, 1, 0);
+		CHECK(issue(&proposal) && submit(&proposal, 0));
+		CHECK(!entelea_broker_step(&fixture->broker));
 		CHECK(lab.executed == running + 1);
 	}
 	CHECK(setup(1));
-	p = proposal(41, 1, 0);
-	CHECK(issue(&p));
+	proposal = make_proposal(41, 1, 0);
+	CHECK(issue(&proposal));
 	lab.table[0].rule.cooperative = false;
-	CHECK(submit(&p, 0) && issue(&c));
-	CHECK(submit(&c, ENTELEA_E_UNSUPPORTED));
+	CHECK(submit(&proposal, 0) && issue(&cancel_proposal));
+	CHECK(submit(&cancel_proposal, ENTELEA_E_UNSUPPORTED));
 	return true;
 }
 
@@ -518,38 +326,38 @@ static bool cancellation(void)
  */
 static bool streams(void)
 {
-	struct entelea_broker_proposal p;
-	struct entelea_broker_evidence a;
+	struct entelea_broker_proposal proposal;
+	struct entelea_broker_evidence evidence;
 
 	CHECK(setup(1));
-	p = proposal(41, 2, ENTELEA_OP_STREAM | ENTELEA_OP_EXPORT);
-	CHECK(issue(&p) && submit(&p, ENTELEA_E_PERM));
+	proposal = make_proposal(41, 2, ENTELEA_OP_STREAM | ENTELEA_OP_EXPORT);
+	CHECK(issue(&proposal) && submit(&proposal, ENTELEA_E_PERM));
 	lab.table[0].rule.egress = true;
-	CHECK(submit(&p, 0) && !entelea_broker_step(&f->broker));
-	a = event(41, 1, ENTELEA_NEXT_ITEM);
-	a.scope = p.scope;
-	a.scope.destination++;
-	a.submission = 1;
-	a.usage.value[ENTELEA_COST_UNITS] = 1;
-	CHECK(send_proof(&a) == ENTELEA_E_PERM);
-	a.scope = p.scope;
+	CHECK(submit(&proposal, 0) && !entelea_broker_step(&fixture->broker));
+	evidence = event(41, 1, ENTELEA_NEXT_ITEM);
+	evidence.scope = proposal.scope;
+	evidence.scope.destination++;
+	evidence.submission = 1;
+	evidence.usage.value[ENTELEA_COST_UNITS] = 1;
+	CHECK(send_proof(&evidence) == ENTELEA_E_PERM);
+	evidence.scope = proposal.scope;
 	lab.error[ENTELEA_COMMIT_ITEM] = ENTELEA_E_IO;
-	CHECK(send_proof(&a) == ENTELEA_E_IO);
-	CHECK(!send_proof(&a) && lab.commits == 1);
-	a.sequence++;
-	a.kind = ENTELEA_SUBMITTED;
-	CHECK(!send_proof(&a));
-	a.sequence++;
-	a.kind = ENTELEA_NEXT_ITEM;
-	a.submission++;
-	a.usage.value[ENTELEA_COST_UNITS]++;
-	CHECK(send_proof(&a) == ENTELEA_E_PERM);
-	a.ticks = f->current.now.ticks = 14;
-	a.usage.value[ENTELEA_COST_UNITS] = 5;
-	CHECK(send_proof(&a) == ENTELEA_E_CONFLICT);
-	a.usage.value[ENTELEA_COST_UNITS] = 2;
+	CHECK(send_proof(&evidence) == ENTELEA_E_IO);
+	CHECK(!send_proof(&evidence) && lab.commits == 1);
+	evidence.sequence++;
+	evidence.kind = ENTELEA_SUBMITTED;
+	CHECK(!send_proof(&evidence));
+	evidence.sequence++;
+	evidence.kind = ENTELEA_NEXT_ITEM;
+	evidence.submission++;
+	evidence.usage.value[ENTELEA_COST_UNITS]++;
+	CHECK(send_proof(&evidence) == ENTELEA_E_PERM);
+	evidence.ticks = fixture->current.now.ticks = 14;
+	evidence.usage.value[ENTELEA_COST_UNITS] = 5;
+	CHECK(send_proof(&evidence) == ENTELEA_E_CONFLICT);
+	evidence.usage.value[ENTELEA_COST_UNITS] = 2;
 	lab.table[0].rule.model++;
-	CHECK(send_proof(&a) == ENTELEA_E_STALE);
+	CHECK(send_proof(&evidence) == ENTELEA_E_STALE);
 	CHECK(lab.commits == 1 && lab.calls[ENTELEA_INTERRUPT] == 1);
 	CHECK(inspect(41, ENTELEA_E_CANCELLED, 2));
 	return true;
@@ -561,82 +369,84 @@ static bool streams(void)
  */
 static bool authority(void)
 {
-	struct entelea_broker_proposal p, changed;
-	struct entelea_broker_rule *r = &lab.table[0].rule;
+	struct entelea_broker_proposal proposal, changed;
+	struct entelea_broker_rule *rule = &lab.table[0].rule;
 	struct entelea_broker_view view;
 	uint8_t saved[sizeof(view)];
 
 	CHECK(setup(1));
-	p = proposal(41, 3, ENTELEA_OP_STOP | ENTELEA_OP_PROTECTED);
-	CHECK(issue(&p) && submit(&p, ENTELEA_E_PERM));
-	r->maintenance = true;
-	r->grants[0].scope.destination++;
-	r->grants[1].scope.category++;
-	CHECK(submit(&p, ENTELEA_E_PERM));
-	r->grants[0] = r->required;
-	CHECK(submit(&p, ENTELEA_E_PERM));
-	r->grants[1] = r->required;
-	CHECK(submit(&p, 0));
-	r->maintenance = false;
-	CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_PERM);
+	proposal = make_proposal(41, 3, ENTELEA_OP_STOP | ENTELEA_OP_PROTECTED);
+	CHECK(issue(&proposal) && submit(&proposal, ENTELEA_E_PERM));
+	rule->maintenance = true;
+	rule->grants[0].scope.destination++;
+	rule->grants[1].scope.category++;
+	CHECK(submit(&proposal, ENTELEA_E_PERM));
+	rule->grants[0] = rule->required;
+	CHECK(submit(&proposal, ENTELEA_E_PERM));
+	rule->grants[1] = rule->required;
+	CHECK(submit(&proposal, 0));
+	rule->maintenance = false;
+	CHECK(entelea_broker_step(&fixture->broker) == ENTELEA_E_PERM);
 	CHECK(!lab.executed && inspect(41, ENTELEA_E_CANCELLED, 0));
-	changed = p;
+	changed = proposal;
 	changed.target.generation++;
 	CHECK(submit(&changed, ENTELEA_E_CONFLICT));
-	changed = p;
+	changed = proposal;
 	changed.target.output++;
 	CHECK(submit(&changed, ENTELEA_E_CONFLICT));
-	changed = p;
+	changed = proposal;
 	changed.parent = changed.root = 7;
 	CHECK(submit(&changed, ENTELEA_E_CONFLICT));
-	changed = p;
+	changed = proposal;
 	changed.request.request_id++;
 	CHECK(submit(&changed, ENTELEA_E_CONFLICT));
 	memset(&view, 0x44, sizeof(view));
 	memcpy(saved, &view, sizeof(view));
-	f->context.source_id++;
-	CHECK(entelea_broker_inspect(&f->broker, &f->context, 41, &view) ==
+	fixture->context.source_id++;
+	CHECK(entelea_broker_inspect(&fixture->broker, &fixture->context,
+				     41, &view) ==
 	      ENTELEA_E_PERM);
 	CHECK(!memcmp(saved, &view, sizeof(view)));
-	f->context.source_id--;
+	fixture->context.source_id--;
 	CHECK(setup(1));
-	p = proposal(41, 2, ENTELEA_OP_WORK | ENTELEA_OP_PREDICTION);
-	p.work = 6;
-	p.prediction = 7;
-	p.model = 8;
-	p.budget.value[ENTELEA_COST_FEE] = 23;
-	CHECK(issue(&p));
-	r->work++;
-	CHECK(submit(&p, ENTELEA_E_PERM));
-	r->work--;
-	r->prediction = 0;
-	CHECK(submit(&p, ENTELEA_E_PERM));
-	r->prediction = 7;
-	r->grants[3].limit.value[ENTELEA_COST_FEE]--;
-	CHECK(submit(&p, ENTELEA_E_PERM));
-	r->grants[3] = r->required;
-	r->model++;
-	CHECK(submit(&p, ENTELEA_E_STALE));
-	r->model--;
-	r->kind = 1;
-	CHECK(submit(&p, ENTELEA_E_UNSUPPORTED));
-	r->kind = 2;
-	changed = p;
+	proposal = make_proposal(41, 2,
+				 ENTELEA_OP_WORK | ENTELEA_OP_PREDICTION);
+	proposal.work = 6;
+	proposal.prediction = 7;
+	proposal.model = 8;
+	proposal.budget.value[ENTELEA_COST_FEE] = 23;
+	CHECK(issue(&proposal));
+	rule->work++;
+	CHECK(submit(&proposal, ENTELEA_E_PERM));
+	rule->work--;
+	rule->prediction = 0;
+	CHECK(submit(&proposal, ENTELEA_E_PERM));
+	rule->prediction = 7;
+	rule->grants[3].limit.value[ENTELEA_COST_FEE]--;
+	CHECK(submit(&proposal, ENTELEA_E_PERM));
+	rule->grants[3] = rule->required;
+	rule->model++;
+	CHECK(submit(&proposal, ENTELEA_E_STALE));
+	rule->model--;
+	rule->kind = 1;
+	CHECK(submit(&proposal, ENTELEA_E_UNSUPPORTED));
+	rule->kind = 2;
+	changed = proposal;
 	changed.arguments[0]++;
 	CHECK(submit(&changed, ENTELEA_E_INVALID_SIG));
-	changed = p;
+	changed = proposal;
 	changed.origin = 3;
 	CHECK(submit(&changed, ENTELEA_E_PERM));
-	changed = p;
+	changed = proposal;
 	changed.epoch++;
 	CHECK(issue(&changed) && submit(&changed, ENTELEA_E_STALE));
-	CHECK(issue(&p));
-	lab.table[0].approval.expires = f->current.now;
-	CHECK(submit(&p, ENTELEA_E_STALE));
+	CHECK(issue(&proposal));
+	lab.table[0].approval.expires = fixture->current.now;
+	CHECK(submit(&proposal, ENTELEA_E_STALE));
 	lab.writer++;
-	CHECK(submit(&p, ENTELEA_E_STALE));
-	lab.rt.writer = 0;
-	CHECK(submit(&p, ENTELEA_E_RANGE));
+	CHECK(submit(&proposal, ENTELEA_E_STALE));
+	lab.ports.writer = 0;
+	CHECK(submit(&proposal, ENTELEA_E_RANGE));
 	CHECK(!lab.executed && !lab.commits);
 	return true;
 }
@@ -647,30 +457,34 @@ static bool authority(void)
  */
 static bool handoff(void)
 {
-	struct entelea_broker_proposal p;
-	struct entelea_broker_evidence a;
+	struct entelea_broker_proposal proposal;
+	struct entelea_broker_evidence evidence;
 	size_t i;
 
 	for (i = 0; i < 2; i++) {
 		CHECK(setup(1));
-		p = proposal(41, 1, 0);
-		p.request.idempotent = i == 0;
+		proposal = make_proposal(41, 1, 0);
+		proposal.request.idempotent = i == 0;
 		lab.reject = !i;
 		lab.error[ENTELEA_DISPATCH] = ENTELEA_E_IO;
-		CHECK(issue(&p) && submit(&p, 0));
-		CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_IO);
-		CHECK(submit(&p, 0) && inspect(41, ENTELEA_PENDING, 0));
-		CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_UNAVAILABLE);
-		CHECK(!entelea_broker_recover(&f->broker, &f->storage));
-		CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_UNAVAILABLE);
+		CHECK(issue(&proposal) && submit(&proposal, 0));
+		CHECK(entelea_broker_step(&fixture->broker) == ENTELEA_E_IO);
+		CHECK(submit(&proposal, 0) && inspect(41, ENTELEA_PENDING, 0));
+		CHECK(entelea_broker_step(&fixture->broker) ==
+		      ENTELEA_E_UNAVAILABLE);
+		CHECK(!entelea_broker_recover(&fixture->broker,
+					      &fixture->storage));
+		CHECK(entelea_broker_step(&fixture->broker) ==
+		      ENTELEA_E_UNAVAILABLE);
 		CHECK(lab.calls[ENTELEA_DISPATCH] == 1 && lab.executed == i);
-		a = event(41, 1, i ? ENTELEA_RESULT : ENTELEA_NOT_DELIVERED);
+		evidence = event(41, 1,
+				 i ? ENTELEA_RESULT : ENTELEA_NOT_DELIVERED);
 		lab.trust = ENTELEA_E_INVALID_SIG;
-		CHECK(send_proof(&a) == ENTELEA_E_INVALID_SIG);
+		CHECK(send_proof(&evidence) == ENTELEA_E_INVALID_SIG);
 		lab.trust = 0;
-		CHECK(!send_proof(&a));
+		CHECK(!send_proof(&evidence));
 		CHECK(inspect(41, i ? 0 : ENTELEA_E_NOT_SENT, 0));
-		CHECK(f->broker.held_slots == i);
+		CHECK(fixture->broker.held_slots == i);
 	}
 	return true;
 }
@@ -682,8 +496,8 @@ static bool fault_matrix(void)
 		NO_WRITE, PARTIAL, AUDIT_FULL, LOST_BEFORE_COMMIT,
 		LOST_AFTER_COMMIT, SPLIT_COMMIT, BAD_READBACK
 	};
-	struct entelea_broker_proposal p;
-	struct entelea_broker_view v;
+	struct entelea_broker_proposal proposal;
+	struct entelea_broker_view view;
 	size_t i, phase;
 
 	/*
@@ -697,45 +511,49 @@ static bool fault_matrix(void)
 			bool committed = fault == LOST_AFTER_COMMIT;
 
 			CHECK(setup(1));
-			p = proposal(41, 2, 0);
-			CHECK(issue(&p));
+			proposal = make_proposal(41, 2, 0);
+			CHECK(issue(&proposal));
 			if (phase)
-				CHECK(submit(&p, 0));
+				CHECK(submit(&proposal, 0));
 			if (phase == 2) {
-				CHECK(!entelea_broker_step(&f->broker));
+				CHECK(!entelea_broker_step(&fixture->broker));
 				lab.next = event(41, 1, ENTELEA_RESULT);
 				lab.next.length = 1;
 				lab.next.data[0] = 9;
 			}
-			f->medium.fault = fault;
+			fixture->medium.fault = fault;
 			if (fault == AUDIT_FULL)
 				rc = ENTELEA_E_NOMEM;
 			if (fault == BAD_READBACK)
 				rc = ENTELEA_E_CORRUPT;
 			if (!phase)
-				CHECK(submit(&p, rc));
+				CHECK(submit(&proposal, rc));
 			else
-				CHECK(entelea_broker_step(&f->broker) == rc);
-			CHECK(f->broker.blocked && f->broker.held_slots == 1);
+				CHECK(entelea_broker_step(&fixture->broker) ==
+				      rc);
+			CHECK(fixture->broker.blocked &&
+			      fixture->broker.held_slots == 1);
 			CHECK(!lab.calls[ENTELEA_ACK_RESULT]);
 			CHECK(lab.executed == (phase == 2));
 			if (phase == 2) {
 				rc = entelea_broker_inspect(
-					&f->broker, &f->context, 41, &v);
+					&fixture->broker,
+					&fixture->context, 41, &view);
 				CHECK(!rc);
-				CHECK(!v.length && v.uncertain);
-				CHECK(v.receipt.result == ENTELEA_PENDING);
+				CHECK(!view.length && view.uncertain);
+				CHECK(view.receipt.result == ENTELEA_PENDING);
 			}
-			f->medium.fault = NORMAL;
-			rc = entelea_broker_recover(&f->broker, &f->storage);
+			fixture->medium.fault = NORMAL;
+			rc = entelea_broker_recover(&fixture->broker,
+						    &fixture->storage);
 			if (fault == SPLIT_COMMIT) {
 				CHECK(rc == ENTELEA_E_CONFLICT);
-				CHECK(f->broker.blocked);
-				CHECK(f->broker.held_slots);
+				CHECK(fixture->broker.blocked);
+				CHECK(fixture->broker.held_slots);
 				continue;
 			}
 			CHECK(!rc);
-			CHECK(f->broker.count == (phase || committed));
+			CHECK(fixture->broker.count == (phase || committed));
 
 			/*
 			 * 应答丢失可能发生在提交之后。恢复只承认两个副本
@@ -745,7 +563,7 @@ static bool fault_matrix(void)
 				CHECK(inspect(41, phase == 2 && committed ?
 					      0 : ENTELEA_PENDING, 0));
 			if (phase == 2 && committed) {
-				CHECK(!entelea_broker_step(&f->broker));
+				CHECK(!entelea_broker_step(&fixture->broker));
 				CHECK(lab.calls[ENTELEA_ACK_RESULT] == 1);
 			}
 			CHECK(lab.executed == (phase == 2));
@@ -768,29 +586,29 @@ static const struct entelea_bytes history[] = {
 
 static void install(size_t index, struct entelea_bytes bytes)
 {
-	struct test_slot *s = &f->medium.copies[0][index];
+	struct test_slot *slot = &fixture->medium.copies[0][index];
 
-	memcpy(s->data, bytes.data, bytes.size);
-	s->length = bytes.size;
-	f->medium.copies[1][index] = *s;
-	f->medium.heads[0] = f->medium.heads[1] = index + 1;
+	memcpy(slot->data, bytes.data, bytes.size);
+	slot->length = bytes.size;
+	fixture->medium.copies[1][index] = *slot;
+	fixture->medium.heads[0] = fixture->medium.heads[1] = index + 1;
 }
 
 static bool restore_history(size_t count)
 {
-	struct entelea_broker_proposal p;
+	struct entelea_broker_proposal proposal;
 	size_t i;
 
 	CHECK(setup(1));
-	p = proposal(41, 2, 0);
-	CHECK(issue(&p));
+	proposal = make_proposal(41, 2, 0);
+	CHECK(issue(&proposal));
 	for (i = 0; i < count; i++)
 		install(i, history[i]);
-	lab.rt.writer = ++lab.writer;
+	lab.ports.writer = ++lab.writer;
 	/* 交接发生于 12，关闭和迟到结果都在 20。 */
-	f->current.now.ticks = count == 2 ? 12 : 20;
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
-	CHECK(!f->medium.commits && !lab.executed);
+	fixture->current.now.ticks = count == 2 ? 12 : 20;
+	CHECK(!entelea_broker_recover(&fixture->broker, &fixture->storage));
+	CHECK(!fixture->medium.commits && !lab.executed);
 	return true;
 }
 
@@ -803,7 +621,7 @@ static bool upgrade(void)
 
 	CHECK(restore_history(4));
 	CHECK(inspect(41, ENTELEA_E_TIMEOUT, 0));
-	CHECK(f->broker.held_slots == 1);
+	CHECK(fixture->broker.held_slots == 1);
 	proof = event(41, 1, ENTELEA_RESULT);
 	proof.result = ENTELEA_E_IO;
 	proof.usage.value[0] = 7;
@@ -814,34 +632,39 @@ static bool upgrade(void)
 	CHECK(!send_proof(&proof));
 	proof.result = ENTELEA_E_TIMEOUT;
 	CHECK(send_proof(&proof) == ENTELEA_E_CONFLICT);
-	CHECK(!f->medium.commits && !lab.executed);
+	CHECK(!fixture->medium.commits && !lab.executed);
 
 	/* 清理与确认写入新格式。原四条记录及两份副本保持原样。 */
 	lab.next = event(41, 2, ENTELEA_CLEANED);
 	lab.next.usage.value[0] = 7;
-	CHECK(!entelea_broker_step(&f->broker));
-	CHECK(lab.calls[ENTELEA_ACK_RESULT] == 1 && f->medium.commits == 2);
+	CHECK(!entelea_broker_step(&fixture->broker));
+	CHECK(lab.calls[ENTELEA_ACK_RESULT] == 1 &&
+	      fixture->medium.commits == 2);
 	for (copy = 0; copy < 2; copy++) {
 		for (i = 0; i < 4; i++) {
-			const struct test_slot *s = &f->medium.copies[copy][i];
+			const struct test_slot *slot =
+				&fixture->medium.copies[copy][i];
 
-			CHECK(s->length == history[i].size);
-			CHECK(!memcmp(s->data, history[i].data, s->length));
+			CHECK(slot->length == history[i].size);
+			CHECK(!memcmp(slot->data, history[i].data,
+				      slot->length));
 		}
 		CHECK(lab.extra[0][copy].data[0] == 3);
 		CHECK(lab.extra[1][copy].data[0] == 3);
 	}
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
-	CHECK(!entelea_broker_inspect(&f->broker, &f->context, 41, &view));
+	CHECK(!entelea_broker_recover(&fixture->broker, &fixture->storage));
+	CHECK(!entelea_broker_inspect(&fixture->broker, &fixture->context,
+				      41, &view));
 	CHECK(view.receipt.result == ENTELEA_E_TIMEOUT && view.sequence == 2);
-	CHECK(view.acknowledged && view.released && !f->broker.held_slots);
-	CHECK(view.usage.value[0] == 7 && f->broker.held.cpu_us == 7);
+	CHECK(view.acknowledged && view.released &&
+	      !fixture->broker.held_slots);
+	CHECK(view.usage.value[0] == 7 && fixture->broker.held.cpu_us == 7);
 	CHECK(send_proof(&proof) == ENTELEA_E_STALE);
 	proof = event(41, 2, ENTELEA_CLEANED);
 	proof.usage.value[0] = 7;
 	CHECK(!send_proof(&proof));
 	CHECK(!lab.executed && !lab.calls[ENTELEA_DISPATCH]);
-	CHECK(f->medium.commits == 2 && f->broker.held.cpu_us == 7);
+	CHECK(fixture->medium.commits == 2 && fixture->broker.held.cpu_us == 7);
 	return true;
 }
 
@@ -851,21 +674,22 @@ static bool upgrade(void)
  */
 static bool reseal(size_t index, bool single)
 {
-	struct test_slot *s = &f->medium.copies[0][index];
-	size_t size = s->length - 32;
+	struct test_slot *slot = &fixture->medium.copies[0][index];
+	size_t size = slot->length - 32;
 
 	if (single)
-		CHECK(!test_sha256(s->data + 66, size - 66, s->data + 34));
-	CHECK(!test_sha256(s->data, size, s->data + size));
-	f->medium.copies[1][index] = *s;
+		CHECK(!test_sha256(slot->data + 66, size - 66,
+				   slot->data + 34));
+	CHECK(!test_sha256(slot->data, size, slot->data + size));
+	fixture->medium.copies[1][index] = *slot;
 	return true;
 }
 
 static bool corrupt_history(void)
 {
-	CHECK(entelea_broker_recover(&f->broker, &f->storage) ==
+	CHECK(entelea_broker_recover(&fixture->broker, &fixture->storage) ==
 	      ENTELEA_E_CORRUPT);
-	CHECK(f->broker.blocked && f->broker.held_slots == 1);
+	CHECK(fixture->broker.blocked && fixture->broker.held_slots == 1);
 	CHECK(!lab.executed && !lab.calls[ENTELEA_DISPATCH]);
 	return true;
 }
@@ -882,29 +706,29 @@ enum damage {
 static bool damage_result(enum damage fault)
 {
 	struct entelea_broker_evidence proof;
-	struct test_slot *s = &f->medium.copies[0][3];
+	struct test_slot *slot = &fixture->medium.copies[0][3];
 
 	if (fault == WIDE_OLD_RESULT) {
 		CHECK(restore_history(4));
 		/* 低位仍为合法值 8，不能在检查前丢掉高位。 */
-		s->data[s->length - 48] = 1;
+		slot->data[slot->length - 48] = 1;
 	} else {
 		CHECK(restore_history(3));
 		proof = event(41, 1, ENTELEA_RESULT);
 		proof.result = ENTELEA_E_IO;
 		CHECK(!send_proof(&proof));
-		CHECK(s->data[0] == 3 && s->length == 482);
+		CHECK(slot->data[0] == 3 && slot->length == 482);
 		if (fault == BAD_RESULT) {
 			/* 将 -8 改成表外的 -17。 */
-			s->data[s->length - 41] = 0xef;
+			slot->data[slot->length - 41] = 0xef;
 		} else if (fault == UNKNOWN_FORMAT) {
-			s->data[0] = 99;
+			slot->data[0] = 99;
 		} else {
 			/* 单段长度 384，调整总长末字节不会进位或借位。 */
 			int delta = fault == SHORT_BODY ? -1 : 1;
 
-			s->length = (size_t)(482 + delta);
-			s->data[25] = (uint8_t)(128 + delta);
+			slot->length = (size_t)(482 + delta);
+			slot->data[25] = (uint8_t)(128 + delta);
 		}
 	}
 	CHECK(reseal(3, true) && corrupt_history());
@@ -916,19 +740,20 @@ static bool ledger_formats(void)
 	const uint8_t timeout[] = { 0xff, 0xff, 0xff, 0xf7 };
 	const uint8_t failure[] = { 0xff, 0xff, 0xff, 0xf8 };
 	struct entelea_broker_evidence proof;
-	struct test_slot *s;
-	struct entelea_broker_proposal p;
+	struct test_slot *slot;
+	struct entelea_broker_proposal proposal;
 
 	/* 升级时只完成了交接，之后由原任务的证明触发终态。 */
 	CHECK(restore_history(2));
 	proof = event(41, 1, ENTELEA_RESULT);
 	proof.result = ENTELEA_E_IO;
 	CHECK(!send_proof(&proof));
-	s = &f->medium.copies[0][2];
-	CHECK(s->data[0] == 3 && s->length == sizeof(old_failure) - 8);
+	slot = &fixture->medium.copies[0][2];
+	CHECK(slot->data[0] == 3 && slot->length == sizeof(old_failure) - 8);
 	/* 最后一个字段是八字节结果长度，此后只有介质封印。 */
-	CHECK(!memcmp(s->data + s->length - 44, failure, sizeof(failure)));
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
+	CHECK(!memcmp(slot->data + slot->length - 44, failure,
+		      sizeof(failure)));
+	CHECK(!entelea_broker_recover(&fixture->broker, &fixture->storage));
 	CHECK(inspect(41, ENTELEA_E_IO, 0) && !lab.executed);
 
 	CHECK(damage_result(BAD_RESULT) && damage_result(SHORT_BODY));
@@ -937,91 +762,121 @@ static bool ledger_formats(void)
 
 	/* 新格式关闭原因从 66 字节段头之后的第 88 字节偏移开始。 */
 	CHECK(setup(1));
-	p = proposal(41, 2, 0);
-	CHECK(issue(&p) && submit(&p, 0));
-	CHECK(!entelea_broker_step(&f->broker));
-	f->current.now.ticks = 20;
-	CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_TIMEOUT);
-	s = &f->medium.copies[0][2];
-	CHECK(s->data[0] == 3 && s->length == sizeof(old_timeout) - 4);
-	CHECK(!memcmp(s->data + 154, timeout, sizeof(timeout)));
+	proposal = make_proposal(41, 2, 0);
+	CHECK(issue(&proposal) && submit(&proposal, 0));
+	CHECK(!entelea_broker_step(&fixture->broker));
+	fixture->current.now.ticks = 20;
+	CHECK(entelea_broker_step(&fixture->broker) == ENTELEA_E_TIMEOUT);
+	slot = &fixture->medium.copies[0][2];
+	CHECK(slot->data[0] == 3 && slot->length == sizeof(old_timeout) - 4);
+	CHECK(!memcmp(slot->data + 154, timeout, sizeof(timeout)));
 	/* 关闭原因在事件头。表外值属于编码损坏，不是执行引用冲突。 */
-	s->data[157] = 0xef;
+	slot->data[157] = 0xef;
 	CHECK(reseal(2, true));
-	CHECK(entelea_broker_recover(&f->broker, &f->storage) ==
+	CHECK(entelea_broker_recover(&fixture->broker, &fixture->storage) ==
 	      ENTELEA_E_CORRUPT);
-	CHECK(f->broker.blocked && f->broker.held_slots == 1);
+	CHECK(fixture->broker.blocked && fixture->broker.held_slots == 1);
 	CHECK(lab.executed == 1 && lab.calls[ENTELEA_DISPATCH] == 1);
 
 	/* 版本回退。旧交接本身完全合法，且能绑定同一个请求。 */
 	CHECK(setup(1));
-	CHECK(issue(&p) && submit(&p, 0));
+	CHECK(issue(&proposal) && submit(&proposal, 0));
 	install(1, history[1]);
 	CHECK(corrupt_history());
 	return true;
 }
 
+/*
+ * 两份副本一致且物理封印正确时，仍须拒绝错误的续段和被改写的正文。
+ * 前两级验证分别依赖段头和整笔摘要。每次只改一个字节，随后恢复原样，
+ * 用成功重建确认上次隔离没有污染下一次扫描。
+ */
+static bool damaged_continuation(void)
+{
+	/* 起始序号末字节、偏移末字节、整笔摘要首字节、续段正文首字节。 */
+	static const size_t positions[] = { 17, 33, 34, 66 };
+	struct test_slot *slot = &fixture->medium.copies[0][1];
+	size_t i;
+
+	CHECK(slot->length > 66 + 32 && slot->data[1] == 1);
+	for (i = 0; i < sizeof(positions) / sizeof(positions[0]); i++) {
+		slot->data[positions[i]] ^= 1;
+		CHECK(reseal(1, false) && corrupt_history());
+		CHECK(!fixture->broker.count);
+		slot->data[positions[i]] ^= 1;
+		CHECK(reseal(1, false));
+		CHECK(!entelea_broker_recover(&fixture->broker,
+					       &fixture->storage));
+		CHECK(!fixture->broker.blocked && fixture->broker.count == 1);
+	}
+	return true;
+}
+
 static bool recovery(void)
 {
-	struct entelea_broker_proposal p;
-	struct entelea_broker_evidence a;
+	struct entelea_broker_proposal proposal;
+	struct entelea_broker_evidence evidence;
 	struct entelea_admission out;
 	size_t i;
 
 	CHECK(setup(1));
 	/* 用真实旧受理入口制造旧记录，再用新写入者装配并对账。 */
-	f->storage.runtime = NULL;
-	CHECK(!entelea_broker_admit(&f->broker, &f->context, &f->call, &out));
-	f->storage.runtime = &lab.rt;
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
-	CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_UNAVAILABLE);
-	CHECK(!lab.executed && f->broker.held_slots == 1);
-	a = event(41, 1, ENTELEA_RESULT);
-	a.ref.writer = 0;
-	a.revision = 0;
-	a.command[0] = 0;
-	CHECK(send_proof(&a) == ENTELEA_E_CONFLICT);
+	fixture->storage.runtime = NULL;
+	CHECK(!entelea_broker_admit(&fixture->broker, &fixture->context,
+				    &fixture->call, &out));
+	fixture->storage.runtime = &lab.ports;
+	CHECK(!entelea_broker_recover(&fixture->broker, &fixture->storage));
+	CHECK(entelea_broker_step(&fixture->broker) == ENTELEA_E_UNAVAILABLE);
+	CHECK(!lab.executed && fixture->broker.held_slots == 1);
+	evidence = event(41, 1, ENTELEA_RESULT);
+	evidence.ref.writer = 0;
+	evidence.revision = 0;
+	evidence.command[0] = 0;
+	CHECK(send_proof(&evidence) == ENTELEA_E_CONFLICT);
 	CHECK(inspect(41, ENTELEA_PENDING, 0));
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
-	a.kind = ENTELEA_NOT_DELIVERED;
-	a.sequence++;
-	CHECK(send_proof(&a) == ENTELEA_E_CONFLICT);
-	CHECK(f->broker.held_slots == 1 && !lab.executed);
+	CHECK(!entelea_broker_recover(&fixture->broker, &fixture->storage));
+	evidence.kind = ENTELEA_NOT_DELIVERED;
+	evidence.sequence++;
+	CHECK(send_proof(&evidence) == ENTELEA_E_CONFLICT);
+	CHECK(fixture->broker.held_slots == 1 && !lab.executed);
 	CHECK(setup(1));
-	p = proposal(41, 2, 0);
-	p.length = sizeof(p.arguments);
-	CHECK(!test_sha256(p.arguments, p.length, p.digest));
-	p.count = 8;
+	proposal = make_proposal(41, 2, 0);
+	proposal.length = sizeof(proposal.arguments);
+	CHECK(!test_sha256(proposal.arguments, proposal.length,
+			   proposal.digest));
+	proposal.count = 8;
 	for (i = 0; i < 8; i++)
-		p.resources[i] = (struct entelea_resource_request){
+		proposal.resources[i] = (struct entelea_resource_request){
 			UINT64_MAX - 7 + i, UINT64_MAX, UINT64_MAX, UINT64_MAX
 		};
-	CHECK(issue(&p) && submit(&p, 0));
-	CHECK(f->medium.heads[0] == 2 && f->broker.count == 1);
+	CHECK(issue(&proposal) && submit(&proposal, 0));
+	CHECK(fixture->medium.heads[0] == 2 && fixture->broker.count == 1);
 	/* 首段标作旧版，续段仍为新版。不能在同一笔中升级。 */
-	f->medium.copies[0][0].data[0] = 2;
+	fixture->medium.copies[0][0].data[0] = 2;
 	CHECK(reseal(0, false) && corrupt_history());
-	f->medium.copies[0][0].data[0] = 3;
+	fixture->medium.copies[0][0].data[0] = 3;
 	CHECK(reseal(0, false));
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
+	CHECK(damaged_continuation());
+	CHECK(!entelea_broker_recover(&fixture->broker, &fixture->storage));
 	CHECK(inspect(41, ENTELEA_PENDING, 0) && !lab.executed);
-	a = event(41, 1, ENTELEA_NOT_DELIVERED);
-	CHECK(!send_proof(&a) && inspect(41, ENTELEA_E_CANCELLED, 0));
+	evidence = event(41, 1, ENTELEA_NOT_DELIVERED);
+	CHECK(!send_proof(&evidence) && inspect(41, ENTELEA_E_CANCELLED, 0));
 	/* 冷启动只看见第一段时没有已发布回执。热恢复不能降低高水位。 */
-	f->medium.heads[0] = f->medium.heads[1] = 1;
-	CHECK(entelea_broker_recover(&f->broker, &f->storage) ==
+	fixture->medium.heads[0] = fixture->medium.heads[1] = 1;
+	CHECK(entelea_broker_recover(&fixture->broker, &fixture->storage) ==
 	      ENTELEA_E_CONFLICT);
-	f->broker = (struct entelea_broker){ 0 };
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
-	CHECK(!f->broker.count && !f->broker.held_slots);
-	CHECK(submit(&p, 0));
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
-	CHECK(f->broker.count == 1 && f->broker.committed_floor == 3);
-	CHECK(f->medium.copies[0][2].length > 66 + 32);
-	f->medium.copies[0][2].data[66] ^= 1;
-	CHECK(entelea_broker_recover(&f->broker, &f->storage) ==
+	fixture->broker = (struct entelea_broker){ 0 };
+	CHECK(!entelea_broker_recover(&fixture->broker, &fixture->storage));
+	CHECK(!fixture->broker.count && !fixture->broker.held_slots);
+	CHECK(submit(&proposal, 0));
+	CHECK(!entelea_broker_recover(&fixture->broker, &fixture->storage));
+	CHECK(fixture->broker.count == 1 &&
+	      fixture->broker.committed_floor == 3);
+	CHECK(fixture->medium.copies[0][2].length > 66 + 32);
+	fixture->medium.copies[0][2].data[66] ^= 1;
+	CHECK(entelea_broker_recover(&fixture->broker, &fixture->storage) ==
 	      ENTELEA_E_CORRUPT);
-	CHECK(f->broker.blocked && f->broker.held_slots == 1);
+	CHECK(fixture->broker.blocked && fixture->broker.held_slots == 1);
 	return true;
 }
 
@@ -1031,68 +886,80 @@ static bool recovery(void)
  */
 static bool queue(void)
 {
-	struct entelea_broker_proposal p, c;
-	struct entelea_broker_ticket t[8], control, spare = { 8, 9 };
-	struct entelea_admission a;
+	struct entelea_broker_proposal proposal, cancel_proposal;
+	struct entelea_broker_ticket ticket[8], control, spare = { 8, 9 };
+	struct entelea_admission admission;
 	size_t i;
 
 	CHECK(setup(1));
-	p = proposal(41, 1, 0);
-	CHECK(issue(&p) && submit(&p, 0));
-	CHECK(!entelea_broker_step(&f->broker));
-	f->medium.fault = HEAD_IO;
+	proposal = make_proposal(41, 1, 0);
+	CHECK(issue(&proposal) && submit(&proposal, 0));
+	CHECK(!entelea_broker_step(&fixture->broker));
+	fixture->medium.fault = HEAD_IO;
 	for (i = 0; i < 8; i++) {
-		p = proposal(i + 43, 2, 0);
-		CHECK(issue(&p));
-		CHECK(!entelea_broker_enqueue(&f->broker, &f->context, &p,
-					      &t[i]));
+		proposal = make_proposal(i + 43, 2, 0);
+		CHECK(issue(&proposal));
+		CHECK(!entelea_broker_enqueue(&fixture->broker,
+					      &fixture->context, &proposal,
+					      &ticket[i]));
 	}
-	CHECK(entelea_broker_enqueue(&f->broker, &f->context, &p, &spare) ==
+	CHECK(entelea_broker_enqueue(&fixture->broker, &fixture->context,
+				     &proposal, &spare) ==
 	      ENTELEA_E_BUSY);
 	CHECK(spare.writer == 8 && spare.number == 9);
-	CHECK(f->broker.serial == 8);
-	CHECK(entelea_broker_take(&f->broker, &f->context, t[0], &a) ==
+	CHECK(fixture->broker.serial == 8);
+	CHECK(entelea_broker_take(&fixture->broker, &fixture->context,
+				  ticket[0], &admission) ==
 	      ENTELEA_PENDING);
-	c = proposal(42, 3, ENTELEA_OP_CANCEL);
-	CHECK(issue(&c));
-	CHECK(!entelea_broker_enqueue(&f->broker, &f->context, &c, &control));
-	f->medium.fault = NORMAL;
-	CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_BUSY);
+	cancel_proposal = make_proposal(42, 3, ENTELEA_OP_CANCEL);
+	CHECK(issue(&cancel_proposal));
+	CHECK(!entelea_broker_enqueue(&fixture->broker, &fixture->context,
+				      &cancel_proposal, &control));
+	fixture->medium.fault = NORMAL;
+	CHECK(entelea_broker_step(&fixture->broker) == ENTELEA_E_BUSY);
 	CHECK(lab.calls[ENTELEA_INTERRUPT] == 1 && lab.executed == 1);
-	CHECK(!entelea_broker_take(&f->broker, &f->context, control, &a));
-	CHECK(a.receipt.request_id == 42);
-	CHECK(entelea_broker_take(&f->broker, &f->context, t[0], &a) ==
+	CHECK(!entelea_broker_take(&fixture->broker, &fixture->context,
+				   control, &admission));
+	CHECK(admission.receipt.request_id == 42);
+	CHECK(entelea_broker_take(&fixture->broker, &fixture->context,
+				  ticket[0], &admission) ==
 	      ENTELEA_E_BUSY);
-	CHECK(entelea_broker_take(&f->broker, &f->context, t[0], &a) ==
+	CHECK(entelea_broker_take(&fixture->broker, &fixture->context,
+				  ticket[0], &admission) ==
 	      ENTELEA_E_STALE);
-	f->broker.serial = UINT64_MAX - 1;
-	CHECK(!entelea_broker_enqueue(&f->broker, &f->context, &p, &spare));
+	fixture->broker.serial = UINT64_MAX - 1;
+	CHECK(!entelea_broker_enqueue(&fixture->broker, &fixture->context,
+				      &proposal, &spare));
 	CHECK(spare.number == UINT64_MAX);
 	spare = (struct entelea_broker_ticket){ 8, 9 };
-	CHECK(entelea_broker_enqueue(&f->broker, &f->context, &p, &spare) ==
+	CHECK(entelea_broker_enqueue(&fixture->broker, &fixture->context,
+				     &proposal, &spare) ==
 	      ENTELEA_E_RANGE);
 	CHECK(spare.writer == 8 && spare.number == 9);
-	CHECK(f->broker.serial == UINT64_MAX);
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
-	CHECK(entelea_broker_take(&f->broker, &f->context, t[1], &a) ==
+	CHECK(fixture->broker.serial == UINT64_MAX);
+	CHECK(!entelea_broker_recover(&fixture->broker, &fixture->storage));
+	CHECK(entelea_broker_take(&fixture->broker, &fixture->context,
+				  ticket[1], &admission) ==
 	      ENTELEA_E_STALE);
 	return true;
 }
 
 struct contender {
-	struct entelea_broker_proposal p;
+	struct entelea_broker_proposal proposal;
 	HANDLE start;
 	entelea_result_t rc;
 };
 
 static unsigned int __stdcall compete(void *context)
 {
-	struct contender *c = context;
-	struct entelea_admission a;
+	struct contender *contender = context;
+	struct entelea_admission admission;
 
-	if (WaitForSingleObject(c->start, 5000) != WAIT_OBJECT_0)
+	if (WaitForSingleObject(contender->start, 5000) != WAIT_OBJECT_0)
 		return 1;
-	c->rc = entelea_broker_submit(&f->broker, &f->context, &c->p, &a);
+	contender->rc = entelea_broker_submit(&fixture->broker,
+					      &fixture->context,
+					      &contender->proposal, &admission);
 	return 0;
 }
 
@@ -1103,26 +970,28 @@ static unsigned int __stdcall compete(void *context)
  */
 static bool delegation(void)
 {
-	struct entelea_broker_proposal p;
-	struct entelea_broker_evidence a;
+	struct entelea_broker_proposal proposal;
+	struct entelea_broker_evidence evidence;
 	struct contender args[2];
 	HANDLE start, threads[2];
 	unsigned int i, winner;
 	DWORD code;
 
 	CHECK(setup(4));
-	p = proposal(41, 1, 0);
-	CHECK(issue(&p) && submit(&p, 0));
-	CHECK(!entelea_broker_step(&f->broker));
+	proposal = make_proposal(41, 1, 0);
+	CHECK(issue(&proposal) && submit(&proposal, 0));
+	CHECK(!entelea_broker_step(&fixture->broker));
 	start = CreateEventW(NULL, TRUE, FALSE, NULL);
 	CHECK(start);
 	for (i = 0; i < 2; i++) {
-		p = proposal(42 + i, 2, ENTELEA_OP_STREAM);
-		p.parent = p.root = 41;
-		CHECK(issue(&p));
-		args[i] = (struct contender){ .p = p, .start = start };
+		proposal = make_proposal(42 + i, 2, ENTELEA_OP_STREAM);
+		proposal.parent = proposal.root = 41;
+		CHECK(issue(&proposal));
+		args[i] = (struct contender){
+			.proposal = proposal, .start = start,
+		};
 	}
-	CHECK(submit(&p, ENTELEA_E_PERM));
+	CHECK(submit(&proposal, ENTELEA_E_PERM));
 	lab.table[0].rule.delegation = lab.table[1].rule.required;
 	for (i = 0; i < 2; i++) {
 		threads[i] = (HANDLE)_beginthreadex(NULL, 0, compete, &args[i],
@@ -1146,33 +1015,34 @@ static bool delegation(void)
 	CHECK(CloseHandle(start));
 	winner = args[0].rc ? 1U : 0U;
 	CHECK(!args[winner].rc && args[1 - winner].rc == ENTELEA_E_BUSY);
-	CHECK(submit(&args[1 - winner].p, ENTELEA_E_BUSY));
-	CHECK(f->broker.held_slots == 2 && f->broker.held.cpu_us == 100);
-	CHECK(!entelea_broker_step(&f->broker));
-	a = event(42 + winner, 1, ENTELEA_NEXT_ITEM);
-	a.submission = 1;
-	a.scope = p.scope;
-	a.usage.value[ENTELEA_COST_UNITS] = 1;
+	CHECK(submit(&args[1 - winner].proposal, ENTELEA_E_BUSY));
+	CHECK(fixture->broker.held_slots == 2 &&
+	      fixture->broker.held.cpu_us == 100);
+	CHECK(!entelea_broker_step(&fixture->broker));
+	evidence = event(42 + winner, 1, ENTELEA_NEXT_ITEM);
+	evidence.submission = 1;
+	evidence.scope = proposal.scope;
+	evidence.usage.value[ENTELEA_COST_UNITS] = 1;
 	lab.table[0].rule.enabled = false;
-	CHECK(send_proof(&a) == ENTELEA_E_PERM);
+	CHECK(send_proof(&evidence) == ENTELEA_E_PERM);
 	CHECK(!lab.commits && lab.calls[ENTELEA_INTERRUPT] == 1);
 	CHECK(inspect(42 + winner, ENTELEA_E_CANCELLED, 2));
 
 	/* 子操作已完成时父操作仍可单独失败，不能合并两个结果。 */
 	CHECK(setup(2));
-	p = proposal(41, 1, 0);
-	CHECK(issue(&p) && submit(&p, 0));
-	CHECK(!entelea_broker_step(&f->broker));
-	p = proposal(42, 2, 0);
-	p.parent = p.root = 41;
-	CHECK(issue(&p));
+	proposal = make_proposal(41, 1, 0);
+	CHECK(issue(&proposal) && submit(&proposal, 0));
+	CHECK(!entelea_broker_step(&fixture->broker));
+	proposal = make_proposal(42, 2, 0);
+	proposal.parent = proposal.root = 41;
+	CHECK(issue(&proposal));
 	lab.table[0].rule.delegation = lab.table[1].rule.required;
-	CHECK(submit(&p, 0) && !entelea_broker_step(&f->broker));
-	a = event(42, 1, ENTELEA_RESULT);
-	CHECK(!send_proof(&a));
-	a = event(41, 1, ENTELEA_RESULT);
-	a.result = ENTELEA_E_IO;
-	CHECK(!send_proof(&a));
+	CHECK(submit(&proposal, 0) && !entelea_broker_step(&fixture->broker));
+	evidence = event(42, 1, ENTELEA_RESULT);
+	CHECK(!send_proof(&evidence));
+	evidence = event(41, 1, ENTELEA_RESULT);
+	evidence.result = ENTELEA_E_IO;
+	CHECK(!send_proof(&evidence));
 	CHECK(inspect(42, 0, 0) && inspect(41, ENTELEA_E_IO, 0));
 	return true;
 }
@@ -1183,35 +1053,37 @@ static bool delegation(void)
  */
 static bool devices(void)
 {
-	struct entelea_broker_proposal p;
-	struct entelea_broker_evidence a;
+	struct entelea_broker_proposal proposal;
+	struct entelea_broker_evidence evidence;
 	struct entelea_broker_view prior, other;
 
 	CHECK(setup(1));
-	p = proposal(41, 2, 0);
-	CHECK(issue(&p) && submit(&p, 0));
-	CHECK(!entelea_broker_step(&f->broker));
-	CHECK(!entelea_broker_inspect(&f->broker, &f->context, 41, &prior));
-	a = event(41, 1, ENTELEA_RESULT);
+	proposal = make_proposal(41, 2, 0);
+	CHECK(issue(&proposal) && submit(&proposal, 0));
+	CHECK(!entelea_broker_step(&fixture->broker));
+	CHECK(!entelea_broker_inspect(&fixture->broker, &fixture->context,
+				      41, &prior));
+	evidence = event(41, 1, ENTELEA_RESULT);
 	CHECK(setup(1));
-	f->channel.authenticated.device_id++;
-	f->identity.principal = f->channel.authenticated;
-	f->policy.principal = f->channel.authenticated;
-	f->approval.principal = f->channel.authenticated;
-	f->storage.device_id++;
-	p.target.device++;
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
-	CHECK(issue(&p) && submit(&p, 0));
-	CHECK(!entelea_broker_step(&f->broker));
-	CHECK(!entelea_broker_inspect(&f->broker, &f->context, 41, &other));
+	fixture->channel.authenticated.device_id++;
+	fixture->identity.principal = fixture->channel.authenticated;
+	fixture->policy.principal = fixture->channel.authenticated;
+	fixture->approval.principal = fixture->channel.authenticated;
+	fixture->storage.device_id++;
+	proposal.target.device++;
+	CHECK(!entelea_broker_recover(&fixture->broker, &fixture->storage));
+	CHECK(issue(&proposal) && submit(&proposal, 0));
+	CHECK(!entelea_broker_step(&fixture->broker));
+	CHECK(!entelea_broker_inspect(&fixture->broker, &fixture->context,
+				      41, &other));
 	CHECK(prior.ref.request == other.ref.request);
 	CHECK(prior.ref.device != other.ref.device);
-	CHECK(send_proof(&a) == ENTELEA_E_CONFLICT);
+	CHECK(send_proof(&evidence) == ENTELEA_E_CONFLICT);
 	CHECK(inspect(41, ENTELEA_PENDING, 0));
-	a.ref = other.ref;
-	CHECK(!send_proof(&a));
-	a.result = ENTELEA_E_IO;
-	CHECK(send_proof(&a) == ENTELEA_E_CONFLICT);
+	evidence.ref = other.ref;
+	CHECK(!send_proof(&evidence));
+	evidence.result = ENTELEA_E_IO;
+	CHECK(send_proof(&evidence) == ENTELEA_E_CONFLICT);
 	return true;
 }
 
@@ -1221,29 +1093,29 @@ static bool devices(void)
  */
 static bool pressure(void)
 {
-	struct entelea_broker_proposal p;
-	struct entelea_broker_evidence a;
+	struct entelea_broker_proposal proposal;
+	struct entelea_broker_evidence evidence;
 
 	CHECK(setup(1));
-	f->journal.capacity = 3;
-	p = proposal(41, 1, 0);
-	CHECK(issue(&p) && submit(&p, ENTELEA_E_NOMEM));
-	CHECK(!f->broker.held_slots && !f->medium.commits);
-	f->journal.capacity = 96;
-	CHECK(submit(&p, 0) && !entelea_broker_step(&f->broker));
+	fixture->journal.capacity = 3;
+	proposal = make_proposal(41, 1, 0);
+	CHECK(issue(&proposal) && submit(&proposal, ENTELEA_E_NOMEM));
+	CHECK(!fixture->broker.held_slots && !fixture->medium.commits);
+	fixture->journal.capacity = 96;
+	CHECK(submit(&proposal, 0) && !entelea_broker_step(&fixture->broker));
 	lab.table[0].rule.enabled = false;
-	f->medium.fault = AUDIT_FULL;
-	CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_NOMEM);
+	fixture->medium.fault = AUDIT_FULL;
+	CHECK(entelea_broker_step(&fixture->broker) == ENTELEA_E_NOMEM);
 	CHECK(lab.calls[ENTELEA_INTERRUPT] == 1);
-	CHECK(f->broker.blocked && f->broker.held_slots == 1);
-	f->medium.fault = NORMAL;
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
-	CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_PERM);
+	CHECK(fixture->broker.blocked && fixture->broker.held_slots == 1);
+	fixture->medium.fault = NORMAL;
+	CHECK(!entelea_broker_recover(&fixture->broker, &fixture->storage));
+	CHECK(entelea_broker_step(&fixture->broker) == ENTELEA_E_PERM);
 	CHECK(inspect(41, ENTELEA_E_CANCELLED, 2));
-	a = event(41, 1, ENTELEA_STOPPED);
-	CHECK(!send_proof(&a));
-	a = event(41, 2, ENTELEA_CLEANED);
-	CHECK(!send_proof(&a) && !f->broker.held_slots);
+	evidence = event(41, 1, ENTELEA_STOPPED);
+	CHECK(!send_proof(&evidence));
+	evidence = event(41, 2, ENTELEA_CLEANED);
+	CHECK(!send_proof(&evidence) && !fixture->broker.held_slots);
 	return true;
 }
 
@@ -1253,71 +1125,79 @@ static bool pressure(void)
  */
 static bool limits(void)
 {
-	struct entelea_broker_proposal p, other;
+	struct entelea_broker_proposal proposal, other;
 	struct entelea_broker_ticket ticket;
 	struct entelea_admission out;
 	struct entelea_broker_evidence proof;
-	struct entelea_broker_view v;
+	struct entelea_broker_view view;
 	size_t i;
 
 	CHECK(setup(1));
-	p = proposal(41, 2, 0);
-	CHECK(issue(&p));
+	proposal = make_proposal(41, 2, 0);
+	CHECK(issue(&proposal));
 	CHECK(entelea_broker_step(NULL) == ENTELEA_E_INVALID);
-	CHECK(entelea_broker_enqueue(&f->broker, &f->context, &p, NULL) ==
+	CHECK(entelea_broker_enqueue(&fixture->broker, &fixture->context,
+				     &proposal, NULL) ==
 	      ENTELEA_E_INVALID);
-	CHECK(entelea_broker_reconcile(&f->broker, &f->context, NULL) ==
+	CHECK(entelea_broker_reconcile(&fixture->broker,
+				       &fixture->context, NULL) ==
 	      ENTELEA_E_INVALID);
-	CHECK(entelea_broker_inspect(&f->broker, &f->context, 0, &v) ==
+	CHECK(entelea_broker_inspect(&fixture->broker, &fixture->context,
+				     0, &view) ==
 	      ENTELEA_E_INVALID);
-	CHECK(entelea_broker_cancel(&f->broker, &f->context, &p, &out) ==
+	CHECK(entelea_broker_cancel(&fixture->broker, &fixture->context,
+				    &proposal, &out) ==
 	      ENTELEA_E_INVALID);
-	f->current.now = boundary;
-	CHECK(submit(&p, ENTELEA_E_TIMEOUT));
-	f->current.now = before;
-	CHECK(!entelea_broker_enqueue(&f->broker, &f->context, &p, &ticket));
+	fixture->current.now = boundary;
+	CHECK(submit(&proposal, ENTELEA_E_TIMEOUT));
+	fixture->current.now = before;
+	CHECK(!entelea_broker_enqueue(&fixture->broker, &fixture->context,
+				      &proposal, &ticket));
 	lab.table[0].rule.enabled = false;
-	CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_PERM);
-	CHECK(entelea_broker_take(&f->broker, &f->context, ticket, &out) ==
+	CHECK(entelea_broker_step(&fixture->broker) == ENTELEA_E_PERM);
+	CHECK(entelea_broker_take(&fixture->broker, &fixture->context,
+				  ticket, &out) ==
 	      ENTELEA_E_PERM);
-	CHECK(!f->broker.count && !lab.executed);
+	CHECK(!fixture->broker.count && !lab.executed);
 	lab.table[0].rule.enabled = true;
 
 	/*
 	 * 最小容量恰好容纳 1 条受理记录、8 条普通任务后续预留，
 	 * 以及 2 组各 5 条控制预留。把这个边界与实际占用分开核对。
 	 */
-	f->journal.capacity = 19;
-	CHECK(submit(&p, 0));
-	CHECK(!entelea_broker_step(&f->broker));
-	lab.rt.writer = ++lab.writer;
-	CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_STALE);
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
+	fixture->journal.capacity = 19;
+	CHECK(submit(&proposal, 0));
+	CHECK(!entelea_broker_step(&fixture->broker));
+	lab.ports.writer = ++lab.writer;
+	CHECK(entelea_broker_step(&fixture->broker) == ENTELEA_E_STALE);
+	CHECK(!entelea_broker_recover(&fixture->broker, &fixture->storage));
 	proof = event(41, 1, ENTELEA_RESULT);
 	proof.length = 257;
 	CHECK(send_proof(&proof) == ENTELEA_E_RANGE);
 	proof.length = 256;
 	proof.data[255] = 91;
 	CHECK(!send_proof(&proof));
-	CHECK(!entelea_broker_inspect(&f->broker, &f->context, 41, &v));
-	CHECK(v.length == 256 && v.data[255] == 91);
-	f->policy.scope_digest[0]++;
-	CHECK(!entelea_broker_inspect(&f->broker, &f->context, 41, &v));
-	CHECK(!v.length && !v.data[255]);
-	CHECK(submit(&p, ENTELEA_E_INVALID_SIG));
+	CHECK(!entelea_broker_inspect(&fixture->broker, &fixture->context,
+				      41, &view));
+	CHECK(view.length == 256 && view.data[255] == 91);
+	fixture->policy.scope_digest[0]++;
+	CHECK(!entelea_broker_inspect(&fixture->broker, &fixture->context,
+				      41, &view));
+	CHECK(!view.length && !view.data[255]);
+	CHECK(submit(&proposal, ENTELEA_E_INVALID_SIG));
 	CHECK(setup(8));
 	for (i = 0; i < 8; i++) {
-		p = proposal(41 + i, 1, 0);
-		CHECK(issue(&p) && submit(&p, 0));
+		proposal = make_proposal(41 + i, 1, 0);
+		CHECK(issue(&proposal) && submit(&proposal, 0));
 	}
-	other = proposal(49, 1, 0);
+	other = make_proposal(49, 1, 0);
 	CHECK(issue(&other) && submit(&other, ENTELEA_E_NOMEM));
-	p = proposal(50, 3, ENTELEA_OP_CANCEL);
-	CHECK(issue(&p) && submit(&p, 0));
-	CHECK(!entelea_broker_step(&f->broker));
+	proposal = make_proposal(50, 3, ENTELEA_OP_CANCEL);
+	CHECK(issue(&proposal) && submit(&proposal, 0));
+	CHECK(!entelea_broker_step(&fixture->broker));
 	CHECK(inspect(41, ENTELEA_E_CANCELLED, 0));
 	CHECK(inspect(50, ENTELEA_OK, 0));
-	CHECK(f->broker.held_slots == 7 && lab.executed == 1);
+	CHECK(fixture->broker.held_slots == 7 && lab.executed == 1);
 	return true;
 }
 
@@ -1327,62 +1207,64 @@ static bool limits(void)
  */
 static bool quarantine(void)
 {
-	struct entelea_broker_proposal p;
-	struct entelea_broker_evidence a;
+	struct entelea_broker_proposal proposal;
+	struct entelea_broker_evidence evidence;
 
 	CHECK(setup(1));
-	p = proposal(41, 2, 0);
-	CHECK(issue(&p) && submit(&p, 0));
-	a = event(41, 1, ENTELEA_SUBMITTED);
-	a.submission = 77;
-	CHECK(send_proof(&a) == ENTELEA_E_CONFLICT);
-	CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_UNAVAILABLE);
-	CHECK(!lab.executed && f->broker.held_slots == 1);
-	CHECK(!entelea_broker_recover(&f->broker, &f->storage));
-	p = proposal(42, 3, ENTELEA_OP_CANCEL);
-	CHECK(issue(&p) && submit(&p, ENTELEA_E_CONFLICT));
+	proposal = make_proposal(41, 2, 0);
+	CHECK(issue(&proposal) && submit(&proposal, 0));
+	evidence = event(41, 1, ENTELEA_SUBMITTED);
+	evidence.submission = 77;
+	CHECK(send_proof(&evidence) == ENTELEA_E_CONFLICT);
+	CHECK(entelea_broker_step(&fixture->broker) == ENTELEA_E_UNAVAILABLE);
+	CHECK(!lab.executed && fixture->broker.held_slots == 1);
+	CHECK(!entelea_broker_recover(&fixture->broker, &fixture->storage));
+	proposal = make_proposal(42, 3, ENTELEA_OP_CANCEL);
+	CHECK(issue(&proposal) && submit(&proposal, ENTELEA_E_CONFLICT));
 	CHECK(inspect(41, ENTELEA_PENDING, 0));
-	CHECK(!lab.executed && f->broker.held_slots == 1);
+	CHECK(!lab.executed && fixture->broker.held_slots == 1);
 	return true;
 }
 
 /* 第一笔刚超时，第二笔的冲突或关键写入失败不能被它遮住。 */
 static bool precedence(void)
 {
-	struct entelea_broker_proposal p;
-	struct entelea_broker_view v;
+	struct entelea_broker_proposal proposal;
+	struct entelea_broker_view view;
 	size_t pass;
 
 	for (pass = 0; pass < 2; pass++) {
 		CHECK(setup(2));
-		p = proposal(41, 2, 0);
-		CHECK(issue(&p) && submit(&p, 0));
-		CHECK(!entelea_broker_step(&f->broker));
-		p = proposal(42, 2, 0);
-		p.request.deadline.ticks = 22;
-		CHECK(issue(&p) && submit(&p, 0));
-		CHECK(!entelea_broker_step(&f->broker));
-		f->current.now.ticks = 20;
+		proposal = make_proposal(41, 2, 0);
+		CHECK(issue(&proposal) && submit(&proposal, 0));
+		CHECK(!entelea_broker_step(&fixture->broker));
+		proposal = make_proposal(42, 2, 0);
+		proposal.request.deadline.ticks = 22;
+		CHECK(issue(&proposal) && submit(&proposal, 0));
+		CHECK(!entelea_broker_step(&fixture->broker));
+		fixture->current.now.ticks = 20;
 		lab.next = event(42, 1, ENTELEA_RESULT);
 		lab.next.ref.generation++;
 		lab.error[ENTELEA_INTERRUPT] = ENTELEA_E_BUSY;
 		if (pass)
 			lab.error[ENTELEA_POLL] = ENTELEA_E_IO;
-		CHECK(entelea_broker_step(&f->broker) ==
+		CHECK(entelea_broker_step(&fixture->broker) ==
 		      (pass ? ENTELEA_E_IO : ENTELEA_E_CONFLICT));
-		CHECK(!entelea_broker_inspect(&f->broker, &f->context, 41, &v));
-		CHECK(v.reason == ENTELEA_E_TIMEOUT);
-		CHECK(v.stop_error == ENTELEA_E_BUSY);
+		CHECK(!entelea_broker_inspect(&fixture->broker,
+					      &fixture->context, 41, &view));
+		CHECK(view.reason == ENTELEA_E_TIMEOUT);
+		CHECK(view.stop_error == ENTELEA_E_BUSY);
 		if (pass)
-			CHECK(v.port_error == ENTELEA_E_IO);
+			CHECK(view.port_error == ENTELEA_E_IO);
 		CHECK(lab.calls[ENTELEA_INTERRUPT] == 1);
 		CHECK(inspect(42, ENTELEA_PENDING, 0));
 		lab.error[ENTELEA_POLL] = 0;
 		lab.next = event(42, 1, ENTELEA_RESULT);
-		f->medium.fault = AUDIT_FULL;
-		CHECK(entelea_broker_step(&f->broker) == ENTELEA_E_NOMEM);
+		fixture->medium.fault = AUDIT_FULL;
+		CHECK(entelea_broker_step(&fixture->broker) == ENTELEA_E_NOMEM);
 		CHECK(lab.calls[ENTELEA_INTERRUPT] == 2);
-		CHECK(!lab.calls[ENTELEA_ACK_RESULT] && f->broker.blocked);
+		CHECK(!lab.calls[ENTELEA_ACK_RESULT] &&
+		      fixture->broker.blocked);
 	}
 	return true;
 }

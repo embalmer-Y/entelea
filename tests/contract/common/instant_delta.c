@@ -50,28 +50,30 @@ static const struct interval intervals[] = {
 	{ UINT64_MAX, UINT64_MAX, ENTELEA_OK, 1000000000 },
 };
 
-static bool check_interval(const struct interval *c, uint64_t origin)
+static bool check_interval(const struct interval *test_case, uint64_t origin)
 {
-	const struct entelea_timebase current = { 7, c->rate, 1, true };
-	const struct entelea_timebase a = current, b = current;
+	const struct entelea_timebase current = { 7, test_case->rate, 1, true };
+	const struct entelea_timebase left = current, right = current;
 	const entelea_instant_t start = { 7, origin };
-	const entelea_instant_t end = { 7, origin + c->ticks };
+	const entelea_instant_t end = { 7, origin + test_case->ticks };
 	uint64_t ticks = UNCHANGED, ns = UNCHANGED;
 	entelea_result_t tick_result, ns_result;
 
 	/* 三份映射独立保存，核对时基不能依赖指针相等。 */
-	tick_result = entelea_instant_delta_ticks(start, &a, end, &b,
+	tick_result = entelea_instant_delta_ticks(start, &left, end, &right,
 						  &current, &ticks);
-	ns_result = entelea_instant_delta_ns(start, &a, end, &b, &current, &ns);
-	if (tick_result == ENTELEA_OK && ticks == c->ticks &&
-	    ns_result == c->ns_result && ns == c->ns)
+	ns_result = entelea_instant_delta_ns(start, &left, end,
+					     &right, &current, &ns);
+	if (tick_result == ENTELEA_OK && ticks == test_case->ticks &&
+	    ns_result == test_case->ns_result && ns == test_case->ns)
 		return true;
 
 	fprintf(stderr, "start=%" PRIu64 " end=%" PRIu64 " rate=%" PRIu64
 		" ticks=(%" PRId32 ", %" PRIu64 ") ns=(%" PRId32 ", %" PRIu64
 		") expected ticks=%" PRIu64 " ns=(%" PRId32 ", %" PRIu64 ")\n",
-		origin, end.ticks, c->rate, tick_result, ticks, ns_result, ns,
-		c->ticks, c->ns_result, c->ns);
+		origin, end.ticks, test_case->rate, tick_result,
+		ticks, ns_result, ns,
+		test_case->ticks, test_case->ns_result, test_case->ns);
 	return false;
 }
 
@@ -107,19 +109,23 @@ static const struct rejected_interval rejected[] = {
 	{ &old, &zero_rate, &base, ENTELEA_E_INVALID },
 };
 
-static bool check_rejected(const struct rejected_interval *c, uint64_t origin)
+static bool check_rejected(const struct rejected_interval *test_case,
+			   uint64_t origin)
 {
 	const entelea_instant_t start = { 7, origin }, end = { 7, 20 };
 	uint64_t ticks = UNCHANGED, ns = UNCHANGED;
 	entelea_result_t tick_result, ns_result;
 
-	tick_result = entelea_instant_delta_ticks(start, c->start_saved, end,
-						  c->end_saved, c->current,
+	tick_result = entelea_instant_delta_ticks(start,
+						  test_case->start_saved, end,
+						  test_case->end_saved,
+						  test_case->current,
 						  &ticks);
-	ns_result = entelea_instant_delta_ns(start, c->start_saved, end,
-					     c->end_saved, c->current, &ns);
-	return tick_result == c->expected && ticks == UNCHANGED &&
-	       ns_result == c->expected && ns == UNCHANGED;
+	ns_result = entelea_instant_delta_ns(start, test_case->start_saved, end,
+					     test_case->end_saved,
+					     test_case->current, &ns);
+	return tick_result == test_case->expected && ticks == UNCHANGED &&
+	       ns_result == test_case->expected && ns == UNCHANGED;
 }
 
 int main(void)
@@ -140,21 +146,23 @@ int main(void)
 		return 1;
 	}
 	for (i = 0; i < sizeof(intervals) / sizeof(intervals[0]); i++) {
-		const struct interval *c = &intervals[i];
+		const struct interval *test_case = &intervals[i];
 
 		/* 覆盖零起点、示例起点 10 和最大终点，构造时也避免回绕。 */
-		if (!check_interval(c, 0) ||
-		    (c->ticks <= UINT64_MAX - 10 && !check_interval(c, 10)) ||
-		    !check_interval(c, UINT64_MAX - c->ticks))
+		if (!check_interval(test_case, 0) ||
+		    (test_case->ticks <= UINT64_MAX - 10 &&
+		     !check_interval(test_case, 10)) ||
+		    !check_interval(test_case, UINT64_MAX - test_case->ticks))
 			return 1;
 	}
 	for (i = 0; i < sizeof(rejected) / sizeof(rejected[0]); i++) {
-		const struct rejected_interval *c = &rejected[i];
+		const struct rejected_interval *test_case = &rejected[i];
 
 		/* 时基错误也不能被正向区间或零差的快捷返回掩盖。 */
-		if (!check_rejected(c, 21) ||
-		    (c->expected != ENTELEA_E_RANGE &&
-		     (!check_rejected(c, 10) || !check_rejected(c, 20)))) {
+		if (!check_rejected(test_case, 21) ||
+		    (test_case->expected != ENTELEA_E_RANGE &&
+		     (!check_rejected(test_case, 10) ||
+		      !check_rejected(test_case, 20)))) {
 			fprintf(stderr, "rejected interval %zu failed\n", i);
 			return 1;
 		}

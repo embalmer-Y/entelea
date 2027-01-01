@@ -17,8 +17,8 @@
 
 static const uint8_t bytes_a[] = { 3, 9 };
 static const uint8_t bytes_b[] = { 8, 2 };
-static const struct entelea_task_input a = { bytes_a, 2 };
-static const struct entelea_task_input b = { bytes_b, 2 };
+static const struct entelea_task_input input_a = { bytes_a, 2 };
+static const struct entelea_task_input input_b = { bytes_b, 2 };
 static const struct entelea_task_output no_space = { NULL, 0 };
 static const struct entelea_task_id sentinel = { UINT64_MAX, 47 };
 
@@ -61,185 +61,193 @@ struct fixture {
 	unsigned int reclaims;		/* 驱动观察到的占用到空闲次数 */
 };
 
-static bool same_id(struct entelea_task_id x, struct entelea_task_id y)
+static bool same_id(struct entelea_task_id left, struct entelea_task_id right)
 {
-	return x.generation == y.generation && x.sequence == y.sequence;
+	return left.generation == right.generation &&
+	       left.sequence == right.sequence;
 }
 
 static entelea_result_t attach(void *context)
 {
-	struct executor *e = context;
+	struct executor *executor = context;
 
-	if (e->attached)
+	if (executor->attached)
 		return ENTELEA_E_BUSY;
-	e->attached = true;
+	executor->attached = true;
 	return ENTELEA_OK;
 }
 
 static entelea_result_t detach(void *context)
 {
-	struct executor *e = context;
+	struct executor *executor = context;
 
-	if (!e->attached || e->input.data)
+	if (!executor->attached || executor->input.data)
 		return ENTELEA_E_STATE;
-	e->attached = false;
+	executor->attached = false;
 	return ENTELEA_OK;
 }
 
-static entelea_result_t handoff(void *context, struct entelea_task_id id,
+static entelea_result_t handoff(void *context, struct entelea_task_id task_id,
 				struct entelea_task_input input)
 {
-	struct executor *e = context;
+	struct executor *executor = context;
 
-	e->attempts++;
-	if (!e->attached || e->input.data || !input.data || input.size != 2)
+	executor->attempts++;
+	if (!executor->attached || executor->input.data ||
+	    !input.data || input.size != 2)
 		return ENTELEA_E_STATE;
-	if (e->handoff_status == ENTELEA_E_NOT_SENT) {
-		e->not_sent++;
+	if (executor->handoff_status == ENTELEA_E_NOT_SENT) {
+		executor->not_sent++;
 		return ENTELEA_E_NOT_SENT;
 	}
 
 	/* 即使应答丢失，执行端仍保存输入引用，下一步才实际读取。 */
-	e->id = id;
-	e->input = input;
-	e->stop_received = false;
-	e->report = (struct entelea_task_report){
-		.id = id, .result = ENTELEA_PENDING,
+	executor->id = task_id;
+	executor->input = input;
+	executor->stop_received = false;
+	executor->report = (struct entelea_task_report){
+		.id = task_id, .result = ENTELEA_PENDING,
 		.execution_known = true,
 	};
-	return e->handoff_status;
+	return executor->handoff_status;
 }
 
-static entelea_result_t poll(void *context, struct entelea_task_id id,
+static entelea_result_t poll(void *context, struct entelea_task_id task_id,
 			     struct entelea_task_report *out)
 {
-	struct executor *e = context;
+	struct executor *executor = context;
 
-	e->polls++;
-	if (!e->attached || !same_id(e->id, id))
+	executor->polls++;
+	if (!executor->attached || !same_id(executor->id, task_id))
 		return ENTELEA_E_STATE;
-	if (e->during_poll) {
-		e->during_poll->now.ticks = e->poll_ticks;
-		e->during_poll->fail_read = e->fail_after_poll;
+	if (executor->during_poll) {
+		executor->during_poll->now.ticks = executor->poll_ticks;
+		executor->during_poll->fail_read = executor->fail_after_poll;
 	}
 	/* 先写报告再返回错误，验证宿主不会采信失败调用的输出。 */
-	*out = e->report;
-	return e->poll_status;
+	*out = executor->report;
+	return executor->poll_status;
 }
 
 /* 送达只改变执行端的停止记录。计算、报告与释放仍由驱动分开触发。 */
-static entelea_result_t stop(void *context, struct entelea_task_id id)
+static entelea_result_t stop(void *context, struct entelea_task_id task_id)
 {
-	struct executor *e = context;
+	struct executor *executor = context;
 
-	e->stops++;
-	if (!e->attached || !same_id(e->id, id))
+	executor->stops++;
+	if (!executor->attached || !same_id(executor->id, task_id))
 		return ENTELEA_E_STATE;
-	if (!e->stop_received && (e->stop_status == ENTELEA_OK ||
-				  e->stop_status == ENTELEA_E_IO)) {
-		e->stop_received = true;
-		e->received++;
+	if (!executor->stop_received && (executor->stop_status == ENTELEA_OK ||
+				  executor->stop_status == ENTELEA_E_IO)) {
+		executor->stop_received = true;
+		executor->received++;
 	}
-	return e->stop_status;
+	return executor->stop_status;
 }
 
 /* 可以在真正开始计算后先报告执行，稍后才产生结果或遇到故障。 */
-static bool begin_compute(struct executor *e)
+static bool begin_compute(struct executor *executor)
 {
-	CHECK(e->input.data && e->report.result == ENTELEA_PENDING);
+	CHECK(executor->input.data &&
+	      executor->report.result == ENTELEA_PENDING);
 	/* 驱动累计实际计算，报告只累计当前标识，两者独立核对。 */
-	e->executions++;
-	e->report.execution_known = true;
-	e->report.execution_count++;
+	executor->executions++;
+	executor->report.execution_known = true;
+	executor->report.execution_count++;
 	return true;
 }
 
-static bool compute(struct executor *e)
+static bool compute(struct executor *executor)
 {
-	const uint8_t *p = e->input.data;
+	const uint8_t *data = executor->input.data;
 
-	CHECK(begin_compute(e));
-	e->report.value = p[0] > p[1] ? p[0] : p[1];
-	e->report.result = ENTELEA_OK;
+	CHECK(begin_compute(executor));
+	executor->report.value = data[0] > data[1] ? data[0] : data[1];
+	executor->report.result = ENTELEA_OK;
 	return true;
 }
 
-static void release(struct executor *e)
+static void release(struct executor *executor)
 {
-	e->input = (struct entelea_task_input){ 0 };
-	e->report.released = true;
+	executor->input = (struct entelea_task_input){ 0 };
+	executor->report.released = true;
 }
 
 static entelea_result_t read_clock(void *context, entelea_instant_t *out)
 {
-	struct fixture *f = context;
+	struct fixture *fixture = context;
 
-	f->reads++;
-	if (f->change_epoch)
-		f->current.epoch++;
-	return entelea_test_clock_read(&f->clock, out);
+	fixture->reads++;
+	if (fixture->change_epoch)
+		fixture->current.epoch++;
+	return entelea_test_clock_read(&fixture->clock, out);
 }
 
-static void prepare(struct fixture *f)
+static void prepare(struct fixture *fixture)
 {
-	*f = (struct fixture){
+	*fixture = (struct fixture){
 		.clock = { { 7, 10 }, 1, false },
 		.current = { 7, 1000, 1, true },
-		.source = { f, read_clock },
+		.source = { fixture, read_clock },
 		.config = {
-			.source = &f->source,
-			.current = &f->current,
-			.record = &f->record,
-			.executor = { &f->executor, attach, detach },
+			.source = &fixture->source,
+			.current = &fixture->current,
+			.record = &fixture->record,
+			.executor = { &fixture->executor, attach, detach },
 			.tasks = { handoff, poll, stop },
 		},
 	};
 }
 
-static entelea_result_t submit(struct fixture *f, struct entelea_task_input in,
-			       uint64_t ticks, struct entelea_task_id *out)
+static entelea_result_t submit(struct fixture *fixture,
+			       struct entelea_task_input input, uint64_t ticks,
+			       struct entelea_task_id *out)
 {
 	entelea_instant_t deadline = { 7, ticks };
 
-	return entelea_host_submit(&f->host, in, deadline, &f->current,
-				   &f->current, out);
+	return entelea_host_submit(&fixture->host, input, deadline,
+				   &fixture->current,
+				   &fixture->current, out);
 }
 
 /* 只由驱动观测槽的变化。重复确认、晚到的事件都不能增加回收次数。 */
-static entelea_result_t observe(struct fixture *f, struct entelea_task_id id,
+static entelea_result_t observe(struct fixture *fixture,
+				struct entelea_task_id task_id,
 				entelea_result_t (*operation)(
 					struct entelea_host *,
 					struct entelea_task_id))
 {
-	enum entelea_task_slot_state before = f->host.slot.state;
-	entelea_result_t result = operation(&f->host, id);
+	enum entelea_task_slot_state before = fixture->host.slot.state;
+	entelea_result_t result = operation(&fixture->host, task_id);
 
 	if (before == ENTELEA_TASK_SLOT_OCCUPIED &&
-	    f->host.slot.state == ENTELEA_TASK_SLOT_EMPTY)
-		f->reclaims++;
+	    fixture->host.slot.state == ENTELEA_TASK_SLOT_EMPTY)
+		fixture->reclaims++;
 	return result;
 }
 
-static entelea_result_t step(struct fixture *f)
+static entelea_result_t step(struct fixture *fixture)
 {
-	enum entelea_task_slot_state before = f->host.slot.state;
-	entelea_result_t result = entelea_host_step(&f->host, &f->current);
+	enum entelea_task_slot_state before = fixture->host.slot.state;
+	entelea_result_t result = entelea_host_step(&fixture->host,
+						    &fixture->current);
 
 	if (before == ENTELEA_TASK_SLOT_OCCUPIED &&
-	    f->host.slot.state == ENTELEA_TASK_SLOT_EMPTY)
-		f->reclaims++;
+	    fixture->host.slot.state == ENTELEA_TASK_SLOT_EMPTY)
+		fixture->reclaims++;
 	return result;
 }
 
-static bool busy(struct fixture *f)
+static bool busy(struct fixture *fixture)
 {
 	struct entelea_task_id out = sentinel;
-	unsigned int reads = f->reads;
+	unsigned int reads = fixture->reads;
 
-	CHECK(submit(f, b, 30, &out) == ENTELEA_E_BUSY);
-	CHECK(same_id(out, sentinel) && f->reads == reads);
-	CHECK(f->host.slot.state == ENTELEA_TASK_SLOT_OCCUPIED);
-	CHECK(f->host.slot.input[0] == 3 && f->host.slot.input[1] == 9);
+	CHECK(submit(fixture, input_b, 30, &out) == ENTELEA_E_BUSY);
+	CHECK(same_id(out, sentinel) && fixture->reads == reads);
+	CHECK(fixture->host.slot.state == ENTELEA_TASK_SLOT_OCCUPIED);
+	CHECK(fixture->host.slot.input[0] == 3 &&
+	      fixture->host.slot.input[1] == 9);
 	return true;
 }
 
@@ -247,27 +255,30 @@ static bool busy(struct fixture *f)
  * 宿主重启会清零诊断，测试执行端和驱动的计数继续累计。若 A 已在
  * 上轮执行并回收，核对 B 时从三项独立观察值各减一。
  */
-static bool counts(const struct fixture *f, unsigned int prior, uint64_t lost)
+static bool counts(const struct fixture *fixture,
+		   unsigned int prior, uint64_t lost)
 {
-	const struct executor *e = &f->executor;
-	const struct entelea_host_diagnostic_record *r = &f->record;
+	const struct executor *executor = &fixture->executor;
+	const struct entelea_host_diagnostic_record *record = &fixture->record;
 
-	CHECK(r->handoffs + prior == e->attempts - e->not_sent);
-	CHECK(r->executions + prior == e->executions);
-	CHECK(r->reclaims + prior == f->reclaims);
-	CHECK(r->dropped == lost && !r->overflow);
+	CHECK(record->handoffs + prior == executor->attempts -
+	      executor->not_sent);
+	CHECK(record->executions + prior == executor->executions);
+	CHECK(record->reclaims + prior == fixture->reclaims);
+	CHECK(record->dropped == lost && !record->overflow);
 	return true;
 }
 
 /* 这里用零表示样例没有观察时间。有效样例均从刻度 10 开始。 */
-static bool take(struct fixture *f, struct entelea_task_id id,
+static bool take(struct fixture *fixture, struct entelea_task_id task_id,
 		 enum entelea_host_event_kind kind, uint64_t ticks,
 		 entelea_result_t result)
 {
 	struct entelea_host_event event;
 
-	CHECK(entelea_host_diagnostics_pop(&f->record, &event) == ENTELEA_OK);
-	CHECK(same_id(event.id, id) && event.kind == kind);
+	CHECK(entelea_host_diagnostics_pop(&fixture->record,
+					   &event) == ENTELEA_OK);
+	CHECK(same_id(event.id, task_id) && event.kind == kind);
 	CHECK(event.time_valid == (ticks != 0));
 	CHECK(event.observed.clock_id == (ticks ? 7U : 0U));
 	CHECK(event.observed.ticks == ticks && event.result == result);
@@ -276,112 +287,120 @@ static bool take(struct fixture *f, struct entelea_task_id id,
 }
 
 /* A 的入队及交接时刻固定。仅在接受实际执行证据时保留执行事件。 */
-static bool trace_a(struct fixture *f, struct entelea_task_id id,
+static bool trace_a(struct fixture *fixture, struct entelea_task_id task_id,
 		    entelea_result_t handoff_result, uint64_t executed_at,
 		    entelea_result_t conclusion)
 {
-	CHECK(counts(f, 0, 0));
-	CHECK(take(f, id, ENTELEA_HOST_QUEUED, 10, ENTELEA_PENDING));
-	CHECK(take(f, id, ENTELEA_HOST_HANDOFF, 12, handoff_result));
-	CHECK(take(f, id, ENTELEA_HOST_EXECUTED, executed_at, ENTELEA_OK));
-	CHECK(take(f, id, ENTELEA_HOST_RECLAIMED, 0, conclusion));
-	CHECK(!f->record.count);
+	CHECK(counts(fixture, 0, 0));
+	CHECK(take(fixture, task_id, ENTELEA_HOST_QUEUED, 10, ENTELEA_PENDING));
+	CHECK(take(fixture, task_id, ENTELEA_HOST_HANDOFF, 12, handoff_result));
+	CHECK(take(fixture, task_id, ENTELEA_HOST_EXECUTED,
+		   executed_at, ENTELEA_OK));
+	CHECK(take(fixture, task_id, ENTELEA_HOST_RECLAIMED, 0, conclusion));
+	CHECK(!fixture->record.count);
 	return true;
 }
 
 /* 在 B 占槽时注入 A 的结果和释放通知。分别覆盖同轮和重启。 */
-static bool old_report(struct fixture *f, struct entelea_task_id old)
+static bool old_report(struct fixture *fixture, struct entelea_task_id old)
 {
-	struct entelea_task_report saved = f->executor.report;
+	struct entelea_task_report saved = fixture->executor.report;
 	entelea_result_t result = ENTELEA_E_BUSY;
 
-	f->executor.report = (struct entelea_task_report){
+	fixture->executor.report = (struct entelea_task_report){
 		.id = old, .result = ENTELEA_OK, .value = 9, .released = true,
 		.execution_known = true, .execution_count = 1,
 	};
-	CHECK(step(f) == ENTELEA_E_STALE);
-	CHECK(entelea_host_cancel(&f->host, old) == ENTELEA_E_STALE);
-	CHECK(entelea_host_ack(&f->host, old) == ENTELEA_E_STALE);
-	CHECK(entelea_host_abandon(&f->host, old) == ENTELEA_E_STALE);
-	CHECK(entelea_host_query(&f->host, old, no_space, &result) ==
+	CHECK(step(fixture) == ENTELEA_E_STALE);
+	CHECK(entelea_host_cancel(&fixture->host, old) == ENTELEA_E_STALE);
+	CHECK(entelea_host_ack(&fixture->host, old) == ENTELEA_E_STALE);
+	CHECK(entelea_host_abandon(&fixture->host, old) == ENTELEA_E_STALE);
+	CHECK(entelea_host_query(&fixture->host, old, no_space, &result) ==
 	      ENTELEA_E_STALE);
-	CHECK(result == ENTELEA_E_BUSY && f->reclaims == 1);
-	CHECK(f->host.slot.state == ENTELEA_TASK_SLOT_OCCUPIED);
-	CHECK(f->host.task.result == ENTELEA_PENDING);
-	CHECK(f->host.slot.input[0] == 8 && f->host.slot.input[1] == 2);
-	f->executor.report = saved;
+	CHECK(result == ENTELEA_E_BUSY && fixture->reclaims == 1);
+	CHECK(fixture->host.slot.state == ENTELEA_TASK_SLOT_OCCUPIED);
+	CHECK(fixture->host.task.result == ENTELEA_PENDING);
+	CHECK(fixture->host.slot.input[0] == 8 &&
+	      fixture->host.slot.input[1] == 2);
+	fixture->executor.report = saved;
 	return true;
 }
 
 /* 正常、超时及带任务关闭后都实际执行 B，核对旧通知无权停止它。 */
-static bool run_b(struct fixture *f, struct entelea_task_id first, bool restart)
+static bool run_b(struct fixture *fixture,
+		  struct entelea_task_id first, bool restart)
 {
-	struct executor *e = &f->executor;
-	struct entelea_host *host = &f->host;
+	struct executor *executor = &fixture->executor;
+	struct entelea_host *host = &fixture->host;
 	struct entelea_task_id second;
-	unsigned int stops = e->stops;
-	uint64_t ticks = f->clock.now.ticks;
+	unsigned int stops = executor->stops;
+	uint64_t ticks = fixture->clock.now.ticks;
 	uint8_t bytes[] = { 0xa5, 0x5a };
 	struct entelea_task_output out = { bytes, 1 };
 	entelea_result_t result = ENTELEA_E_IO;
 
 	/* 满载时被拒的 B 必须重新显式提交。重启后首项可重用序号 1。 */
-	CHECK(e->attempts == 1 && submit(f, b, 30, &second) == ENTELEA_OK);
+	CHECK(executor->attempts == 1 &&
+	      submit(fixture, input_b, 30, &second) == ENTELEA_OK);
 	CHECK(second.generation == (restart ? 2U : 1U));
 	CHECK(second.sequence == (restart ? 1U : 2U));
-	CHECK(step(f) == ENTELEA_OK && old_report(f, first));
-	CHECK(e->stops == stops && !e->stop_received);
-	CHECK(compute(e) && e->report.value == 8);
-	release(e);
-	CHECK(step(f) == ENTELEA_OK);
+	CHECK(step(fixture) == ENTELEA_OK && old_report(fixture, first));
+	CHECK(executor->stops == stops && !executor->stop_received);
+	CHECK(compute(executor) && executor->report.value == 8);
+	release(executor);
+	CHECK(step(fixture) == ENTELEA_OK);
 	CHECK(entelea_host_query(host, second, out, &result) == ENTELEA_OK);
 	CHECK(result == ENTELEA_OK && bytes[0] == 8 && bytes[1] == 0x5a);
-	CHECK(observe(f, second, entelea_host_ack) == ENTELEA_OK);
-	CHECK(e->attempts == 2 && e->executions == 2 && f->reclaims == 2);
-	CHECK(entelea_host_close(host) == ENTELEA_OK && !e->attached);
-	CHECK(!f->record.bound && !host->clock.source.read);
+	CHECK(observe(fixture, second, entelea_host_ack) == ENTELEA_OK);
+	CHECK(executor->attempts == 2 && executor->executions == 2 &&
+	      fixture->reclaims == 2);
+	CHECK(entelea_host_close(host) == ENTELEA_OK && !executor->attached);
+	CHECK(!fixture->record.bound && !host->clock.source.read);
 	CHECK(host->slot.state == ENTELEA_TASK_SLOT_UNPREPARED);
-	CHECK(counts(f, restart ? 1 : 0, 0));
-	CHECK(take(f, second, ENTELEA_HOST_QUEUED, ticks, ENTELEA_PENDING));
-	CHECK(take(f, second, ENTELEA_HOST_HANDOFF, ticks, ENTELEA_OK));
-	CHECK(take(f, second, ENTELEA_HOST_EXECUTED, ticks, ENTELEA_OK));
-	CHECK(take(f, second, ENTELEA_HOST_RECLAIMED, 0, ENTELEA_OK));
-	CHECK(!f->record.count);
+	CHECK(counts(fixture, restart ? 1 : 0, 0));
+	CHECK(take(fixture, second, ENTELEA_HOST_QUEUED, ticks,
+		   ENTELEA_PENDING));
+	CHECK(take(fixture, second, ENTELEA_HOST_HANDOFF, ticks, ENTELEA_OK));
+	CHECK(take(fixture, second, ENTELEA_HOST_EXECUTED, ticks, ENTELEA_OK));
+	CHECK(take(fixture, second, ENTELEA_HOST_RECLAIMED, 0, ENTELEA_OK));
+	CHECK(!fixture->record.count);
 	return true;
 }
 
 static bool run_pair(bool release_first, bool restart)
 {
-	struct fixture f;
-	struct executor *e = &f.executor;
-	struct entelea_host *host = &f.host;
+	struct fixture fixture;
+	struct executor *executor = &fixture.executor;
+	struct entelea_host *host = &fixture.host;
 	uint8_t original[] = { 3, 9 };
-	struct entelea_task_input in = { original, 2 };
+	struct entelea_task_input input = { original, 2 };
 	struct entelea_task_id first;
 	uint8_t bytes[] = { 0xa5, 0x5a };
 	struct entelea_task_output out = { bytes, 2 };
 	entelea_result_t result = ENTELEA_E_IO;
 
-	prepare(&f);
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
-	CHECK(step(&f) == ENTELEA_OK && !e->attempts);
-	CHECK(submit(&f, in, 20, &first) == ENTELEA_OK);
+	prepare(&fixture);
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
+	CHECK(step(&fixture) == ENTELEA_OK && !executor->attempts);
+	CHECK(submit(&fixture, input, 20, &first) == ENTELEA_OK);
 	CHECK(first.generation == 1 && first.sequence == 1);
 	original[0] = original[1] = 0;
-	CHECK(busy(&f) && !e->attempts);
+	CHECK(busy(&fixture) && !executor->attempts);
 	CHECK(entelea_host_query(host, first, out, &result) == ENTELEA_OK);
 	CHECK(result == ENTELEA_PENDING && bytes[0] == 0xa5);
 	CHECK(entelea_host_ack(host, first) == ENTELEA_E_STATE);
 
-	f.clock.now.ticks = 12;
-	CHECK(step(&f) == ENTELEA_OK && f.reads == 3);
-	CHECK(e->input.data == host->slot.input && same_id(e->id, first));
-	CHECK(busy(&f) && step(&f) == ENTELEA_OK);
-	CHECK(e->attempts == 1 && !e->executions && e->polls == 1);
-	CHECK(compute(e) && e->report.value == 9);
+	fixture.clock.now.ticks = 12;
+	CHECK(step(&fixture) == ENTELEA_OK && fixture.reads == 3);
+	CHECK(executor->input.data == host->slot.input &&
+	      same_id(executor->id, first));
+	CHECK(busy(&fixture) && step(&fixture) == ENTELEA_OK);
+	CHECK(executor->attempts == 1 && !executor->executions &&
+	      executor->polls == 1);
+	CHECK(compute(executor) && executor->report.value == 9);
 	if (release_first)
-		release(e);
-	CHECK(step(&f) == ENTELEA_OK && busy(&f));
+		release(executor);
+	CHECK(step(&fixture) == ENTELEA_OK && busy(&fixture));
 	CHECK(entelea_host_ack(host, first) == ENTELEA_E_STATE);
 
 	/* 取值失败不能算作已读取，也不能交付半个结果或改写结果码。 */
@@ -394,164 +413,172 @@ static bool run_pair(bool release_first, bool restart)
 	CHECK(result == ENTELEA_OK && bytes[0] == 9 && bytes[1] == 0x5a);
 	bytes[0] = 0;
 	CHECK(entelea_host_query(host, first, out, &result) == ENTELEA_OK);
-	CHECK(bytes[0] == 9 && busy(&f));
+	CHECK(bytes[0] == 9 && busy(&fixture));
 
 	/* 模拟重复释放。首份已确认后，不需要再向执行端取证。 */
 	if (release_first) {
-		unsigned int polls = e->polls;
+		unsigned int polls = executor->polls;
 
-		release(e);
-		CHECK(step(&f) == ENTELEA_OK && e->polls == polls);
-		CHECK(!f.reclaims && busy(&f));
+		release(executor);
+		CHECK(step(&fixture) == ENTELEA_OK && executor->polls == polls);
+		CHECK(!fixture.reclaims && busy(&fixture));
 	}
 
 	/* 第一次确认前已释放时可立即回收。反过来必须继续保留副本。 */
-	CHECK(observe(&f, first, entelea_host_ack) == ENTELEA_OK);
+	CHECK(observe(&fixture, first, entelea_host_ack) == ENTELEA_OK);
 	if (!release_first) {
-		CHECK(observe(&f, first, entelea_host_ack) == ENTELEA_OK);
-		CHECK(busy(&f) && !f.reclaims);
+		CHECK(observe(&fixture, first, entelea_host_ack) == ENTELEA_OK);
+		CHECK(busy(&fixture) && !fixture.reclaims);
 		CHECK(entelea_host_abandon(host, first) == ENTELEA_E_STATE);
 		CHECK(entelea_host_query(host, first, out, &result) ==
 		      ENTELEA_E_STATE);
-		release(e);
-		CHECK(step(&f) == ENTELEA_OK);
+		release(executor);
+		CHECK(step(&fixture) == ENTELEA_OK);
 	}
 
-	CHECK(step(&f) == ENTELEA_OK && f.reclaims == 1);
+	CHECK(step(&fixture) == ENTELEA_OK && fixture.reclaims == 1);
 	CHECK(host->slot.state == ENTELEA_TASK_SLOT_EMPTY);
 	CHECK(!host->slot.input[0] && !host->slot.input[1]);
-	CHECK(!host->slot.output[0] && e->executions == 1);
+	CHECK(!host->slot.output[0] && executor->executions == 1);
 	CHECK(entelea_host_ack(host, first) == ENTELEA_E_STALE);
-	CHECK(trace_a(&f, first, ENTELEA_OK, 12, ENTELEA_OK));
+	CHECK(trace_a(&fixture, first, ENTELEA_OK, 12, ENTELEA_OK));
 	if (restart) {
 		CHECK(entelea_host_close(host) == ENTELEA_OK);
-		CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
+		CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
 	}
 
-	return run_b(&f, first, restart);
+	return run_b(&fixture, first, restart);
 }
 
 static bool check_abandon(bool before_handoff)
 {
-	struct fixture f;
-	struct executor *e = &f.executor;
-	struct entelea_task_id id;
+	struct fixture fixture;
+	struct executor *executor = &fixture.executor;
+	struct entelea_task_id task_id;
 	uint8_t original[] = { 3, 9 };
-	struct entelea_task_input in = { original, 2 };
+	struct entelea_task_input input = { original, 2 };
 	entelea_result_t result = ENTELEA_E_BUSY;
 
-	prepare(&f);
-	CHECK(entelea_host_start(&f.host, &f.config) == ENTELEA_OK);
-	CHECK(submit(&f, in, 20, &id) == ENTELEA_OK);
+	prepare(&fixture);
+	CHECK(entelea_host_start(&fixture.host, &fixture.config) == ENTELEA_OK);
+	CHECK(submit(&fixture, input, 20, &task_id) == ENTELEA_OK);
 	if (before_handoff) {
-		CHECK(observe(&f, id, entelea_host_abandon) == ENTELEA_OK);
+		CHECK(observe(&fixture, task_id,
+			      entelea_host_abandon) == ENTELEA_OK);
 		original[0] = original[1] = 0;
-		CHECK(busy(&f));
+		CHECK(busy(&fixture));
 	} else {
 		/* 对方已接手，只有应答丢失。放弃后仍要核对原交接。 */
-		e->handoff_status = ENTELEA_E_IO;
+		executor->handoff_status = ENTELEA_E_IO;
 	}
 
-	f.clock.now.ticks = 12;
-	CHECK(step(&f) == e->handoff_status && busy(&f));
-	CHECK(observe(&f, id, entelea_host_abandon) == ENTELEA_OK);
-	CHECK(observe(&f, id, entelea_host_abandon) == ENTELEA_OK);
-	CHECK(entelea_host_ack(&f.host, id) == ENTELEA_E_STATE);
-	CHECK(step(&f) == ENTELEA_OK && step(&f) == ENTELEA_OK);
-	CHECK(e->attempts == 1 && e->polls == 2 && !e->executions);
-	CHECK(compute(e) && e->report.value == 9);
-	CHECK(step(&f) == ENTELEA_OK && busy(&f));
-	CHECK(entelea_host_query(&f.host, id, no_space, &result) ==
+	fixture.clock.now.ticks = 12;
+	CHECK(step(&fixture) == executor->handoff_status && busy(&fixture));
+	CHECK(observe(&fixture, task_id, entelea_host_abandon) == ENTELEA_OK);
+	CHECK(observe(&fixture, task_id, entelea_host_abandon) == ENTELEA_OK);
+	CHECK(entelea_host_ack(&fixture.host, task_id) == ENTELEA_E_STATE);
+	CHECK(step(&fixture) == ENTELEA_OK && step(&fixture) == ENTELEA_OK);
+	CHECK(executor->attempts == 1 && executor->polls == 2 &&
+	      !executor->executions);
+	CHECK(compute(executor) && executor->report.value == 9);
+	CHECK(step(&fixture) == ENTELEA_OK && busy(&fixture));
+	CHECK(entelea_host_query(&fixture.host, task_id, no_space, &result) ==
 	      ENTELEA_E_STATE);
-	CHECK(result == ENTELEA_E_BUSY && !f.reclaims);
-	release(e);
-	CHECK(step(&f) == ENTELEA_OK && step(&f) == ENTELEA_OK);
-	CHECK(e->executions == 1 && e->attempts == 1 && f.reclaims == 1);
-	CHECK(!e->stops);
-	CHECK(trace_a(&f, id, e->handoff_status, 12, ENTELEA_OK));
-	CHECK(entelea_host_close(&f.host) == ENTELEA_OK);
+	CHECK(result == ENTELEA_E_BUSY && !fixture.reclaims);
+	release(executor);
+	CHECK(step(&fixture) == ENTELEA_OK && step(&fixture) == ENTELEA_OK);
+	CHECK(executor->executions == 1 && executor->attempts == 1 &&
+	      fixture.reclaims == 1);
+	CHECK(!executor->stops);
+	CHECK(trace_a(&fixture, task_id, executor->handoff_status,
+		      12, ENTELEA_OK));
+	CHECK(entelea_host_close(&fixture.host) == ENTELEA_OK);
 	return true;
 }
 
 /* 宿主只接受与原终态一致的释放证据。先制造查询失败，再制造冲突。 */
 static bool check_reports(void)
 {
-	struct fixture f;
-	struct executor *e = &f.executor;
-	struct entelea_task_id id;
+	struct fixture fixture;
+	struct executor *executor = &fixture.executor;
+	struct entelea_task_id task_id;
 	entelea_result_t result;
 	uint8_t value = 9;
 	struct entelea_task_output out = { &value, 1 };
 
-	prepare(&f);
-	CHECK(entelea_host_start(&f.host, &f.config) == ENTELEA_OK);
-	CHECK(submit(&f, a, 20, &id) == ENTELEA_OK);
-	e->handoff_status = ENTELEA_PENDING;
-	CHECK(step(&f) == ENTELEA_E_STATE);
-	e->report.id.sequence = 0;
-	CHECK(step(&f) == ENTELEA_E_INVALID && busy(&f));
-	e->report.id = id;
-	e->report.released = true;
-	CHECK(step(&f) == ENTELEA_E_STATE && busy(&f));
-	e->report.result = INT32_MAX;
-	CHECK(step(&f) == ENTELEA_E_STATE && busy(&f));
+	prepare(&fixture);
+	CHECK(entelea_host_start(&fixture.host, &fixture.config) == ENTELEA_OK);
+	CHECK(submit(&fixture, input_a, 20, &task_id) == ENTELEA_OK);
+	executor->handoff_status = ENTELEA_PENDING;
+	CHECK(step(&fixture) == ENTELEA_E_STATE);
+	executor->report.id.sequence = 0;
+	CHECK(step(&fixture) == ENTELEA_E_INVALID && busy(&fixture));
+	executor->report.id = task_id;
+	executor->report.released = true;
+	CHECK(step(&fixture) == ENTELEA_E_STATE && busy(&fixture));
+	executor->report.result = INT32_MAX;
+	CHECK(step(&fixture) == ENTELEA_E_STATE && busy(&fixture));
 
-	e->poll_status = INT32_MIN;
-	CHECK(step(&f) == ENTELEA_E_STATE && busy(&f));
+	executor->poll_status = INT32_MIN;
+	CHECK(step(&fixture) == ENTELEA_E_STATE && busy(&fixture));
 	/* 让执行端进入计算，再单独注入成功字节为零的边界值。 */
-	e->report.result = ENTELEA_PENDING;
-	CHECK(begin_compute(e));
-	e->report.result = ENTELEA_OK;
-	e->report.value = 0;
-	e->poll_status = ENTELEA_E_IO;
-	CHECK(step(&f) == ENTELEA_E_IO && busy(&f));
-	CHECK(entelea_host_query(&f.host, id, out, &result) == ENTELEA_OK);
+	executor->report.result = ENTELEA_PENDING;
+	CHECK(begin_compute(executor));
+	executor->report.result = ENTELEA_OK;
+	executor->report.value = 0;
+	executor->poll_status = ENTELEA_E_IO;
+	CHECK(step(&fixture) == ENTELEA_E_IO && busy(&fixture));
+	CHECK(entelea_host_query(&fixture.host, task_id, out,
+				 &result) == ENTELEA_OK);
 	CHECK(result == ENTELEA_PENDING && value == 9);
-	e->poll_status = ENTELEA_OK;
-	e->report.released = false;
-	CHECK(step(&f) == ENTELEA_OK);
+	executor->poll_status = ENTELEA_OK;
+	executor->report.released = false;
+	CHECK(step(&fixture) == ENTELEA_OK);
 
-	e->report.released = true;
-	e->report.value = 7;
-	CHECK(step(&f) == ENTELEA_E_CONFLICT);
-	e->report.result = ENTELEA_E_IO;
-	CHECK(step(&f) == ENTELEA_E_CONFLICT);
-	CHECK(entelea_host_query(&f.host, id, out, &result) == ENTELEA_OK);
+	executor->report.released = true;
+	executor->report.value = 7;
+	CHECK(step(&fixture) == ENTELEA_E_CONFLICT);
+	executor->report.result = ENTELEA_E_IO;
+	CHECK(step(&fixture) == ENTELEA_E_CONFLICT);
+	CHECK(entelea_host_query(&fixture.host, task_id, out,
+				 &result) == ENTELEA_OK);
 	CHECK(result == ENTELEA_OK && !value);
-	CHECK(observe(&f, id, entelea_host_ack) == ENTELEA_OK && busy(&f));
-	e->report.result = ENTELEA_OK;
-	e->report.value = 0;
-	release(e);
-	CHECK(step(&f) == ENTELEA_OK && f.reclaims == 1);
-	CHECK(e->attempts == 1 && entelea_host_close(&f.host) == ENTELEA_OK);
-	CHECK(counts(&f, 0, 0));
+	CHECK(observe(&fixture, task_id, entelea_host_ack) == ENTELEA_OK &&
+	      busy(&fixture));
+	executor->report.result = ENTELEA_OK;
+	executor->report.value = 0;
+	release(executor);
+	CHECK(step(&fixture) == ENTELEA_OK && fixture.reclaims == 1);
+	CHECK(executor->attempts == 1 &&
+	      entelea_host_close(&fixture.host) == ENTELEA_OK);
+	CHECK(counts(&fixture, 0, 0));
 	return true;
 }
 
 /* 注入未知内部状态，验证既不会覆盖旧输入，也不会把它交给执行端。 */
 static bool check_invalid_state(void)
 {
-	struct fixture f;
-	struct entelea_task_id id = sentinel;
+	struct fixture fixture;
+	struct entelea_task_id task_id = sentinel;
 
-	prepare(&f);
-	CHECK(entelea_host_start(&f.host, &f.config) == ENTELEA_OK);
-	f.host.slot.state = (enum entelea_task_slot_state)UINT8_MAX;
-	CHECK(submit(&f, a, 20, &id) == ENTELEA_E_STATE);
-	CHECK(same_id(id, sentinel) && step(&f) == ENTELEA_E_STATE);
-	f.host.slot.state = ENTELEA_TASK_SLOT_EMPTY;
-	CHECK(submit(&f, a, 20, &id) == ENTELEA_OK);
-	f.host.task.phase = (enum entelea_task_phase)UINT8_MAX;
-	CHECK(step(&f) == ENTELEA_E_STATE && busy(&f));
-	CHECK(entelea_host_cancel(&f.host, id) == ENTELEA_E_STATE);
-	CHECK(!f.executor.attempts && !f.executor.polls);
+	prepare(&fixture);
+	CHECK(entelea_host_start(&fixture.host, &fixture.config) == ENTELEA_OK);
+	fixture.host.slot.state = (enum entelea_task_slot_state)UINT8_MAX;
+	CHECK(submit(&fixture, input_a, 20, &task_id) == ENTELEA_E_STATE);
+	CHECK(same_id(task_id, sentinel) && step(&fixture) == ENTELEA_E_STATE);
+	fixture.host.slot.state = ENTELEA_TASK_SLOT_EMPTY;
+	CHECK(submit(&fixture, input_a, 20, &task_id) == ENTELEA_OK);
+	fixture.host.task.phase = (enum entelea_task_phase)UINT8_MAX;
+	CHECK(step(&fixture) == ENTELEA_E_STATE && busy(&fixture));
+	CHECK(entelea_host_cancel(&fixture.host, task_id) == ENTELEA_E_STATE);
+	CHECK(!fixture.executor.attempts && !fixture.executor.polls);
 
 	/* 撤销注入后，放弃结果并让排队任务到期，检查仍能正常清理。 */
-	f.host.task.phase = ENTELEA_TASK_QUEUED;
-	CHECK(observe(&f, id, entelea_host_abandon) == ENTELEA_OK);
-	f.clock.now.ticks = 20;
-	CHECK(step(&f) == ENTELEA_E_TIMEOUT && f.reclaims == 1);
-	CHECK(entelea_host_close(&f.host) == ENTELEA_OK);
+	fixture.host.task.phase = ENTELEA_TASK_QUEUED;
+	CHECK(observe(&fixture, task_id, entelea_host_abandon) == ENTELEA_OK);
+	fixture.clock.now.ticks = 20;
+	CHECK(step(&fixture) == ENTELEA_E_TIMEOUT && fixture.reclaims == 1);
+	CHECK(entelea_host_close(&fixture.host) == ENTELEA_OK);
 	return true;
 }
 
@@ -589,81 +616,88 @@ static const struct time_case cases[] = {
 };
 
 /* 三个阶段注入相同故障，避免各组测试对同一种换代有不同解释。 */
-static const struct entelea_timebase *inject_time(struct fixture *f,
-						  struct time_case c)
+static const struct entelea_timebase *inject_time(struct fixture *fixture,
+						  struct time_case test_case)
 {
-	f->clock.now.ticks = c.ticks;
-	f->clock.fail_read = c.fault == READ_ERROR;
-	f->change_epoch = c.fault == DURING_READ;
-	if (c.fault == RESTART)
-		f->current.epoch++;
-	if (c.fault == INVALIDATED)
-		f->current.valid = false;
-	if (c.fault == RATE_CHANGE)
-		f->current.ticks_per_second++;
-	if (c.fault == WRONG_DOMAIN)
-		f->clock.now.clock_id++;
-	return c.fault == MISSING_MAP ? NULL : &f->current;
+	fixture->clock.now.ticks = test_case.ticks;
+	fixture->clock.fail_read = test_case.fault == READ_ERROR;
+	fixture->change_epoch = test_case.fault == DURING_READ;
+	if (test_case.fault == RESTART)
+		fixture->current.epoch++;
+	if (test_case.fault == INVALIDATED)
+		fixture->current.valid = false;
+	if (test_case.fault == RATE_CHANGE)
+		fixture->current.ticks_per_second++;
+	if (test_case.fault == WRONG_DOMAIN)
+		fixture->clock.now.clock_id++;
+	return test_case.fault == MISSING_MAP ? NULL : &fixture->current;
 }
 
 /* 同一故障分别在首次提交和成功排队后注入。只有后者应留下可查结果。 */
-static bool check_time(struct time_case c, bool queued)
+static bool check_time(struct time_case test_case, bool queued)
 {
-	struct fixture f;
-	struct entelea_host *host = &f.host;
-	struct entelea_task_id id = sentinel;
+	struct fixture fixture;
+	struct entelea_host *host = &fixture.host;
+	struct entelea_task_id task_id = sentinel;
 	const entelea_instant_t deadline = { 7, 20 };
-	const struct entelea_timebase *current = &f.current;
+	const struct entelea_timebase *current = &fixture.current;
 	struct entelea_timebase saved;
 	entelea_result_t status, result;
 
-	prepare(&f);
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
-	saved = f.current;
+	prepare(&fixture);
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
+	saved = fixture.current;
 	if (queued) {
-		f.clock.now.ticks = 12;
-		CHECK(entelea_host_submit(host, a, deadline, &saved, current,
-					  &id) == ENTELEA_OK);
+		fixture.clock.now.ticks = 12;
+		CHECK(entelea_host_submit(host, input_a, deadline,
+					  &saved, current,
+					  &task_id) == ENTELEA_OK);
 		saved.epoch++;	/* 入队后的原时基已不能影响槽内副本。 */
-	} else if (c.fault == ROLLBACK) {
+	} else if (test_case.fault == ROLLBACK) {
 		/* 即使上次提交已超时，新读数也不能退到启动样本和它之间。 */
-		f.clock.now.ticks = 21;
-		CHECK(submit(&f, a, 20, &id) == ENTELEA_E_TIMEOUT);
+		fixture.clock.now.ticks = 21;
+		CHECK(submit(&fixture, input_a, 20,
+			     &task_id) == ENTELEA_E_TIMEOUT);
 	}
 
-	current = inject_time(&f, c);
+	current = inject_time(&fixture, test_case);
 	if (queued)
 		status = entelea_host_step(host, current);
 	else
-		status = entelea_host_submit(host, a, deadline, &saved, current,
-					     &id);
-	CHECK(status == c.expected);
+		status = entelea_host_submit(host, input_a, deadline,
+					     &saved, current,
+					     &task_id);
+	CHECK(status == test_case.expected);
 
-	if (c.expected == ENTELEA_OK) {
+	if (test_case.expected == ENTELEA_OK) {
 		if (!queued)
-			CHECK(step(&f) == ENTELEA_OK);
-		CHECK(f.executor.attempts == 1 && compute(&f.executor));
-		release(&f.executor);
-		CHECK(step(&f) == ENTELEA_OK);
-		CHECK(observe(&f, id, entelea_host_abandon) == ENTELEA_OK);
-		CHECK(f.reclaims == 1 && f.executor.executions == 1);
+			CHECK(step(&fixture) == ENTELEA_OK);
+		CHECK(fixture.executor.attempts == 1 &&
+		      compute(&fixture.executor));
+		release(&fixture.executor);
+		CHECK(step(&fixture) == ENTELEA_OK);
+		CHECK(observe(&fixture, task_id,
+			      entelea_host_abandon) == ENTELEA_OK);
+		CHECK(fixture.reclaims == 1 &&
+		      fixture.executor.executions == 1);
 	} else if (queued) {
 		/* 即使时钟故障已消失，也不能把这项任务重新交出。 */
-		f.clock.fail_read = false;
-		f.change_epoch = false;
-		CHECK(step(&f) == ENTELEA_OK && busy(&f));
-		CHECK(entelea_host_ack(host, id) == ENTELEA_E_STATE);
-		CHECK(entelea_host_query(host, id, no_space, &result) ==
+		fixture.clock.fail_read = false;
+		fixture.change_epoch = false;
+		CHECK(step(&fixture) == ENTELEA_OK && busy(&fixture));
+		CHECK(entelea_host_ack(host, task_id) == ENTELEA_E_STATE);
+		CHECK(entelea_host_query(host, task_id, no_space, &result) ==
 		      ENTELEA_OK);
-		CHECK(result == c.expected);
-		CHECK(observe(&f, id, entelea_host_ack) == ENTELEA_OK);
-		CHECK(f.reclaims == 1 && !f.executor.attempts);
-		CHECK(!f.executor.executions && !f.executor.polls);
+		CHECK(result == test_case.expected);
+		CHECK(observe(&fixture, task_id,
+			      entelea_host_ack) == ENTELEA_OK);
+		CHECK(fixture.reclaims == 1 && !fixture.executor.attempts);
+		CHECK(!fixture.executor.executions && !fixture.executor.polls);
 	} else {
-		CHECK(same_id(id, sentinel) && !host->sequence);
+		CHECK(same_id(task_id, sentinel) && !host->sequence);
 		CHECK(host->slot.state == ENTELEA_TASK_SLOT_EMPTY);
 		CHECK(!host->slot.input[0] && !host->slot.input[1]);
-		CHECK(!f.executor.attempts && !f.reclaims);
+		CHECK(!fixture.executor.attempts && !fixture.reclaims);
 	}
 
 	CHECK(entelea_host_close(host) == ENTELEA_OK);
@@ -672,353 +706,389 @@ static bool check_time(struct time_case c, bool queued)
 
 static bool check_close(bool cancel_after_close)
 {
-	struct fixture f;
-	struct entelea_host *host = &f.host;
-	struct entelea_task_id id, other = sentinel;
+	struct fixture fixture;
+	struct entelea_host *host = &fixture.host;
+	struct entelea_task_id task_id, other = sentinel;
 	entelea_result_t result;
 
-	prepare(&f);
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
-	CHECK(submit(&f, a, 20, &id) == ENTELEA_OK);
+	prepare(&fixture);
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
+	CHECK(submit(&fixture, input_a, 20, &task_id) == ENTELEA_OK);
 	CHECK(entelea_host_close(host) == ENTELEA_E_BUSY);
-	CHECK(submit(&f, b, 30, &other) == ENTELEA_E_STATE);
+	CHECK(submit(&fixture, input_b, 30, &other) == ENTELEA_E_STATE);
 	if (cancel_after_close)
-		CHECK(entelea_host_cancel(host, id) == ENTELEA_OK);
-	CHECK(same_id(other, sentinel) && step(&f) == ENTELEA_E_NOT_SENT);
-	CHECK(!f.executor.attempts && f.reads == 2 && !f.executor.stops);
-	CHECK(entelea_host_query(host, id, no_space, &result) == ENTELEA_OK);
+		CHECK(entelea_host_cancel(host, task_id) == ENTELEA_OK);
+	CHECK(same_id(other, sentinel) && step(&fixture) == ENTELEA_E_NOT_SENT);
+	CHECK(!fixture.executor.attempts && fixture.reads == 2 &&
+	      !fixture.executor.stops);
+	CHECK(entelea_host_query(host, task_id, no_space,
+				 &result) == ENTELEA_OK);
 	CHECK(result == ENTELEA_E_NOT_SENT);
-	CHECK(observe(&f, id, entelea_host_ack) == ENTELEA_OK);
-	CHECK(entelea_host_close(host) == ENTELEA_OK && f.reclaims == 1);
+	CHECK(observe(&fixture, task_id, entelea_host_ack) == ENTELEA_OK);
+	CHECK(entelea_host_close(host) == ENTELEA_OK && fixture.reclaims == 1);
 
 	/* 关闭请求停止，仍能取到执行端的错误，不能用停止应答冒充释放。 */
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
-	CHECK(submit(&f, a, 20, &id) == ENTELEA_OK);
-	CHECK(step(&f) == ENTELEA_OK);
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
+	CHECK(submit(&fixture, input_a, 20, &task_id) == ENTELEA_OK);
+	CHECK(step(&fixture) == ENTELEA_OK);
 	CHECK(entelea_host_close(host) == ENTELEA_E_BUSY);
-	CHECK(f.executor.stops == 1 && f.executor.input.data);
-	f.executor.report.result = ENTELEA_E_IO;
-	CHECK(step(&f) == ENTELEA_OK);
-	CHECK(entelea_host_query(host, id, no_space, &result) == ENTELEA_OK);
+	CHECK(fixture.executor.stops == 1 && fixture.executor.input.data);
+	fixture.executor.report.result = ENTELEA_E_IO;
+	CHECK(step(&fixture) == ENTELEA_OK);
+	CHECK(entelea_host_query(host, task_id, no_space,
+				 &result) == ENTELEA_OK);
 	CHECK(result == ENTELEA_E_IO);
-	CHECK(observe(&f, id, entelea_host_ack) == ENTELEA_OK);
+	CHECK(observe(&fixture, task_id, entelea_host_ack) == ENTELEA_OK);
 	CHECK(entelea_host_close(host) == ENTELEA_E_BUSY);
-	release(&f.executor);
-	CHECK(step(&f) == ENTELEA_OK && f.reclaims == 2);
-	CHECK(f.executor.stops == 1 && f.executor.received == 1);
+	release(&fixture.executor);
+	CHECK(step(&fixture) == ENTELEA_OK && fixture.reclaims == 2);
+	CHECK(fixture.executor.stops == 1 && fixture.executor.received == 1);
 	CHECK(entelea_host_close(host) == ENTELEA_OK);
 	return true;
 }
 
 static bool check_arguments(void)
 {
-	struct fixture f;
-	struct entelea_host *host = &f.host;
-	struct entelea_task_id id = sentinel;
+	struct fixture fixture;
+	struct entelea_host *host = &fixture.host;
+	struct entelea_task_id task_id = sentinel;
 	struct entelea_task_id zero = { 0 };
-	struct entelea_task_input in = { NULL, 2 };
+	struct entelea_task_input input = { NULL, 2 };
 	struct entelea_task_output out = { NULL, 1 };
 	entelea_instant_t deadline = { 0, 7 };
 	struct entelea_timebase saved;
 	entelea_result_t result = ENTELEA_E_RANGE;
 
-	prepare(&f);
-	CHECK(entelea_host_submit(NULL, a, deadline, NULL, NULL, &id) ==
+	prepare(&fixture);
+	CHECK(entelea_host_submit(NULL, input_a, deadline, NULL,
+				  NULL, &task_id) ==
 	      ENTELEA_E_INVALID);
 	CHECK(entelea_host_step(NULL, NULL) == ENTELEA_E_INVALID);
-	CHECK(step(&f) == ENTELEA_E_STATE);
-	CHECK(submit(&f, a, 20, &id) == ENTELEA_E_STATE);
-	CHECK(entelea_host_ack(NULL, id) == ENTELEA_E_INVALID);
+	CHECK(step(&fixture) == ENTELEA_E_STATE);
+	CHECK(submit(&fixture, input_a, 20, &task_id) == ENTELEA_E_STATE);
+	CHECK(entelea_host_ack(NULL, task_id) == ENTELEA_E_INVALID);
 	CHECK(entelea_host_abandon(host, zero) == ENTELEA_E_INVALID);
-	CHECK(entelea_host_query(host, id, out, &result) == ENTELEA_E_INVALID);
-	CHECK(entelea_host_query(host, id, no_space, NULL) ==
+	CHECK(entelea_host_query(host, task_id, out,
+				 &result) == ENTELEA_E_INVALID);
+	CHECK(entelea_host_query(host, task_id, no_space, NULL) ==
 	      ENTELEA_E_INVALID);
 	CHECK(result == ENTELEA_E_RANGE);
 
 	/* 宿主可以只验证启动，但缺少任一任务回调时不能借出输入。 */
-	f.config.tasks.handoff = NULL;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
-	CHECK(submit(&f, a, 20, &id) == ENTELEA_E_UNAVAILABLE);
+	fixture.config.tasks.handoff = NULL;
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
+	CHECK(submit(&fixture, input_a, 20, &task_id) == ENTELEA_E_UNAVAILABLE);
 	CHECK(entelea_host_close(host) == ENTELEA_OK);
-	f.config.tasks.handoff = handoff;
-	f.config.tasks.poll = NULL;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
-	CHECK(submit(&f, a, 20, &id) == ENTELEA_E_UNAVAILABLE);
+	fixture.config.tasks.handoff = handoff;
+	fixture.config.tasks.poll = NULL;
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
+	CHECK(submit(&fixture, input_a, 20, &task_id) == ENTELEA_E_UNAVAILABLE);
 	CHECK(entelea_host_close(host) == ENTELEA_OK);
-	f.config.tasks.poll = poll;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
-	f.config.tasks = (struct entelea_task_ops){ 0 };
+	fixture.config.tasks.poll = poll;
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
+	fixture.config.tasks = (struct entelea_task_ops){ 0 };
 
-	CHECK(submit(&f, a, 20, NULL) == ENTELEA_E_INVALID);
-	CHECK(submit(&f, in, 20, &id) == ENTELEA_E_INVALID);
-	in.data = bytes_a;
-	in.size = 1;
-	CHECK(submit(&f, in, 20, &id) == ENTELEA_E_RANGE);
-	in.size = SIZE_MAX;
-	CHECK(submit(&f, in, 20, &id) == ENTELEA_E_RANGE);
-	CHECK(entelea_host_submit(host, a, deadline, NULL, NULL, &id) ==
+	CHECK(submit(&fixture, input_a, 20, NULL) == ENTELEA_E_INVALID);
+	CHECK(submit(&fixture, input, 20, &task_id) == ENTELEA_E_INVALID);
+	input.data = bytes_a;
+	input.size = 1;
+	CHECK(submit(&fixture, input, 20, &task_id) == ENTELEA_E_RANGE);
+	input.size = SIZE_MAX;
+	CHECK(submit(&fixture, input, 20, &task_id) == ENTELEA_E_RANGE);
+	CHECK(entelea_host_submit(host, input_a, deadline, NULL,
+				  NULL, &task_id) ==
 	      ENTELEA_E_INVALID);
 	deadline = (entelea_instant_t){ 7, 20 };
-	CHECK(entelea_host_submit(host, a, deadline, NULL, &f.current, &id) ==
+	CHECK(entelea_host_submit(host, input_a, deadline, NULL,
+				  &fixture.current, &task_id) ==
 	      ENTELEA_E_UNAVAILABLE);
-	saved = f.current;
+	saved = fixture.current;
 	saved.epoch++;
-	CHECK(entelea_host_submit(host, a, deadline, &saved, &f.current, &id) ==
+	CHECK(entelea_host_submit(host, input_a, deadline, &saved,
+				  &fixture.current, &task_id) ==
 	      ENTELEA_E_STALE);
-	CHECK(same_id(id, sentinel) && !host->sequence && f.reads == 4);
+	CHECK(same_id(task_id, sentinel) && !host->sequence &&
+	      fixture.reads == 4);
 
 	/* 显式无期限不依赖映射。最后一个序号可以分配，不能回绕。 */
-	f.clock.fail_read = true;
+	fixture.clock.fail_read = true;
 	deadline = (entelea_instant_t){ 0 };
 	host->sequence = UINT64_MAX - 1;
-	CHECK(entelea_host_submit(host, a, deadline, NULL, NULL, &id) ==
+	CHECK(entelea_host_submit(host, input_a, deadline, NULL,
+				  NULL, &task_id) ==
 	      ENTELEA_OK);
-	CHECK(id.sequence == UINT64_MAX && id.generation == 3);
+	CHECK(task_id.sequence == UINT64_MAX && task_id.generation == 3);
 	CHECK(entelea_host_query(host, zero, no_space, &result) ==
 	      ENTELEA_E_INVALID);
 	zero.generation = 3;
 	CHECK(entelea_host_ack(host, zero) == ENTELEA_E_INVALID);
-	CHECK(observe(&f, id, entelea_host_abandon) == ENTELEA_OK);
-	f.executor.handoff_status = ENTELEA_E_NOT_SENT;
-	CHECK(step(&f) == ENTELEA_E_NOT_SENT && f.reclaims == 1);
-	CHECK(f.executor.attempts == 1 && !f.executor.input.data);
-	CHECK(counts(&f, 0, 0) && !f.record.handoffs);
-	CHECK(take(&f, id, ENTELEA_HOST_QUEUED, 0, ENTELEA_PENDING));
-	CHECK(take(&f, id, ENTELEA_HOST_RECLAIMED, 0, ENTELEA_E_NOT_SENT));
-	CHECK(!f.record.count);
-	id = sentinel;
-	CHECK(submit(&f, a, 20, &id) == ENTELEA_E_RANGE);
-	CHECK(same_id(id, sentinel) && f.reads == 4);
+	CHECK(observe(&fixture, task_id, entelea_host_abandon) == ENTELEA_OK);
+	fixture.executor.handoff_status = ENTELEA_E_NOT_SENT;
+	CHECK(step(&fixture) == ENTELEA_E_NOT_SENT && fixture.reclaims == 1);
+	CHECK(fixture.executor.attempts == 1 && !fixture.executor.input.data);
+	CHECK(counts(&fixture, 0, 0) && !fixture.record.handoffs);
+	CHECK(take(&fixture, task_id, ENTELEA_HOST_QUEUED, 0, ENTELEA_PENDING));
+	CHECK(take(&fixture, task_id, ENTELEA_HOST_RECLAIMED, 0,
+		   ENTELEA_E_NOT_SENT));
+	CHECK(!fixture.record.count);
+	task_id = sentinel;
+	CHECK(submit(&fixture, input_a, 20, &task_id) == ENTELEA_E_RANGE);
+	CHECK(same_id(task_id, sentinel) && fixture.reads == 4);
 	CHECK(entelea_host_close(host) == ENTELEA_OK);
 	return true;
 }
 
 /* 从提交到一次实际交接。即使接手应答丢失，也必须沿原标识推进。 */
-static bool start_tracking(struct fixture *f, struct entelea_task_id *id,
+static bool start_tracking(struct fixture *fixture,
+			   struct entelea_task_id *task_id,
 			   entelea_result_t handoff_status)
 {
-	prepare(f);
-	CHECK(entelea_host_start(&f->host, &f->config) == ENTELEA_OK);
-	CHECK(submit(f, a, 20, id) == ENTELEA_OK);
-	f->clock.now.ticks = 12;
-	f->executor.handoff_status = handoff_status;
-	CHECK(step(f) == handoff_status);
-	CHECK(f->executor.attempts == 1 && f->reads == 3);
-	CHECK(same_id(f->executor.id, *id) && f->executor.input.data);
+	prepare(fixture);
+	CHECK(entelea_host_start(&fixture->host,
+				 &fixture->config) == ENTELEA_OK);
+	CHECK(submit(fixture, input_a, 20, task_id) == ENTELEA_OK);
+	fixture->clock.now.ticks = 12;
+	fixture->executor.handoff_status = handoff_status;
+	CHECK(step(fixture) == handoff_status);
+	CHECK(fixture->executor.attempts == 1 && fixture->reads == 3);
+	CHECK(same_id(fixture->executor.id, *task_id) &&
+	      fixture->executor.input.data);
 	return true;
 }
 
 /* 接口成功不保证任务成功。失败和待定均不得泄露迟到的结果字节。 */
-static bool query_a(struct fixture *f, struct entelea_task_id id,
+static bool query_a(struct fixture *fixture, struct entelea_task_id task_id,
 		    entelea_result_t expected)
 {
 	uint8_t byte = 0xa5;
 	struct entelea_task_output out = { &byte, 1 };
 	entelea_result_t result = INT32_MAX;
 
-	CHECK(entelea_host_query(&f->host, id, out, &result) == ENTELEA_OK);
+	CHECK(entelea_host_query(&fixture->host, task_id, out,
+				 &result) == ENTELEA_OK);
 	CHECK(result == expected);
 	CHECK(byte == (expected == ENTELEA_OK ? 9 : 0xa5));
 	return true;
 }
 
 /* 执行端已算出 09，但没有可证明它按时完成的时间戳。 */
-static bool check_running_time(struct time_case c)
+static bool check_running_time(struct time_case test_case)
 {
-	struct fixture f;
-	struct entelea_task_id id;
-	struct executor *e = &f.executor;
+	struct fixture fixture;
+	struct entelea_task_id task_id;
+	struct executor *executor = &fixture.executor;
 	const struct entelea_timebase *current;
 	unsigned int reads;
 
 	/* 交接应答丢失后时基换代，仍须向可能已接手的执行端请求停止。 */
-	CHECK(start_tracking(&f, &id, c.fault == RESTART ?
+	CHECK(start_tracking(&fixture, &task_id, test_case.fault == RESTART ?
 			     ENTELEA_E_IO : ENTELEA_OK));
-	CHECK(compute(e));
-	current = inject_time(&f, c);
-	CHECK(entelea_host_step(&f.host, current) == c.expected);
-	CHECK(e->polls == 1 && e->stops == (c.expected != ENTELEA_OK));
-	CHECK(f.host.task.executor_result == ENTELEA_OK);
-	CHECK(f.host.task.executor_value == 9);
-	CHECK(f.host.clock.sample.ticks == (c.fault == NORMAL ? c.ticks : 12));
-	CHECK(query_a(&f, id, c.expected) && busy(&f));
+	CHECK(compute(executor));
+	current = inject_time(&fixture, test_case);
+	CHECK(entelea_host_step(&fixture.host, current) == test_case.expected);
+	CHECK(executor->polls == 1 &&
+	      executor->stops == (test_case.expected != ENTELEA_OK));
+	CHECK(fixture.host.task.executor_result == ENTELEA_OK);
+	CHECK(fixture.host.task.executor_value == 9);
+	CHECK(fixture.host.clock.sample.ticks ==
+	      (test_case.fault == NORMAL ? test_case.ticks : 12));
+	CHECK(query_a(&fixture, task_id, test_case.expected) && busy(&fixture));
 
 	/* 即使成功后时钟坏了，取消和清理都不能改变已交付的结论。 */
-	reads = f.reads;
-	f.clock.fail_read = true;
-	CHECK(entelea_host_cancel(&f.host, id) == ENTELEA_OK);
-	CHECK(query_a(&f, id, c.expected));
-	release(e);
-	CHECK(step(&f) == ENTELEA_OK && f.reads == reads);
-	CHECK(e->attempts == 1 && e->stops == (c.expected != ENTELEA_OK));
-	CHECK(observe(&f, id, entelea_host_ack) == ENTELEA_OK);
-	CHECK(trace_a(&f, id, e->handoff_status,
-		      c.fault == NORMAL ? c.ticks : 0, c.expected));
-	CHECK(f.reclaims == 1 && entelea_host_close(&f.host) == ENTELEA_OK);
+	reads = fixture.reads;
+	fixture.clock.fail_read = true;
+	CHECK(entelea_host_cancel(&fixture.host, task_id) == ENTELEA_OK);
+	CHECK(query_a(&fixture, task_id, test_case.expected));
+	release(executor);
+	CHECK(step(&fixture) == ENTELEA_OK && fixture.reads == reads);
+	CHECK(executor->attempts == 1 &&
+	      executor->stops == (test_case.expected != ENTELEA_OK));
+	CHECK(observe(&fixture, task_id, entelea_host_ack) == ENTELEA_OK);
+	CHECK(trace_a(&fixture, task_id, executor->handoff_status,
+		      test_case.fault == NORMAL ? test_case.ticks : 0,
+		      test_case.expected));
+	CHECK(fixture.reclaims == 1 &&
+	      entelea_host_close(&fixture.host) == ENTELEA_OK);
 	return true;
 }
 
 /* 19 开始查询，20 才拿到带释放证明的首次终态。不能按 19 交付。 */
 static bool check_crossing(void)
 {
-	struct fixture f;
-	struct entelea_task_id id;
+	struct fixture fixture;
+	struct entelea_task_id task_id;
 
-	CHECK(start_tracking(&f, &id, ENTELEA_OK));
-	CHECK(compute(&f.executor));
-	release(&f.executor);
-	f.clock.now.ticks = 19;
-	f.executor.during_poll = &f.clock;
-	f.executor.poll_ticks = 20;
-	CHECK(step(&f) == ENTELEA_E_TIMEOUT && f.reads == 5);
-	CHECK(f.host.clock.sample.ticks == 20 && !f.executor.stops);
-	CHECK(query_a(&f, id, ENTELEA_E_TIMEOUT) && busy(&f));
-	CHECK(observe(&f, id, entelea_host_ack) == ENTELEA_OK);
-	CHECK(trace_a(&f, id, ENTELEA_OK, 20, ENTELEA_E_TIMEOUT));
-	CHECK(f.reclaims == 1 && entelea_host_close(&f.host) == ENTELEA_OK);
+	CHECK(start_tracking(&fixture, &task_id, ENTELEA_OK));
+	CHECK(compute(&fixture.executor));
+	release(&fixture.executor);
+	fixture.clock.now.ticks = 19;
+	fixture.executor.during_poll = &fixture.clock;
+	fixture.executor.poll_ticks = 20;
+	CHECK(step(&fixture) == ENTELEA_E_TIMEOUT && fixture.reads == 5);
+	CHECK(fixture.host.clock.sample.ticks == 20 && !fixture.executor.stops);
+	CHECK(query_a(&fixture, task_id, ENTELEA_E_TIMEOUT) && busy(&fixture));
+	CHECK(observe(&fixture, task_id, entelea_host_ack) == ENTELEA_OK);
+	CHECK(trace_a(&fixture, task_id, ENTELEA_OK, 20, ENTELEA_E_TIMEOUT));
+	CHECK(fixture.reclaims == 1 &&
+	      entelea_host_close(&fixture.host) == ENTELEA_OK);
 	return true;
 }
 
 /* 无期限任务从提交到清理都不能把缺失映射或故障读数当成超时。 */
 static bool check_no_deadline(void)
 {
-	struct fixture f;
-	struct entelea_task_id id;
+	struct fixture fixture;
+	struct entelea_task_id task_id;
 	entelea_instant_t none = { 0 };
 
-	prepare(&f);
-	CHECK(entelea_host_start(&f.host, &f.config) == ENTELEA_OK);
-	f.clock.fail_read = true;
-	CHECK(entelea_host_submit(&f.host, a, none, NULL, NULL, &id) ==
+	prepare(&fixture);
+	CHECK(entelea_host_start(&fixture.host, &fixture.config) == ENTELEA_OK);
+	fixture.clock.fail_read = true;
+	CHECK(entelea_host_submit(&fixture.host, input_a, none,
+				  NULL, NULL, &task_id) ==
 	      ENTELEA_OK);
-	CHECK(entelea_host_step(&f.host, NULL) == ENTELEA_OK);
-	CHECK(entelea_host_step(&f.host, NULL) == ENTELEA_OK);
-	CHECK(query_a(&f, id, ENTELEA_PENDING) && compute(&f.executor));
-	release(&f.executor);
-	CHECK(entelea_host_step(&f.host, NULL) == ENTELEA_OK);
-	CHECK(query_a(&f, id, ENTELEA_OK) && f.reads == 1);
-	CHECK(!f.executor.stops && f.executor.attempts == 1);
-	CHECK(observe(&f, id, entelea_host_ack) == ENTELEA_OK);
-	CHECK(take(&f, id, ENTELEA_HOST_QUEUED, 0, ENTELEA_PENDING));
-	CHECK(take(&f, id, ENTELEA_HOST_HANDOFF, 0, ENTELEA_OK));
-	CHECK(take(&f, id, ENTELEA_HOST_EXECUTED, 0, ENTELEA_OK));
-	CHECK(take(&f, id, ENTELEA_HOST_RECLAIMED, 0, ENTELEA_OK));
-	CHECK(!f.record.count && counts(&f, 0, 0));
-	CHECK(f.reclaims == 1 && entelea_host_close(&f.host) == ENTELEA_OK);
+	CHECK(entelea_host_step(&fixture.host, NULL) == ENTELEA_OK);
+	CHECK(entelea_host_step(&fixture.host, NULL) == ENTELEA_OK);
+	CHECK(query_a(&fixture, task_id, ENTELEA_PENDING) &&
+	      compute(&fixture.executor));
+	release(&fixture.executor);
+	CHECK(entelea_host_step(&fixture.host, NULL) == ENTELEA_OK);
+	CHECK(query_a(&fixture, task_id, ENTELEA_OK) && fixture.reads == 1);
+	CHECK(!fixture.executor.stops && fixture.executor.attempts == 1);
+	CHECK(observe(&fixture, task_id, entelea_host_ack) == ENTELEA_OK);
+	CHECK(take(&fixture, task_id, ENTELEA_HOST_QUEUED, 0, ENTELEA_PENDING));
+	CHECK(take(&fixture, task_id, ENTELEA_HOST_HANDOFF, 0, ENTELEA_OK));
+	CHECK(take(&fixture, task_id, ENTELEA_HOST_EXECUTED, 0, ENTELEA_OK));
+	CHECK(take(&fixture, task_id, ENTELEA_HOST_RECLAIMED, 0, ENTELEA_OK));
+	CHECK(!fixture.record.count && counts(&fixture, 0, 0));
+	CHECK(fixture.reclaims == 1 &&
+	      entelea_host_close(&fixture.host) == ENTELEA_OK);
 	return true;
 }
 
 /* 先收到迟到的成功，随后注入矛盾终态。伪造的释放位不能单独生效。 */
-static bool late_success(struct fixture *f)
+static bool late_success(struct fixture *fixture)
 {
-	struct executor *e = &f->executor;
+	struct executor *executor = &fixture->executor;
 
-	CHECK(compute(e) && step(f) == ENTELEA_OK);
-	CHECK(f->host.task.executor_result == ENTELEA_OK);
-	CHECK(f->host.task.executor_value == 9 && !f->host.slot.output[0]);
-	e->report.released = true;
-	e->report.value = 8;
-	CHECK(step(f) == ENTELEA_E_CONFLICT && busy(f));
-	e->report.result = ENTELEA_E_CANCELLED;
-	CHECK(step(f) == ENTELEA_E_CONFLICT && busy(f));
-	e->report.released = false;
-	e->report.result = ENTELEA_PENDING;
-	CHECK(step(f) == ENTELEA_E_CONFLICT && busy(f));
-	e->report.result = ENTELEA_OK;
-	e->report.value = 9;
-	CHECK(!f->reclaims && e->input.data && e->input.data[1] == 9);
+	CHECK(compute(executor) && step(fixture) == ENTELEA_OK);
+	CHECK(fixture->host.task.executor_result == ENTELEA_OK);
+	CHECK(fixture->host.task.executor_value == 9 &&
+	      !fixture->host.slot.output[0]);
+	executor->report.released = true;
+	executor->report.value = 8;
+	CHECK(step(fixture) == ENTELEA_E_CONFLICT && busy(fixture));
+	executor->report.result = ENTELEA_E_CANCELLED;
+	CHECK(step(fixture) == ENTELEA_E_CONFLICT && busy(fixture));
+	executor->report.released = false;
+	executor->report.result = ENTELEA_PENDING;
+	CHECK(step(fixture) == ENTELEA_E_CONFLICT && busy(fixture));
+	executor->report.result = ENTELEA_OK;
+	executor->report.value = 9;
+	CHECK(!fixture->reclaims && executor->input.data &&
+	      executor->input.data[1] == 9);
 	return true;
 }
 
 /* 交换两项回收条件的顺序，并分别用确认和放弃满足调用方条件。 */
 static bool check_timeout(bool release_first, bool abandon)
 {
-	struct fixture f;
-	struct executor *e = &f.executor;
+	struct fixture fixture;
+	struct executor *executor = &fixture.executor;
 	struct entelea_task_id first;
 
-	CHECK(start_tracking(&f, &first, ENTELEA_OK));
-	f.clock.now.ticks = 19;
-	CHECK(step(&f) == ENTELEA_OK && !e->stops);
-	CHECK(query_a(&f, first, ENTELEA_PENDING));
-	f.clock.now.ticks = 20;
-	CHECK(step(&f) == ENTELEA_E_TIMEOUT && e->stops == 1);
-	CHECK(e->stop_received && e->input.data && !f.reclaims);
-	CHECK(f.host.task.executor_result == ENTELEA_PENDING);
-	f.clock.now.ticks = 21;
-	CHECK(entelea_host_cancel(&f.host, first) == ENTELEA_OK);
-	CHECK(entelea_host_ack(&f.host, first) == ENTELEA_E_STATE);
+	CHECK(start_tracking(&fixture, &first, ENTELEA_OK));
+	fixture.clock.now.ticks = 19;
+	CHECK(step(&fixture) == ENTELEA_OK && !executor->stops);
+	CHECK(query_a(&fixture, first, ENTELEA_PENDING));
+	fixture.clock.now.ticks = 20;
+	CHECK(step(&fixture) == ENTELEA_E_TIMEOUT && executor->stops == 1);
+	CHECK(executor->stop_received && executor->input.data &&
+	      !fixture.reclaims);
+	CHECK(fixture.host.task.executor_result == ENTELEA_PENDING);
+	fixture.clock.now.ticks = 21;
+	CHECK(entelea_host_cancel(&fixture.host, first) == ENTELEA_OK);
+	CHECK(entelea_host_ack(&fixture.host, first) == ENTELEA_E_STATE);
 	if (release_first) {
-		CHECK(late_success(&f));
-		release(e);
-		CHECK(step(&f) == ENTELEA_OK && busy(&f));
-		CHECK(!f.reclaims && query_a(&f, first, ENTELEA_E_TIMEOUT));
+		CHECK(late_success(&fixture));
+		release(executor);
+		CHECK(step(&fixture) == ENTELEA_OK && busy(&fixture));
+		CHECK(!fixture.reclaims &&
+		      query_a(&fixture, first, ENTELEA_E_TIMEOUT));
 	}
 	if (abandon) {
-		CHECK(observe(&f, first, entelea_host_abandon) == ENTELEA_OK);
+		CHECK(observe(&fixture, first,
+			      entelea_host_abandon) == ENTELEA_OK);
 	} else {
-		CHECK(query_a(&f, first, ENTELEA_E_TIMEOUT));
-		CHECK(observe(&f, first, entelea_host_ack) == ENTELEA_OK);
+		CHECK(query_a(&fixture, first, ENTELEA_E_TIMEOUT));
+		CHECK(observe(&fixture, first, entelea_host_ack) == ENTELEA_OK);
 	}
 	if (!release_first) {
-		CHECK(busy(&f) && late_success(&f));
-		release(e);
-		CHECK(step(&f) == ENTELEA_OK);
+		CHECK(busy(&fixture) && late_success(&fixture));
+		release(executor);
+		CHECK(step(&fixture) == ENTELEA_OK);
 	}
-	CHECK(f.reclaims == 1 && e->stops == 1 && e->attempts == 1);
+	CHECK(fixture.reclaims == 1 && executor->stops == 1 &&
+	      executor->attempts == 1);
 	/* 19 时仍待处理，查询前后各读一次。20 时首次核时即到期。 */
-	CHECK(f.reads == 6 && e->executions == 1);
-	CHECK(trace_a(&f, first, ENTELEA_OK, 0, ENTELEA_E_TIMEOUT));
-	CHECK(entelea_host_cancel(&f.host, first) == ENTELEA_E_STALE);
+	CHECK(fixture.reads == 6 && executor->executions == 1);
+	CHECK(trace_a(&fixture, first, ENTELEA_OK, 0, ENTELEA_E_TIMEOUT));
+	CHECK(entelea_host_cancel(&fixture.host, first) == ENTELEA_E_STALE);
 
 	/* 复用时分别制造同代不同序号、跨代同序号的迟到报告。 */
 	if (release_first) {
-		CHECK(entelea_host_close(&f.host) == ENTELEA_OK);
-		CHECK(entelea_host_start(&f.host, &f.config) == ENTELEA_OK);
+		CHECK(entelea_host_close(&fixture.host) == ENTELEA_OK);
+		CHECK(entelea_host_start(&fixture.host,
+					 &fixture.config) == ENTELEA_OK);
 	}
-	return run_b(&f, first, release_first);
+	return run_b(&fixture, first, release_first);
 }
 
 /* 缺停止能力时在入队前拒绝。非法和过期的取消不能碰任务或时钟。 */
 static bool check_queued_cancel(void)
 {
-	struct fixture f;
-	struct entelea_host *host = &f.host;
-	struct entelea_task_id id = sentinel;
+	struct fixture fixture;
+	struct entelea_host *host = &fixture.host;
+	struct entelea_task_id task_id = sentinel;
 	struct entelea_task_id zero = { 0, 1 };
 
-	prepare(&f);
-	f.config.tasks.stop = NULL;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
-	CHECK(submit(&f, a, 20, &id) == ENTELEA_E_UNAVAILABLE);
-	CHECK(same_id(id, sentinel) && f.reads == 1 && !host->sequence);
+	prepare(&fixture);
+	fixture.config.tasks.stop = NULL;
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
+	CHECK(submit(&fixture, input_a, 20, &task_id) == ENTELEA_E_UNAVAILABLE);
+	CHECK(same_id(task_id, sentinel) && fixture.reads == 1 &&
+	      !host->sequence);
 	CHECK(host->slot.state == ENTELEA_TASK_SLOT_EMPTY);
 	CHECK(entelea_host_close(host) == ENTELEA_OK);
 
-	f.config.tasks.stop = stop;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
-	f.config.tasks.stop = NULL;	/* 启动时已复制回调。 */
-	CHECK(submit(&f, a, 20, &id) == ENTELEA_OK);
-	CHECK(entelea_host_cancel(NULL, id) == ENTELEA_E_INVALID);
+	fixture.config.tasks.stop = stop;
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
+	fixture.config.tasks.stop = NULL;	/* 启动时已复制回调。 */
+	CHECK(submit(&fixture, input_a, 20, &task_id) == ENTELEA_OK);
+	CHECK(entelea_host_cancel(NULL, task_id) == ENTELEA_E_INVALID);
 	CHECK(entelea_host_cancel(host, zero) == ENTELEA_E_INVALID);
-	zero = (struct entelea_task_id){ id.generation, 0 };
+	zero = (struct entelea_task_id){ task_id.generation, 0 };
 	CHECK(entelea_host_cancel(host, zero) == ENTELEA_E_INVALID);
 	CHECK(entelea_host_cancel(host, sentinel) == ENTELEA_E_STALE);
-	CHECK(query_a(&f, id, ENTELEA_PENDING));
+	CHECK(query_a(&fixture, task_id, ENTELEA_PENDING));
 
-	f.clock.fail_read = true;
-	CHECK(entelea_host_cancel(host, id) == ENTELEA_OK && busy(&f));
-	CHECK(entelea_host_cancel(host, id) == ENTELEA_OK);
+	fixture.clock.fail_read = true;
+	CHECK(entelea_host_cancel(host, task_id) == ENTELEA_OK &&
+	      busy(&fixture));
+	CHECK(entelea_host_cancel(host, task_id) == ENTELEA_OK);
 	CHECK(entelea_host_close(host) == ENTELEA_E_BUSY);
-	CHECK(step(&f) == ENTELEA_OK && f.reads == 3);
-	CHECK(query_a(&f, id, ENTELEA_E_CANCELLED));
-	CHECK(observe(&f, id, entelea_host_abandon) == ENTELEA_OK);
-	CHECK(f.reclaims == 1 && !f.executor.attempts && !f.executor.stops);
-	CHECK(!f.executor.executions && !f.executor.polls);
-	CHECK(counts(&f, 0, 0));
-	CHECK(take(&f, id, ENTELEA_HOST_QUEUED, 10, ENTELEA_PENDING));
-	CHECK(take(&f, id, ENTELEA_HOST_RECLAIMED, 0, ENTELEA_E_CANCELLED));
-	CHECK(!f.record.count);
+	CHECK(step(&fixture) == ENTELEA_OK && fixture.reads == 3);
+	CHECK(query_a(&fixture, task_id, ENTELEA_E_CANCELLED));
+	CHECK(observe(&fixture, task_id, entelea_host_abandon) == ENTELEA_OK);
+	CHECK(fixture.reclaims == 1 && !fixture.executor.attempts &&
+	      !fixture.executor.stops);
+	CHECK(!fixture.executor.executions && !fixture.executor.polls);
+	CHECK(counts(&fixture, 0, 0));
+	CHECK(take(&fixture, task_id, ENTELEA_HOST_QUEUED, 10,
+		   ENTELEA_PENDING));
+	CHECK(take(&fixture, task_id, ENTELEA_HOST_RECLAIMED, 0,
+		   ENTELEA_E_CANCELLED));
+	CHECK(!fixture.record.count);
 	CHECK(entelea_host_close(host) == ENTELEA_OK);
 	return true;
 }
@@ -1026,236 +1096,258 @@ static bool check_queued_cancel(void)
 /* 交接和停止的应答均丢失。重试同一停止，不得把输入重新交出。 */
 static bool check_cancel_retry(void)
 {
-	struct fixture f;
-	struct executor *e = &f.executor;
-	struct entelea_task_id id;
+	struct fixture fixture;
+	struct executor *executor = &fixture.executor;
+	struct entelea_task_id task_id;
 
-	CHECK(start_tracking(&f, &id, ENTELEA_E_IO));
-	f.config.tasks.stop = NULL;
-	f.clock.now.ticks = 20;
-	e->stop_status = ENTELEA_E_IO;
-	CHECK(entelea_host_cancel(&f.host, id) == ENTELEA_E_IO);
-	CHECK(query_a(&f, id, ENTELEA_E_CANCELLED) && busy(&f));
-	CHECK(e->stops == 1 && e->received == 1 && !e->polls);
-	e->stop_status = ENTELEA_PENDING;
-	CHECK(step(&f) == ENTELEA_E_STATE && e->polls == 1);
-	e->stop_status = INT32_MAX;
-	CHECK(step(&f) == ENTELEA_E_STATE && e->polls == 2);
-	e->stop_status = ENTELEA_OK;
-	CHECK(step(&f) == ENTELEA_OK && e->polls == 3 && e->stops == 4);
-	CHECK(entelea_host_cancel(&f.host, id) == ENTELEA_OK);
-	CHECK(observe(&f, id, entelea_host_abandon) == ENTELEA_OK);
-	CHECK(observe(&f, id, entelea_host_abandon) == ENTELEA_OK);
-	CHECK(busy(&f) && !f.reclaims && late_success(&f));
-	CHECK(f.host.task.result == ENTELEA_E_CANCELLED);
-	release(e);
-	CHECK(step(&f) == ENTELEA_OK && f.reclaims == 1);
-	CHECK(e->attempts == 1 && e->stops == 4 && e->received == 1);
-	CHECK(trace_a(&f, id, ENTELEA_E_IO, 0, ENTELEA_E_CANCELLED));
-	CHECK(f.reads == 3 && entelea_host_close(&f.host) == ENTELEA_OK);
+	CHECK(start_tracking(&fixture, &task_id, ENTELEA_E_IO));
+	fixture.config.tasks.stop = NULL;
+	fixture.clock.now.ticks = 20;
+	executor->stop_status = ENTELEA_E_IO;
+	CHECK(entelea_host_cancel(&fixture.host, task_id) == ENTELEA_E_IO);
+	CHECK(query_a(&fixture, task_id, ENTELEA_E_CANCELLED) &&
+	      busy(&fixture));
+	CHECK(executor->stops == 1 && executor->received == 1 &&
+	      !executor->polls);
+	executor->stop_status = ENTELEA_PENDING;
+	CHECK(step(&fixture) == ENTELEA_E_STATE && executor->polls == 1);
+	executor->stop_status = INT32_MAX;
+	CHECK(step(&fixture) == ENTELEA_E_STATE && executor->polls == 2);
+	executor->stop_status = ENTELEA_OK;
+	CHECK(step(&fixture) == ENTELEA_OK && executor->polls == 3 &&
+	      executor->stops == 4);
+	CHECK(entelea_host_cancel(&fixture.host, task_id) == ENTELEA_OK);
+	CHECK(observe(&fixture, task_id, entelea_host_abandon) == ENTELEA_OK);
+	CHECK(observe(&fixture, task_id, entelea_host_abandon) == ENTELEA_OK);
+	CHECK(busy(&fixture) && !fixture.reclaims && late_success(&fixture));
+	CHECK(fixture.host.task.result == ENTELEA_E_CANCELLED);
+	release(executor);
+	CHECK(step(&fixture) == ENTELEA_OK && fixture.reclaims == 1);
+	CHECK(executor->attempts == 1 && executor->stops == 4 &&
+	      executor->received == 1);
+	CHECK(trace_a(&fixture, task_id, ENTELEA_E_IO, 0, ENTELEA_E_CANCELLED));
+	CHECK(fixture.reads == 3 &&
+	      entelea_host_close(&fixture.host) == ENTELEA_OK);
 	return true;
 }
 
 /* 停止错误不能挡住查询，查询错误也不能撤销同一步已确定的超时。 */
 static bool check_stop_errors(bool poll_fails)
 {
-	struct fixture f;
-	struct executor *e = &f.executor;
-	struct entelea_task_id id;
+	struct fixture fixture;
+	struct executor *executor = &fixture.executor;
+	struct entelea_task_id task_id;
 	entelea_result_t expected = poll_fails ? ENTELEA_E_IO :
 						ENTELEA_E_NOT_SENT;
 
-	CHECK(start_tracking(&f, &id, ENTELEA_OK));
-	f.clock.now.ticks = 20;
-	e->stop_status = ENTELEA_E_NOT_SENT;
+	CHECK(start_tracking(&fixture, &task_id, ENTELEA_OK));
+	fixture.clock.now.ticks = 20;
+	executor->stop_status = ENTELEA_E_NOT_SENT;
 	if (poll_fails) {
-		e->poll_status = ENTELEA_E_IO;
-		e->report.result = ENTELEA_OK;
-		e->report.released = true;
+		executor->poll_status = ENTELEA_E_IO;
+		executor->report.result = ENTELEA_OK;
+		executor->report.released = true;
 	}
-	CHECK(step(&f) == expected && e->polls == 1 && e->stops == 1);
-	CHECK(query_a(&f, id, ENTELEA_E_TIMEOUT) && busy(&f));
-	CHECK(observe(&f, id, entelea_host_ack) == ENTELEA_OK);
-	CHECK(!e->received && !f.reclaims && e->input.data);
+	CHECK(step(&fixture) == expected && executor->polls == 1 &&
+	      executor->stops == 1);
+	CHECK(query_a(&fixture, task_id, ENTELEA_E_TIMEOUT) && busy(&fixture));
+	CHECK(observe(&fixture, task_id, entelea_host_ack) == ENTELEA_OK);
+	CHECK(!executor->received && !fixture.reclaims && executor->input.data);
 
 	/* 即使停止从未送达，可信的原任务终态与释放仍可分两步到达。 */
-	e->poll_status = ENTELEA_OK;
-	e->report.id.sequence++;
-	e->report.result = ENTELEA_E_IO;
-	CHECK(step(&f) == ENTELEA_E_STALE && busy(&f));
-	e->report.id = id;
-	e->report.released = false;
-	CHECK(step(&f) == ENTELEA_E_NOT_SENT && busy(&f));
-	CHECK(f.host.task.executor_result == ENTELEA_E_IO);
-	CHECK(f.host.task.result == ENTELEA_E_TIMEOUT && e->stops == 3);
-	release(e);
-	CHECK(step(&f) == ENTELEA_OK && f.reclaims == 1);
-	CHECK(e->polls == 4 && e->stops == 3 && e->attempts == 1);
-	CHECK(entelea_host_close(&f.host) == ENTELEA_OK);
+	executor->poll_status = ENTELEA_OK;
+	executor->report.id.sequence++;
+	executor->report.result = ENTELEA_E_IO;
+	CHECK(step(&fixture) == ENTELEA_E_STALE && busy(&fixture));
+	executor->report.id = task_id;
+	executor->report.released = false;
+	CHECK(step(&fixture) == ENTELEA_E_NOT_SENT && busy(&fixture));
+	CHECK(fixture.host.task.executor_result == ENTELEA_E_IO);
+	CHECK(fixture.host.task.result == ENTELEA_E_TIMEOUT &&
+	      executor->stops == 3);
+	release(executor);
+	CHECK(step(&fixture) == ENTELEA_OK && fixture.reclaims == 1);
+	CHECK(executor->polls == 4 && executor->stops == 3 &&
+	      executor->attempts == 1);
+	CHECK(entelea_host_close(&fixture.host) == ENTELEA_OK);
 	return true;
 }
 
 /* 放弃后仍复核期限。18 高于交接时的 12，却低于上次推进时的 19。 */
 static bool check_abandoned_rollback(void)
 {
-	struct fixture f;
-	struct executor *e = &f.executor;
-	struct entelea_task_id id;
+	struct fixture fixture;
+	struct executor *executor = &fixture.executor;
+	struct entelea_task_id task_id;
 
-	CHECK(start_tracking(&f, &id, ENTELEA_OK));
-	CHECK(observe(&f, id, entelea_host_abandon) == ENTELEA_OK);
-	f.clock.now.ticks = 19;
-	CHECK(step(&f) == ENTELEA_OK && !e->stops);
-	CHECK(f.host.clock.sample.ticks == 19 && busy(&f));
+	CHECK(start_tracking(&fixture, &task_id, ENTELEA_OK));
+	CHECK(observe(&fixture, task_id, entelea_host_abandon) == ENTELEA_OK);
+	fixture.clock.now.ticks = 19;
+	CHECK(step(&fixture) == ENTELEA_OK && !executor->stops);
+	CHECK(fixture.host.clock.sample.ticks == 19 && busy(&fixture));
 
 	/* 同一步收到释放证明，即使停止应答丢了，槽也应恰好回收一次。 */
-	f.clock.now.ticks = 18;
-	e->stop_status = ENTELEA_E_IO;
-	e->report.result = ENTELEA_E_CANCELLED;
-	release(e);
-	CHECK(step(&f) == ENTELEA_E_IO && f.reclaims == 1);
-	CHECK(f.host.clock.sample.ticks == 19 && e->received == 1);
-	CHECK(step(&f) == ENTELEA_OK && f.reclaims == 1);
-	CHECK(e->attempts == 1 && e->stops == 1 && e->polls == 2);
-	CHECK(!e->executions && f.host.slot.state == ENTELEA_TASK_SLOT_EMPTY);
-	CHECK(entelea_host_close(&f.host) == ENTELEA_OK);
+	fixture.clock.now.ticks = 18;
+	executor->stop_status = ENTELEA_E_IO;
+	executor->report.result = ENTELEA_E_CANCELLED;
+	release(executor);
+	CHECK(step(&fixture) == ENTELEA_E_IO && fixture.reclaims == 1);
+	CHECK(fixture.host.clock.sample.ticks == 19 && executor->received == 1);
+	CHECK(step(&fixture) == ENTELEA_OK && fixture.reclaims == 1);
+	CHECK(executor->attempts == 1 && executor->stops == 1 &&
+	      executor->polls == 2);
+	CHECK(!executor->executions &&
+	      fixture.host.slot.state == ENTELEA_TASK_SLOT_EMPTY);
+	CHECK(entelea_host_close(&fixture.host) == ENTELEA_OK);
 	return true;
 }
 
 /* 关闭仍需推进。显式取消先到、后到，或只靠期限结束等待，分别检查。 */
 static bool check_closing(bool cancel_first, bool timeout)
 {
-	struct fixture f;
-	struct executor *e = &f.executor;
-	struct entelea_host *host = &f.host;
-	struct entelea_task_id id, other = sentinel;
+	struct fixture fixture;
+	struct executor *executor = &fixture.executor;
+	struct entelea_host *host = &fixture.host;
+	struct entelea_task_id task_id, other = sentinel;
 
-	CHECK(start_tracking(&f, &id, ENTELEA_E_IO));
+	CHECK(start_tracking(&fixture, &task_id, ENTELEA_E_IO));
 	if (cancel_first) {
-		CHECK(entelea_host_cancel(host, id) == ENTELEA_OK);
+		CHECK(entelea_host_cancel(host, task_id) == ENTELEA_OK);
 		CHECK(entelea_host_close(host) == ENTELEA_E_BUSY);
 	} else {
-		e->stop_status = ENTELEA_E_IO;
+		executor->stop_status = ENTELEA_E_IO;
 		CHECK(entelea_host_close(host) == ENTELEA_E_IO);
-		CHECK(query_a(&f, id, ENTELEA_PENDING));
-		e->stop_status = ENTELEA_OK;
+		CHECK(query_a(&fixture, task_id, ENTELEA_PENDING));
+		executor->stop_status = ENTELEA_OK;
 	}
-	CHECK(host->state == ENTELEA_HOST_CLOSING && e->stops == 1);
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_E_STATE);
-	CHECK(submit(&f, b, 30, &other) == ENTELEA_E_STATE);
-	CHECK(same_id(other, sentinel) && f.record.bound && e->attached);
-	f.clock.now.ticks = 20;
+	CHECK(host->state == ENTELEA_HOST_CLOSING && executor->stops == 1);
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_E_STATE);
+	CHECK(submit(&fixture, input_b, 30, &other) == ENTELEA_E_STATE);
+	CHECK(same_id(other, sentinel) && fixture.record.bound &&
+	      executor->attached);
+	fixture.clock.now.ticks = 20;
 	if (timeout) {
-		CHECK(step(&f) == ENTELEA_E_TIMEOUT);
-		CHECK(query_a(&f, id, ENTELEA_E_TIMEOUT));
-		CHECK(observe(&f, id, entelea_host_ack) == ENTELEA_OK);
+		CHECK(step(&fixture) == ENTELEA_E_TIMEOUT);
+		CHECK(query_a(&fixture, task_id, ENTELEA_E_TIMEOUT));
+		CHECK(observe(&fixture, task_id,
+			      entelea_host_ack) == ENTELEA_OK);
 	} else {
-		CHECK(entelea_host_cancel(host, id) == ENTELEA_OK);
-		CHECK(step(&f) == ENTELEA_OK && f.reads == 3);
-		CHECK(query_a(&f, id, ENTELEA_E_CANCELLED));
-		CHECK(observe(&f, id, entelea_host_abandon) == ENTELEA_OK);
+		CHECK(entelea_host_cancel(host, task_id) == ENTELEA_OK);
+		CHECK(step(&fixture) == ENTELEA_OK && fixture.reads == 3);
+		CHECK(query_a(&fixture, task_id, ENTELEA_E_CANCELLED));
+		CHECK(observe(&fixture, task_id,
+			      entelea_host_abandon) == ENTELEA_OK);
 	}
-	CHECK(entelea_host_close(host) == ENTELEA_E_BUSY && !f.reclaims);
-	CHECK(e->stops == (cancel_first ? 1U : 2U) && e->received == 1);
-	CHECK(f.record.bound && host->clock.source.read && e->input.data);
-	CHECK(compute(e));
-	release(e);
-	CHECK(step(&f) == ENTELEA_OK && f.reclaims == 1);
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_E_STATE);
-	CHECK(entelea_host_close(host) == ENTELEA_OK && !f.record.bound);
-	CHECK(!e->attached && !host->clock.source.read && e->attempts == 1);
-	CHECK(trace_a(&f, id, ENTELEA_E_IO, 0, timeout ?
+	CHECK(entelea_host_close(host) == ENTELEA_E_BUSY && !fixture.reclaims);
+	CHECK(executor->stops == (cancel_first ? 1U : 2U) &&
+	      executor->received == 1);
+	CHECK(fixture.record.bound && host->clock.source.read &&
+	      executor->input.data);
+	CHECK(compute(executor));
+	release(executor);
+	CHECK(step(&fixture) == ENTELEA_OK && fixture.reclaims == 1);
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_E_STATE);
+	CHECK(entelea_host_close(host) == ENTELEA_OK && !fixture.record.bound);
+	CHECK(!executor->attached && !host->clock.source.read &&
+	      executor->attempts == 1);
+	CHECK(trace_a(&fixture, task_id, ENTELEA_E_IO, 0, timeout ?
 		      ENTELEA_E_TIMEOUT : ENTELEA_E_CANCELLED));
 	/* 丢失的是 A 的交接应答。重启后让 B 正常接手，保留 A 的旧号。 */
-	e->handoff_status = ENTELEA_OK;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
+	executor->handoff_status = ENTELEA_OK;
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
 	CHECK(host->generation == 2 && !host->sequence);
-	return run_b(&f, id, true);
+	return run_b(&fixture, task_id, true);
 }
 
 /* 只有可信报告的首次增量可以增加执行次数。终态和释放分别核实。 */
 static bool check_execution_reports(void)
 {
-	struct fixture f;
-	struct executor *e = &f.executor;
-	struct entelea_task_report *r = &e->report;
-	struct entelea_task_id id;
+	struct fixture fixture;
+	struct executor *executor = &fixture.executor;
+	struct entelea_task_report *report = &executor->report;
+	struct entelea_task_id task_id;
 
-	CHECK(start_tracking(&f, &id, ENTELEA_OK));
-	r->execution_known = false;
-	CHECK(step(&f) == ENTELEA_OK && !f.host.task.execution_known);
-	r->execution_count = 1;
-	CHECK(step(&f) == ENTELEA_E_STATE);
-	r->execution_count = 0;
-	r->result = ENTELEA_E_IO;
-	r->released = true;
-	CHECK(step(&f) == ENTELEA_E_STATE && busy(&f));
-	r->execution_known = true;
-	r->result = ENTELEA_OK;
-	CHECK(step(&f) == ENTELEA_E_STATE && busy(&f));
-	r->execution_count = 2;
-	CHECK(step(&f) == ENTELEA_E_CONFLICT && busy(&f));
-	r->execution_count = UINT64_MAX;
-	CHECK(step(&f) == ENTELEA_E_CONFLICT && busy(&f));
-	CHECK(counts(&f, 0, 0) && f.record.count == 2);
+	CHECK(start_tracking(&fixture, &task_id, ENTELEA_OK));
+	report->execution_known = false;
+	CHECK(step(&fixture) == ENTELEA_OK &&
+	      !fixture.host.task.execution_known);
+	report->execution_count = 1;
+	CHECK(step(&fixture) == ENTELEA_E_STATE);
+	report->execution_count = 0;
+	report->result = ENTELEA_E_IO;
+	report->released = true;
+	CHECK(step(&fixture) == ENTELEA_E_STATE && busy(&fixture));
+	report->execution_known = true;
+	report->result = ENTELEA_OK;
+	CHECK(step(&fixture) == ENTELEA_E_STATE && busy(&fixture));
+	report->execution_count = 2;
+	CHECK(step(&fixture) == ENTELEA_E_CONFLICT && busy(&fixture));
+	report->execution_count = UINT64_MAX;
+	CHECK(step(&fixture) == ENTELEA_E_CONFLICT && busy(&fixture));
+	CHECK(counts(&fixture, 0, 0) && fixture.record.count == 2);
 
 	/* 已知零可以变为一次。查询调用失败不能提前采信已经写入的报告。 */
-	r->result = ENTELEA_PENDING;
-	r->released = false;
-	r->execution_count = 0;
-	CHECK(step(&f) == ENTELEA_OK && f.host.task.execution_known);
-	r->execution_known = false;
-	CHECK(step(&f) == ENTELEA_E_CONFLICT);
-	CHECK(begin_compute(e));
-	e->poll_status = ENTELEA_E_IO;
-	CHECK(step(&f) == ENTELEA_E_IO && !f.record.executions);
-	e->poll_status = ENTELEA_OK;
-	CHECK(step(&f) == ENTELEA_OK && step(&f) == ENTELEA_OK);
-	CHECK(query_a(&f, id, ENTELEA_PENDING));
-	CHECK(counts(&f, 0, 0) && f.record.executions == 1);
-	CHECK(f.record.count == 3 && !f.reclaims);
+	report->result = ENTELEA_PENDING;
+	report->released = false;
+	report->execution_count = 0;
+	CHECK(step(&fixture) == ENTELEA_OK &&
+	      fixture.host.task.execution_known);
+	report->execution_known = false;
+	CHECK(step(&fixture) == ENTELEA_E_CONFLICT);
+	CHECK(begin_compute(executor));
+	executor->poll_status = ENTELEA_E_IO;
+	CHECK(step(&fixture) == ENTELEA_E_IO && !fixture.record.executions);
+	executor->poll_status = ENTELEA_OK;
+	CHECK(step(&fixture) == ENTELEA_OK && step(&fixture) == ENTELEA_OK);
+	CHECK(query_a(&fixture, task_id, ENTELEA_PENDING));
+	CHECK(counts(&fixture, 0, 0) && fixture.record.executions == 1);
+	CHECK(fixture.record.count == 3 && !fixture.reclaims);
 
 	/* 同一次计算最终失败。次数回退与声称未交出都不能释放原输入。 */
-	r->released = true;
-	r->result = ENTELEA_E_IO;
-	r->execution_count = 0;
-	CHECK(step(&f) == ENTELEA_E_CONFLICT && busy(&f));
-	r->execution_count = 1;
-	r->result = ENTELEA_E_NOT_SENT;
-	CHECK(step(&f) == ENTELEA_E_STATE && busy(&f));
-	r->result = ENTELEA_E_IO;
-	release(e);
-	CHECK(step(&f) == ENTELEA_OK && query_a(&f, id, ENTELEA_E_IO));
-	CHECK(observe(&f, id, entelea_host_ack) == ENTELEA_OK);
-	CHECK(counts(&f, 0, 0) && f.record.count == 4);
-	CHECK(take(&f, id, ENTELEA_HOST_QUEUED, 10, ENTELEA_PENDING));
-	CHECK(take(&f, id, ENTELEA_HOST_HANDOFF, 12, ENTELEA_OK));
-	CHECK(take(&f, id, ENTELEA_HOST_EXECUTED, 12, ENTELEA_PENDING));
-	CHECK(take(&f, id, ENTELEA_HOST_RECLAIMED, 0, ENTELEA_E_IO));
-	CHECK(entelea_host_close(&f.host) == ENTELEA_OK);
+	report->released = true;
+	report->result = ENTELEA_E_IO;
+	report->execution_count = 0;
+	CHECK(step(&fixture) == ENTELEA_E_CONFLICT && busy(&fixture));
+	report->execution_count = 1;
+	report->result = ENTELEA_E_NOT_SENT;
+	CHECK(step(&fixture) == ENTELEA_E_STATE && busy(&fixture));
+	report->result = ENTELEA_E_IO;
+	release(executor);
+	CHECK(step(&fixture) == ENTELEA_OK &&
+	      query_a(&fixture, task_id, ENTELEA_E_IO));
+	CHECK(observe(&fixture, task_id, entelea_host_ack) == ENTELEA_OK);
+	CHECK(counts(&fixture, 0, 0) && fixture.record.count == 4);
+	CHECK(take(&fixture, task_id, ENTELEA_HOST_QUEUED, 10,
+		   ENTELEA_PENDING));
+	CHECK(take(&fixture, task_id, ENTELEA_HOST_HANDOFF, 12, ENTELEA_OK));
+	CHECK(take(&fixture, task_id, ENTELEA_HOST_EXECUTED, 12,
+		   ENTELEA_PENDING));
+	CHECK(take(&fixture, task_id, ENTELEA_HOST_RECLAIMED, 0, ENTELEA_E_IO));
+	CHECK(entelea_host_close(&fixture.host) == ENTELEA_OK);
 	return true;
 }
 
 /* 执行端先报执行前失败，随后不能把同一终态的次数从零改为一。 */
 static bool check_final_count(entelea_result_t failure)
 {
-	struct fixture f;
-	struct entelea_task_id id;
+	struct fixture fixture;
+	struct entelea_task_id task_id;
 
 	/* 应答丢失时已记录交接。后续报告零执行不抹去原交接。 */
-	CHECK(start_tracking(&f, &id, ENTELEA_E_IO));
-	f.executor.report.result = failure;
-	CHECK(step(&f) == ENTELEA_OK && query_a(&f, id, failure));
-	CHECK(observe(&f, id, entelea_host_ack) == ENTELEA_OK);
-	f.executor.report.execution_count = 1;
-	f.executor.report.released = true;
-	CHECK(step(&f) == ENTELEA_E_CONFLICT && busy(&f));
-	CHECK(!f.record.executions && !f.record.reclaims);
-	f.executor.report.execution_count = 0;
-	release(&f.executor);
-	CHECK(step(&f) == ENTELEA_OK && counts(&f, 0, 0));
-	CHECK(f.reclaims == 1 && f.record.count == 3);
-	CHECK(entelea_host_close(&f.host) == ENTELEA_OK);
+	CHECK(start_tracking(&fixture, &task_id, ENTELEA_E_IO));
+	fixture.executor.report.result = failure;
+	CHECK(step(&fixture) == ENTELEA_OK &&
+	      query_a(&fixture, task_id, failure));
+	CHECK(observe(&fixture, task_id, entelea_host_ack) == ENTELEA_OK);
+	fixture.executor.report.execution_count = 1;
+	fixture.executor.report.released = true;
+	CHECK(step(&fixture) == ENTELEA_E_CONFLICT && busy(&fixture));
+	CHECK(!fixture.record.executions && !fixture.record.reclaims);
+	fixture.executor.report.execution_count = 0;
+	release(&fixture.executor);
+	CHECK(step(&fixture) == ENTELEA_OK && counts(&fixture, 0, 0));
+	CHECK(fixture.reclaims == 1 && fixture.record.count == 3);
+	CHECK(entelea_host_close(&fixture.host) == ENTELEA_OK);
 	return true;
 }
 
@@ -1288,116 +1380,126 @@ static const struct crossing_case crossings[] = {
 };
 
 /* 查询没有带回可信终态时，不能等下一次推进才发现已过期。 */
-static bool check_unsettled_crossing(struct crossing_case c)
+static bool check_unsettled_crossing(struct crossing_case test_case)
 {
-	struct fixture f;
-	struct executor *e = &f.executor;
-	struct entelea_task_id id;
+	struct fixture fixture;
+	struct executor *executor = &fixture.executor;
+	struct entelea_task_id task_id;
 	unsigned int prior_stops = 0;
 
-	CHECK(start_tracking(&f, &id, ENTELEA_OK));
-	f.clock.now.ticks = 19;
-	e->during_poll = &f.clock;
-	e->poll_ticks = c.ticks;
-	e->fail_after_poll = c.fault == CLOCK_ERROR;
-	if (c.fault == POLL_ERROR || c.fault == OLD_REPORT ||
-	    c.fault == INVALID_REPORT) {
+	CHECK(start_tracking(&fixture, &task_id, ENTELEA_OK));
+	fixture.clock.now.ticks = 19;
+	executor->during_poll = &fixture.clock;
+	executor->poll_ticks = test_case.ticks;
+	executor->fail_after_poll = test_case.fault == CLOCK_ERROR;
+	if (test_case.fault == POLL_ERROR || test_case.fault == OLD_REPORT ||
+	    test_case.fault == INVALID_REPORT) {
 		/* 注入伪成功和释放，确保错误报告不会阻止停止或污染统计。 */
-		e->report.result = ENTELEA_OK;
-		e->report.execution_count = 1;
-		e->report.released = true;
-		if (c.fault == POLL_ERROR) {
-			e->poll_status = ENTELEA_E_IO;
-			e->stop_status = ENTELEA_E_BUSY;
-		} else if (c.fault == OLD_REPORT) {
-			e->report.id.generation++;
+		executor->report.result = ENTELEA_OK;
+		executor->report.execution_count = 1;
+		executor->report.released = true;
+		if (test_case.fault == POLL_ERROR) {
+			executor->poll_status = ENTELEA_E_IO;
+			executor->stop_status = ENTELEA_E_BUSY;
+		} else if (test_case.fault == OLD_REPORT) {
+			executor->report.id.generation++;
 		} else {
-			e->report.execution_known = false;
+			executor->report.execution_known = false;
 		}
 	}
-	if (c.fault == STOP_ERROR || c.fault == RETRY_STOP)
-		e->stop_status = ENTELEA_E_BUSY;
-	if (c.fault == RETRY_STOP) {
+	if (test_case.fault == STOP_ERROR || test_case.fault == RETRY_STOP)
+		executor->stop_status = ENTELEA_E_BUSY;
+	if (test_case.fault == RETRY_STOP) {
 		/* 关闭停止失败，查询前已重试。查询后到期不能再发一次。 */
-		CHECK(entelea_host_close(&f.host) == ENTELEA_E_BUSY);
-		CHECK(e->stops == 1);
+		CHECK(entelea_host_close(&fixture.host) == ENTELEA_E_BUSY);
+		CHECK(executor->stops == 1);
 		prior_stops = 1;
 	}
-	CHECK(step(&f) == c.status && e->stops == prior_stops + 1);
-	CHECK(f.reads == 5 && e->polls == 1 && !f.reclaims);
-	CHECK(query_a(&f, id, c.conclusion) && counts(&f, 0, 0));
-	CHECK(f.host.task.executor_result == ENTELEA_PENDING);
-	CHECK(f.record.count == 2 && f.host.slot.input[1] == 9);
-	CHECK(observe(&f, id, entelea_host_ack) == ENTELEA_OK);
+	CHECK(step(&fixture) == test_case.status &&
+	      executor->stops == prior_stops + 1);
+	CHECK(fixture.reads == 5 && executor->polls == 1 && !fixture.reclaims);
+	CHECK(query_a(&fixture, task_id, test_case.conclusion) &&
+	      counts(&fixture, 0, 0));
+	CHECK(fixture.host.task.executor_result == ENTELEA_PENDING);
+	CHECK(fixture.record.count == 2 && fixture.host.slot.input[1] == 9);
+	CHECK(observe(&fixture, task_id, entelea_host_ack) == ENTELEA_OK);
 
-	e->during_poll = NULL;
-	e->poll_status = ENTELEA_OK;
-	e->stop_status = ENTELEA_OK;
-	e->report = (struct entelea_task_report){
-		.id = id, .result = ENTELEA_E_CANCELLED,
+	executor->during_poll = NULL;
+	executor->poll_status = ENTELEA_OK;
+	executor->stop_status = ENTELEA_OK;
+	executor->report = (struct entelea_task_report){
+		.id = task_id, .result = ENTELEA_E_CANCELLED,
 		.execution_known = true,
 	};
-	release(e);
-	CHECK(step(&f) == ENTELEA_OK && f.reads == 5);
-	CHECK(e->received == 1 && e->attempts == 1 && f.reclaims == 1);
-	CHECK(counts(&f, 0, 0) && !f.record.executions);
-	CHECK(entelea_host_close(&f.host) == ENTELEA_OK);
+	release(executor);
+	CHECK(step(&fixture) == ENTELEA_OK && fixture.reads == 5);
+	CHECK(executor->received == 1 && executor->attempts == 1 &&
+	      fixture.reclaims == 1);
+	CHECK(counts(&fixture, 0, 0) && !fixture.record.executions);
+	CHECK(entelea_host_close(&fixture.host) == ENTELEA_OK);
 	return true;
 }
 
 /* 用两项完整任务产生八条事件。之后不读队列，直到第三项清理完毕。 */
 static bool check_full_queue(void)
 {
-	struct fixture f;
-	struct executor *e = &f.executor;
-	struct entelea_host *host = &f.host;
+	struct fixture fixture;
+	struct executor *executor = &fixture.executor;
+	struct entelea_host *host = &fixture.host;
 	struct entelea_task_id ids[3];
 	unsigned int i;
 
-	prepare(&f);
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
+	prepare(&fixture);
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
 	for (i = 0; i < 2; i++) {
-		CHECK(submit(&f, a, 20, &ids[i]) == ENTELEA_OK);
-		CHECK(step(&f) == ENTELEA_OK && compute(e));
-		release(e);
-		CHECK(step(&f) == ENTELEA_OK);
-		CHECK(query_a(&f, ids[i], ENTELEA_OK));
-		CHECK(observe(&f, ids[i], entelea_host_ack) == ENTELEA_OK);
+		CHECK(submit(&fixture, input_a, 20, &ids[i]) == ENTELEA_OK);
+		CHECK(step(&fixture) == ENTELEA_OK && compute(executor));
+		release(executor);
+		CHECK(step(&fixture) == ENTELEA_OK);
+		CHECK(query_a(&fixture, ids[i], ENTELEA_OK));
+		CHECK(observe(&fixture, ids[i],
+			      entelea_host_ack) == ENTELEA_OK);
 	}
-	CHECK(f.record.count == 8 && counts(&f, 0, 0));
-	CHECK(submit(&f, a, 20, &ids[2]) == ENTELEA_OK);
-	CHECK(f.record.dropped == 1);
-	f.clock.now.ticks = 12;
-	e->handoff_status = ENTELEA_E_IO;
-	CHECK(step(&f) == ENTELEA_E_IO && counts(&f, 0, 2));
-	f.clock.now.ticks = 20;
-	e->stop_status = ENTELEA_E_IO;
-	CHECK(step(&f) == ENTELEA_E_IO && e->stops == 1);
-	CHECK(query_a(&f, ids[2], ENTELEA_E_TIMEOUT));
-	CHECK(observe(&f, ids[2], entelea_host_ack) == ENTELEA_OK);
-	CHECK(busy(&f) && f.reclaims == 2 && e->input.data);
-	e->stop_status = ENTELEA_OK;
+	CHECK(fixture.record.count == 8 && counts(&fixture, 0, 0));
+	CHECK(submit(&fixture, input_a, 20, &ids[2]) == ENTELEA_OK);
+	CHECK(fixture.record.dropped == 1);
+	fixture.clock.now.ticks = 12;
+	executor->handoff_status = ENTELEA_E_IO;
+	CHECK(step(&fixture) == ENTELEA_E_IO && counts(&fixture, 0, 2));
+	fixture.clock.now.ticks = 20;
+	executor->stop_status = ENTELEA_E_IO;
+	CHECK(step(&fixture) == ENTELEA_E_IO && executor->stops == 1);
+	CHECK(query_a(&fixture, ids[2], ENTELEA_E_TIMEOUT));
+	CHECK(observe(&fixture, ids[2], entelea_host_ack) == ENTELEA_OK);
+	CHECK(busy(&fixture) && fixture.reclaims == 2 && executor->input.data);
+	executor->stop_status = ENTELEA_OK;
 	CHECK(entelea_host_close(host) == ENTELEA_E_BUSY);
-	CHECK(e->stops == 2 && e->received == 1);
-	CHECK(compute(e) && step(&f) == ENTELEA_OK && counts(&f, 0, 3));
-	CHECK(step(&f) == ENTELEA_OK && counts(&f, 0, 3));
-	CHECK(f.reclaims == 2 && host->task.result == ENTELEA_E_TIMEOUT);
-	release(e);
-	CHECK(step(&f) == ENTELEA_OK && counts(&f, 0, 4));
+	CHECK(executor->stops == 2 && executor->received == 1);
+	CHECK(compute(executor) && step(&fixture) == ENTELEA_OK &&
+	      counts(&fixture, 0, 3));
+	CHECK(step(&fixture) == ENTELEA_OK && counts(&fixture, 0, 3));
+	CHECK(fixture.reclaims == 2 && host->task.result == ENTELEA_E_TIMEOUT);
+	release(executor);
+	CHECK(step(&fixture) == ENTELEA_OK && counts(&fixture, 0, 4));
 	CHECK(entelea_host_close(host) == ENTELEA_OK);
-	CHECK(!f.record.bound && !host->clock.source.read && !e->attached);
-	CHECK(f.reclaims == 3 && e->attempts == 3 && e->executions == 3);
-	CHECK(f.record.count == 8 && f.record.dropped == 4);
+	CHECK(!fixture.record.bound && !host->clock.source.read &&
+	      !executor->attached);
+	CHECK(fixture.reclaims == 3 && executor->attempts == 3 &&
+	      executor->executions == 3);
+	CHECK(fixture.record.count == 8 && fixture.record.dropped == 4);
 
 	/* 最老的八条仍完整保留。已丢弃的四条不能覆盖旧记录。 */
 	for (i = 0; i < 2; i++) {
-		CHECK(take(&f, ids[i], ENTELEA_HOST_QUEUED, 10,
+		CHECK(take(&fixture, ids[i], ENTELEA_HOST_QUEUED, 10,
 			   ENTELEA_PENDING));
-		CHECK(take(&f, ids[i], ENTELEA_HOST_HANDOFF, 10, ENTELEA_OK));
-		CHECK(take(&f, ids[i], ENTELEA_HOST_EXECUTED, 10, ENTELEA_OK));
-		CHECK(take(&f, ids[i], ENTELEA_HOST_RECLAIMED, 0, ENTELEA_OK));
+		CHECK(take(&fixture, ids[i], ENTELEA_HOST_HANDOFF,
+			   10, ENTELEA_OK));
+		CHECK(take(&fixture, ids[i], ENTELEA_HOST_EXECUTED,
+			   10, ENTELEA_OK));
+		CHECK(take(&fixture, ids[i], ENTELEA_HOST_RECLAIMED,
+			   0, ENTELEA_OK));
 	}
-	CHECK(!f.record.count && counts(&f, 0, 4));
+	CHECK(!fixture.record.count && counts(&fixture, 0, 4));
 	return true;
 }
 

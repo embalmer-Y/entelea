@@ -36,74 +36,77 @@ struct fixture {
 
 static entelea_result_t read_clock(void *context, entelea_instant_t *out)
 {
-	struct fixture *f = context;
+	struct fixture *fixture = context;
 
-	f->reads++;
-	return entelea_test_clock_read(&f->clock, out);
+	fixture->reads++;
+	return entelea_test_clock_read(&fixture->clock, out);
 }
 
-static bool has_bindings(const struct fixture *f)
+static bool has_bindings(const struct fixture *fixture)
 {
-	const struct entelea_host *host = &f->host;
+	const struct entelea_host *host = &fixture->host;
 
-	return host->clock.source.context == f &&
+	return host->clock.source.context == fixture &&
 	       host->clock.source.read == read_clock &&
-	       host->diagnostics.record == &f->record && f->record.bound;
+	       host->diagnostics.record == &fixture->record &&
+	       fixture->record.bound;
 }
 
 static entelea_result_t attach(void *context)
 {
-	struct fixture *f = context;
+	struct fixture *fixture = context;
 
-	f->attaches++;
+	fixture->attaches++;
 	/* 第二个宿主借用同一执行端时，原宿主的绑定必须继续有效。 */
-	if (f->attached)
+	if (fixture->attached)
 		return ENTELEA_E_BUSY;
-	if (f->host.state != ENTELEA_HOST_STARTING || !has_bindings(f) ||
-	    f->host.slot.state != ENTELEA_TASK_SLOT_EMPTY)
-		f->bad_order = true;
-	if (f->attach_result == ENTELEA_OK)
-		f->attached = true;
-	return f->attach_result;
+	if (fixture->host.state != ENTELEA_HOST_STARTING ||
+	    !has_bindings(fixture) ||
+	    fixture->host.slot.state != ENTELEA_TASK_SLOT_EMPTY)
+		fixture->bad_order = true;
+	if (fixture->attach_result == ENTELEA_OK)
+		fixture->attached = true;
+	return fixture->attach_result;
 }
 
 static entelea_result_t detach(void *context)
 {
-	struct fixture *f = context;
+	struct fixture *fixture = context;
 
-	f->detaches++;
+	fixture->detaches++;
 	/* 即使本次能够解除，进入回调时三项依赖也应仍在。 */
-	if (!f->attached || f->host.state != ENTELEA_HOST_CLOSING ||
-	    !has_bindings(f) || f->host.slot.state != ENTELEA_TASK_SLOT_EMPTY)
-		f->bad_order = true;
-	if (f->detach_result == ENTELEA_OK)
-		f->attached = false;
-	return f->detach_result;
+	if (!fixture->attached || fixture->host.state != ENTELEA_HOST_CLOSING ||
+	    !has_bindings(fixture) ||
+	    fixture->host.slot.state != ENTELEA_TASK_SLOT_EMPTY)
+		fixture->bad_order = true;
+	if (fixture->detach_result == ENTELEA_OK)
+		fixture->attached = false;
+	return fixture->detach_result;
 }
 
-static void prepare(struct fixture *f)
+static void prepare(struct fixture *fixture)
 {
-	*f = (struct fixture){
+	*fixture = (struct fixture){
 		.clock = { { 7, 10 }, 1, false },
-		.source = { f, read_clock },
+		.source = { fixture, read_clock },
 		.current = { 7, 1000, 1, true },
 		.record = { .handoffs = 9 },
 		.config = {
-			.source = &f->source,
-			.current = &f->current,
-			.record = &f->record,
-			.executor = { f, attach, detach },
+			.source = &fixture->source,
+			.current = &fixture->current,
+			.record = &fixture->record,
+			.executor = { fixture, attach, detach },
 		},
 	};
 }
 
 /* 只检查宿主自己的引用。争用失败时，外部记录可能仍归其他宿主。 */
-static bool stopped(const struct fixture *f, uint64_t generation)
+static bool stopped(const struct fixture *fixture, uint64_t generation)
 {
-	const struct entelea_host *host = &f->host;
+	const struct entelea_host *host = &fixture->host;
 
 	return host->state == ENTELEA_HOST_STOPPED &&
-	       host->generation == generation && !f->bad_order &&
+	       host->generation == generation && !fixture->bad_order &&
 	       !host->clock.source.read && !host->clock.source.context &&
 	       !host->diagnostics.record && !host->executor.context &&
 	       !host->executor.attach && !host->executor.detach;
@@ -111,210 +114,235 @@ static bool stopped(const struct fixture *f, uint64_t generation)
 
 static bool check_arguments(void)
 {
-	struct fixture f;
+	struct fixture fixture;
 	struct entelea_host_config config;
 
-	prepare(&f);
+	prepare(&fixture);
 	CHECK(entelea_host_close(NULL) == ENTELEA_E_INVALID);
-	CHECK(entelea_host_close(&f.host) == ENTELEA_OK);
-	CHECK(entelea_host_start(NULL, &f.config) == ENTELEA_E_INVALID);
-	CHECK(entelea_host_start(&f.host, NULL) == ENTELEA_E_INVALID);
+	CHECK(entelea_host_close(&fixture.host) == ENTELEA_OK);
+	CHECK(entelea_host_start(NULL, &fixture.config) == ENTELEA_E_INVALID);
+	CHECK(entelea_host_start(&fixture.host, NULL) == ENTELEA_E_INVALID);
 
-	config = f.config;
+	config = fixture.config;
 	config.source = NULL;
-	CHECK(entelea_host_start(&f.host, &config) == ENTELEA_E_INVALID);
-	config = f.config;
+	CHECK(entelea_host_start(&fixture.host, &config) == ENTELEA_E_INVALID);
+	config = fixture.config;
 	config.record = NULL;
-	CHECK(entelea_host_start(&f.host, &config) == ENTELEA_E_INVALID);
+	CHECK(entelea_host_start(&fixture.host, &config) == ENTELEA_E_INVALID);
 
-	config = f.config;
+	config = fixture.config;
 	config.current = NULL;
-	CHECK(entelea_host_start(&f.host, &config) == ENTELEA_E_UNAVAILABLE);
-	config = f.config;
+	CHECK(entelea_host_start(&fixture.host,
+				 &config) == ENTELEA_E_UNAVAILABLE);
+	config = fixture.config;
 	config.executor.attach = NULL;
-	CHECK(entelea_host_start(&f.host, &config) == ENTELEA_E_UNAVAILABLE);
-	config = f.config;
+	CHECK(entelea_host_start(&fixture.host,
+				 &config) == ENTELEA_E_UNAVAILABLE);
+	config = fixture.config;
 	config.executor.detach = NULL;
-	CHECK(entelea_host_start(&f.host, &config) == ENTELEA_E_UNAVAILABLE);
-	f.source.read = NULL;
-	CHECK(entelea_host_start(&f.host, &f.config) == ENTELEA_E_UNAVAILABLE);
-	CHECK(stopped(&f, 0) && !f.reads && !f.attaches && !f.detaches);
-	CHECK(!f.record.bound && f.record.handoffs == 9);
+	CHECK(entelea_host_start(&fixture.host,
+				 &config) == ENTELEA_E_UNAVAILABLE);
+	fixture.source.read = NULL;
+	CHECK(entelea_host_start(&fixture.host,
+				 &fixture.config) == ENTELEA_E_UNAVAILABLE);
+	CHECK(stopped(&fixture, 0) && !fixture.reads &&
+	      !fixture.attaches && !fixture.detaches);
+	CHECK(!fixture.record.bound && fixture.record.handoffs == 9);
 
 	/* 这两种状态都不允许关闭或启动，不能误报清理成功。 */
-	f.host.state = ENTELEA_HOST_STARTING;
-	CHECK(entelea_host_close(&f.host) == ENTELEA_E_STATE);
-	CHECK(entelea_host_start(&f.host, &f.config) == ENTELEA_E_STATE);
-	f.host.state = (enum entelea_host_state)UINT8_MAX;
-	CHECK(entelea_host_close(&f.host) == ENTELEA_E_STATE);
-	CHECK(entelea_host_start(&f.host, &f.config) == ENTELEA_E_STATE);
+	fixture.host.state = ENTELEA_HOST_STARTING;
+	CHECK(entelea_host_close(&fixture.host) == ENTELEA_E_STATE);
+	CHECK(entelea_host_start(&fixture.host,
+				 &fixture.config) == ENTELEA_E_STATE);
+	fixture.host.state = (enum entelea_host_state)UINT8_MAX;
+	CHECK(entelea_host_close(&fixture.host) == ENTELEA_E_STATE);
+	CHECK(entelea_host_start(&fixture.host,
+				 &fixture.config) == ENTELEA_E_STATE);
 	return true;
 }
 
 /* 故障依次移向后一步。每次都在原对象上重试，防止遗漏解绑。 */
 static bool check_start_failures(void)
 {
-	struct fixture f;
-	struct entelea_host *host = &f.host;
+	struct fixture fixture;
+	struct entelea_host *host = &fixture.host;
 
-	prepare(&f);
-	f.clock.fail_read = true;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_E_IO);
-	CHECK(stopped(&f, 0) && f.reads == 1 && f.record.handoffs == 9);
-	f.clock.fail_read = false;
-	f.current.valid = false;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_E_STALE);
-	CHECK(stopped(&f, 0) && f.reads == 2 && f.record.handoffs == 9);
-	f.current.valid = true;
+	prepare(&fixture);
+	fixture.clock.fail_read = true;
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_E_IO);
+	CHECK(stopped(&fixture, 0) && fixture.reads == 1 &&
+	      fixture.record.handoffs == 9);
+	fixture.clock.fail_read = false;
+	fixture.current.valid = false;
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_E_STALE);
+	CHECK(stopped(&fixture, 0) && fixture.reads == 2 &&
+	      fixture.record.handoffs == 9);
+	fixture.current.valid = true;
 
 	/* 用已空闲的旧槽触发初始化失败。误清理会破坏状态和字节。 */
 	host->slot.state = ENTELEA_TASK_SLOT_EMPTY;
 	host->slot.input[0] = 3;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_E_STATE);
-	CHECK(stopped(&f, 0) && !f.record.bound && !f.record.handoffs);
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_E_STATE);
+	CHECK(stopped(&fixture, 0) && !fixture.record.bound &&
+	      !fixture.record.handoffs);
 	CHECK(host->slot.state == ENTELEA_TASK_SLOT_EMPTY);
-	CHECK(host->slot.input[0] == 3 && f.reads == 3 && !f.attaches);
+	CHECK(host->slot.input[0] == 3 && fixture.reads == 3 &&
+	      !fixture.attaches);
 	host->slot.state = ENTELEA_TASK_SLOT_OCCUPIED;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_E_BUSY);
-	CHECK(stopped(&f, 0) && !f.record.bound && f.reads == 4);
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_E_BUSY);
+	CHECK(stopped(&fixture, 0) && !fixture.record.bound &&
+	      fixture.reads == 4);
 	CHECK(host->slot.state == ENTELEA_TASK_SLOT_OCCUPIED);
-	CHECK(host->slot.input[0] == 3 && !f.attaches);
+	CHECK(host->slot.input[0] == 3 && !fixture.attaches);
 
 	/* 测试驱动撤掉旧槽，继续验证最后一步的失败和结果码边界。 */
 	host->slot = (struct entelea_task_slot){ 0 };
-	f.attach_result = ENTELEA_E_IO;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_E_IO);
-	CHECK(stopped(&f, 0) && !f.record.bound && !f.attached);
+	fixture.attach_result = ENTELEA_E_IO;
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_E_IO);
+	CHECK(stopped(&fixture, 0) && !fixture.record.bound &&
+	      !fixture.attached);
 	CHECK(host->slot.state == ENTELEA_TASK_SLOT_UNPREPARED);
-	f.attach_result = ENTELEA_PENDING;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_E_STATE);
-	f.attach_result = INT32_MIN;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_E_STATE);
-	CHECK(stopped(&f, 0) && f.attaches == 3 && !f.detaches);
+	fixture.attach_result = ENTELEA_PENDING;
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_E_STATE);
+	fixture.attach_result = INT32_MIN;
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_E_STATE);
+	CHECK(stopped(&fixture, 0) && fixture.attaches == 3 &&
+	      !fixture.detaches);
 	/* 接入失败和逆序清理不产生交接、执行、回收或普通事件。 */
-	CHECK(!f.record.handoffs && !f.record.executions && !f.record.reclaims);
-	CHECK(!f.record.count && !f.record.dropped && !f.record.overflow);
+	CHECK(!fixture.record.handoffs && !fixture.record.executions &&
+	      !fixture.record.reclaims);
+	CHECK(!fixture.record.count && !fixture.record.dropped &&
+	      !fixture.record.overflow);
 
-	f.attach_result = ENTELEA_OK;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
-	CHECK(host->generation == 1 && f.attaches == 4 && f.reads == 8);
+	fixture.attach_result = ENTELEA_OK;
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
+	CHECK(host->generation == 1 && fixture.attaches == 4 &&
+	      fixture.reads == 8);
 	CHECK(entelea_host_close(host) == ENTELEA_OK);
-	CHECK(stopped(&f, 1) && !f.attached && f.detaches == 1);
+	CHECK(stopped(&fixture, 1) && !fixture.attached &&
+	      fixture.detaches == 1);
 	return true;
 }
 
 static bool check_contention(void)
 {
-	struct fixture a, b;
+	struct fixture first, second;
 
-	prepare(&a);
-	prepare(&b);
-	CHECK(entelea_host_start(&a.host, &a.config) == ENTELEA_OK);
-	a.record.executions = 4;
+	prepare(&first);
+	prepare(&second);
+	CHECK(entelea_host_start(&first.host, &first.config) == ENTELEA_OK);
+	first.record.executions = 4;
 
 	/* B 在第二步失败，只应解绑自己的时钟。 */
-	b.config.record = &a.record;
-	CHECK(entelea_host_start(&b.host, &b.config) == ENTELEA_E_BUSY);
-	CHECK(stopped(&b, 0) && b.reads == 1 && !b.attaches);
-	CHECK(has_bindings(&a) && a.record.executions == 4);
+	second.config.record = &first.record;
+	CHECK(entelea_host_start(&second.host,
+				 &second.config) == ENTELEA_E_BUSY);
+	CHECK(stopped(&second, 0) && second.reads == 1 && !second.attaches);
+	CHECK(has_bindings(&first) && first.record.executions == 4);
 
 	/* B 换回独立记录后，在第四步争用 A 的执行端。 */
-	b.config.record = &b.record;
-	b.config.executor = a.config.executor;
-	CHECK(entelea_host_start(&b.host, &b.config) == ENTELEA_E_BUSY);
-	CHECK(stopped(&b, 0) && b.reads == 2 && !b.record.bound);
-	CHECK(b.host.slot.state == ENTELEA_TASK_SLOT_UNPREPARED);
-	CHECK(a.attached && a.attaches == 2 && !a.detaches);
-	CHECK(entelea_host_close(&b.host) == ENTELEA_OK);
-	CHECK(has_bindings(&a) && a.record.executions == 4);
-	CHECK(entelea_host_close(&a.host) == ENTELEA_OK);
-	CHECK(stopped(&a, 1) && a.detaches == 1 && !a.record.bound);
+	second.config.record = &second.record;
+	second.config.executor = first.config.executor;
+	CHECK(entelea_host_start(&second.host,
+				 &second.config) == ENTELEA_E_BUSY);
+	CHECK(stopped(&second, 0) && second.reads == 2 && !second.record.bound);
+	CHECK(second.host.slot.state == ENTELEA_TASK_SLOT_UNPREPARED);
+	CHECK(first.attached && first.attaches == 2 && !first.detaches);
+	CHECK(entelea_host_close(&second.host) == ENTELEA_OK);
+	CHECK(has_bindings(&first) && first.record.executions == 4);
+	CHECK(entelea_host_close(&first.host) == ENTELEA_OK);
+	CHECK(stopped(&first, 1) && first.detaches == 1 && !first.record.bound);
 	return true;
 }
 
 static bool check_close_retry(void)
 {
-	struct fixture f;
-	struct entelea_host *host = &f.host;
+	struct fixture fixture;
+	struct entelea_host *host = &fixture.host;
 	struct entelea_task_slot *slot = &host->slot;
 
-	prepare(&f);
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
-	CHECK(host->state == ENTELEA_HOST_READY && f.attached);
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_E_STATE);
-	CHECK(host->state == ENTELEA_HOST_READY && f.reads == 1);
+	prepare(&fixture);
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
+	CHECK(host->state == ENTELEA_HOST_READY && fixture.attached);
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_E_STATE);
+	CHECK(host->state == ENTELEA_HOST_READY && fixture.reads == 1);
 
 	/* 只模拟占用，不交接任务。关闭未完成时不能覆盖输入或借用者。 */
 	slot->input[1] = 9;
 	slot->state = ENTELEA_TASK_SLOT_OCCUPIED;
 	CHECK(entelea_host_close(host) == ENTELEA_E_BUSY);
-	CHECK(host->state == ENTELEA_HOST_CLOSING && has_bindings(&f));
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_E_STATE);
+	CHECK(host->state == ENTELEA_HOST_CLOSING && has_bindings(&fixture));
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_E_STATE);
 	CHECK(slot->state == ENTELEA_TASK_SLOT_OCCUPIED && slot->input[1] == 9);
 	slot->state = (enum entelea_task_slot_state)UINT8_MAX;
 	CHECK(entelea_host_close(host) == ENTELEA_E_STATE);
-	CHECK(!f.detaches && f.attached && has_bindings(&f));
+	CHECK(!fixture.detaches && fixture.attached && has_bindings(&fixture));
 
 	/* 槽已归还，执行端仍未确认解除。改写原配置不能换掉解除回调。 */
 	slot->state = ENTELEA_TASK_SLOT_EMPTY;
-	f.config.executor = (struct entelea_host_executor){ 0 };
-	f.detach_result = ENTELEA_E_BUSY;
+	fixture.config.executor = (struct entelea_host_executor){ 0 };
+	fixture.detach_result = ENTELEA_E_BUSY;
 	CHECK(entelea_host_close(host) == ENTELEA_E_BUSY);
-	CHECK(host->state == ENTELEA_HOST_CLOSING && f.detaches == 1);
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_E_STATE);
-	f.detach_result = ENTELEA_E_IO;
+	CHECK(host->state == ENTELEA_HOST_CLOSING && fixture.detaches == 1);
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_E_STATE);
+	fixture.detach_result = ENTELEA_E_IO;
 	CHECK(entelea_host_close(host) == ENTELEA_E_IO);
-	f.detach_result = ENTELEA_PENDING;
+	fixture.detach_result = ENTELEA_PENDING;
 	CHECK(entelea_host_close(host) == ENTELEA_E_STATE);
-	f.detach_result = INT32_MAX;
+	fixture.detach_result = INT32_MAX;
 	CHECK(entelea_host_close(host) == ENTELEA_E_STATE);
-	CHECK(has_bindings(&f) && f.attached && f.detaches == 4);
-	CHECK(host->generation == 1 && f.reads == 1 && f.attaches == 1);
+	CHECK(has_bindings(&fixture) && fixture.attached &&
+	      fixture.detaches == 4);
+	CHECK(host->generation == 1 && fixture.reads == 1 &&
+	      fixture.attaches == 1);
 	CHECK(slot->state == ENTELEA_TASK_SLOT_EMPTY && slot->input[1] == 9);
 
-	f.detach_result = ENTELEA_OK;
+	fixture.detach_result = ENTELEA_OK;
 	CHECK(entelea_host_close(host) == ENTELEA_OK);
 	CHECK(slot->state == ENTELEA_TASK_SLOT_UNPREPARED && !slot->input[1]);
 	CHECK(entelea_host_close(host) == ENTELEA_OK);
-	CHECK(stopped(&f, 1) && !f.attached && !f.record.bound);
-	CHECK(f.detaches == 5 && f.reads == 1);
+	CHECK(stopped(&fixture, 1) && !fixture.attached &&
+	      !fixture.record.bound);
+	CHECK(fixture.detaches == 5 && fixture.reads == 1);
 	return true;
 }
 
 static bool check_restart(void)
 {
-	struct fixture f;
-	struct entelea_host *host = &f.host;
+	struct fixture fixture;
+	struct entelea_host *host = &fixture.host;
 
-	prepare(&f);
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
+	prepare(&fixture);
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
 	CHECK(host->generation == 1 && host->clock.sample.ticks == 10);
-	f.record.dropped = UINT64_MAX;
+	fixture.record.dropped = UINT64_MAX;
 	CHECK(entelea_host_close(host) == ENTELEA_OK);
-	CHECK(stopped(&f, 1) && f.record.dropped == UINT64_MAX);
+	CHECK(stopped(&fixture, 1) && fixture.record.dropped == UINT64_MAX);
 
 	/* 同一时基上重启，宿主代次单独增加，样本也应重新取得。 */
-	f.clock.now.ticks = 12;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
+	fixture.clock.now.ticks = 12;
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
 	CHECK(host->generation == 2 && host->clock.timebase.epoch == 1);
-	CHECK(host->clock.sample.ticks == 12 && !f.record.dropped);
+	CHECK(host->clock.sample.ticks == 12 && !fixture.record.dropped);
 	CHECK(entelea_host_close(host) == ENTELEA_OK);
-	CHECK(stopped(&f, 2) && f.detaches == 2);
+	CHECK(stopped(&fixture, 2) && fixture.detaches == 2);
 
 	/* 最后一个代次仍能使用。先让接入失败，检查没有消耗代次。 */
 	host->generation = UINT64_MAX - 1;
-	f.attach_result = ENTELEA_E_UNAVAILABLE;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_E_UNAVAILABLE);
-	CHECK(stopped(&f, UINT64_MAX - 1));
-	f.attach_result = ENTELEA_OK;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_OK);
+	fixture.attach_result = ENTELEA_E_UNAVAILABLE;
+	CHECK(entelea_host_start(host,
+				 &fixture.config) == ENTELEA_E_UNAVAILABLE);
+	CHECK(stopped(&fixture, UINT64_MAX - 1));
+	fixture.attach_result = ENTELEA_OK;
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_OK);
 	CHECK(host->generation == UINT64_MAX);
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_E_STATE);
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_E_STATE);
 	CHECK(entelea_host_close(host) == ENTELEA_OK);
-	f.record.reclaims = 6;
-	CHECK(entelea_host_start(host, &f.config) == ENTELEA_E_RANGE);
-	CHECK(stopped(&f, UINT64_MAX) && f.record.reclaims == 6);
-	CHECK(f.reads == 4 && f.attaches == 4 && f.detaches == 3);
+	fixture.record.reclaims = 6;
+	CHECK(entelea_host_start(host, &fixture.config) == ENTELEA_E_RANGE);
+	CHECK(stopped(&fixture, UINT64_MAX) && fixture.record.reclaims == 6);
+	CHECK(fixture.reads == 4 && fixture.attaches == 4 &&
+	      fixture.detaches == 3);
 	return true;
 }
 
@@ -329,18 +357,19 @@ static entelea_result_t stateless(void *context)
 
 static bool check_stateless(void)
 {
-	struct fixture f;
+	struct fixture fixture;
 
-	prepare(&f);
+	prepare(&fixture);
 	stateless_calls = 0;
-	f.config.executor = (struct entelea_host_executor){
+	fixture.config.executor = (struct entelea_host_executor){
 		.attach = stateless,
 		.detach = stateless,
 	};
-	CHECK(entelea_host_start(&f.host, &f.config) == ENTELEA_OK);
-	CHECK(stateless_calls == 1 && !f.host.executor.context);
-	CHECK(entelea_host_close(&f.host) == ENTELEA_OK);
-	CHECK(stopped(&f, 1) && !f.record.bound && stateless_calls == 2);
+	CHECK(entelea_host_start(&fixture.host, &fixture.config) == ENTELEA_OK);
+	CHECK(stateless_calls == 1 && !fixture.host.executor.context);
+	CHECK(entelea_host_close(&fixture.host) == ENTELEA_OK);
+	CHECK(stopped(&fixture, 1) && !fixture.record.bound &&
+	      stateless_calls == 2);
 	return true;
 }
 

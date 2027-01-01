@@ -29,7 +29,7 @@ static bool check_id(const uint8_t *data, size_t size, entelea_result_t code,
 		     uint64_t expected_id, size_t expected_offset)
 {
 	uint8_t saved[sizeof(examples[0])];
-	uint64_t id = 97;
+	uint64_t request_id = 97;
 	size_t offset = SIZE_MAX;
 	entelea_result_t actual;
 	size_t i;
@@ -40,18 +40,20 @@ static bool check_id(const uint8_t *data, size_t size, entelea_result_t code,
 
 	/* 包括版本检查失败在内，两个输出都不能被中间结果覆盖。 */
 	if (code != ENTELEA_OK) {
-		expected_id = id;
+		expected_id = request_id;
 		expected_offset = offset;
 	}
-	actual = entelea_action_envelope_read_request_id(data, size, &id,
+	actual = entelea_action_envelope_read_request_id(data,
+		size, &request_id,
 							 &offset);
-	if (actual == code && id == expected_id && offset == expected_offset &&
-	    !memcmp(saved, data, size))
+	if (actual == code && request_id == expected_id &&
+	    offset == expected_offset && !memcmp(saved, data, size))
 		return true;
 
 	fprintf(stderr, "request ID: size=%zu expected=%" PRId32 "/%" PRIu64
 		"/%zu got=%" PRId32 "/%" PRIu64 "/%zu changed=%d bytes=",
-		size, code, expected_id, expected_offset, actual, id, offset,
+		size, code, expected_id, expected_offset, actual,
+		request_id, offset,
 		memcmp(saved, data, size) != 0);
 	for (i = 0; i < size; i++)
 		fprintf(stderr, " %02x", (unsigned int)saved[i]);
@@ -141,18 +143,18 @@ static bool check_versions(void)
 	size_t i, size;
 
 	for (i = 0; i < sizeof(versions) / sizeof(versions[0]); i++) {
-		struct prefix_sample s = versions[i];
+		struct prefix_sample sample = versions[i];
 
-		if (!check(s.bytes, s.size, ENTELEA_E_UNSUPPORTED))
+		if (!check(sample.bytes, sample.size, ENTELEA_E_UNSUPPORTED))
 			return false;
 
 		/* 即使版本值已读完，缺少或重复编号时也要优先报非法。 */
-		for (size = 0; size < s.size; size++) {
-			if (!check(s.bytes, size, ENTELEA_E_INVALID))
+		for (size = 0; size < sample.size; size++) {
+			if (!check(sample.bytes, size, ENTELEA_E_INVALID))
 				return false;
 		}
-		s.bytes[s.size - 1] = 0x01;
-		if (!check(s.bytes, s.size, ENTELEA_E_INVALID))
+		sample.bytes[sample.size - 1] = 0x01;
+		if (!check(sample.bytes, sample.size, ENTELEA_E_INVALID))
 			return false;
 	}
 	return true;
@@ -252,11 +254,11 @@ static bool check_id_values(void)
 	size_t i, size;
 
 	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-		const struct id_sample *s = &cases[i];
-		size_t end = 6 + s->width;
+		const struct id_sample *sample = &cases[i];
+		size_t end = 6 + sample->width;
 
-		memcpy(data + 6, s->bytes, s->width);
-		if (!s->id) {
+		memcpy(data + 6, sample->bytes, sample->width);
+		if (!sample->id) {
 			if (!check_id(data, end, ENTELEA_E_INVALID, 0, 0))
 				return false;
 			continue;
@@ -269,8 +271,8 @@ static bool check_id_values(void)
 		}
 		/* 即使下一字节非法，也应停在整数末尾，交给下一步检查。 */
 		data[end] = 0xff;
-		if (!check_id(data, end, ENTELEA_OK, s->id, end) ||
-		    !check_id(data, end + 1, ENTELEA_OK, s->id, end))
+		if (!check_id(data, end, ENTELEA_OK, sample->id, end) ||
+		    !check_id(data, end + 1, ENTELEA_OK, sample->id, end))
 			return false;
 	}
 	return true;
@@ -302,22 +304,24 @@ static bool check_id_header(void)
 static bool check_id_pointers(void)
 {
 	uint8_t data[sizeof(examples[0])];
-	uint64_t id = 97;
+	uint64_t request_id = 97;
 	size_t offset = 23;
 	entelea_result_t code;
 
 	memcpy(data, examples[0], sizeof(data));
-	code = entelea_action_envelope_read_request_id(NULL, sizeof(data), &id,
+	code = entelea_action_envelope_read_request_id(NULL, sizeof(data),
+						       &request_id,
 						       &offset);
-	if (code != ENTELEA_E_INVALID || id != 97 || offset != 23)
+	if (code != ENTELEA_E_INVALID || request_id != 97 || offset != 23)
 		return false;
 	code = entelea_action_envelope_read_request_id(data, sizeof(data), NULL,
 						       &offset);
 	if (code != ENTELEA_E_INVALID || offset != 23)
 		return false;
-	code = entelea_action_envelope_read_request_id(data, sizeof(data), &id,
+	code = entelea_action_envelope_read_request_id(data, sizeof(data),
+						       &request_id,
 						       NULL);
-	return code == ENTELEA_E_INVALID && id == 97 &&
+	return code == ENTELEA_E_INVALID && request_id == 97 &&
 	       !memcmp(data, examples[0], sizeof(data));
 }
 

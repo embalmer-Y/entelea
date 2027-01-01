@@ -28,7 +28,7 @@ static bool check_format(void)
 	};
 	struct entelea_action_request fragment = { .request_id = 82 };
 	size_t offset = SIZE_MAX;
-	struct entelea_action_envelope call;
+	struct entelea_action_envelope envelope;
 	struct entelea_call_bytes encoded;
 	uint8_t data[ENTELEA_CALL_MAX_BYTES + 1] = { 0 };
 	size_t i;
@@ -91,33 +91,36 @@ static bool check_format(void)
 	CHECK(reject(data, sizeof(message) + 8, ENTELEA_E_INVALID));
 
 	memcpy(data, message, sizeof(message));
-	CHECK(entelea_action_envelope_decode(data, sizeof(message), &call) ==
+	CHECK(entelea_action_envelope_decode(data, sizeof(message),
+					     &envelope) ==
 	      ENTELEA_OK);
 	memset(data, 0, sizeof(data));
-	CHECK(call.request.request_id == 41 && call.request.idempotent);
-	CHECK(call.target.device == UINT64_C(0x100000007));
-	CHECK(call.target.operation == 54 && call.target.version == 2);
-	CHECK(call.arguments[7] == 71 && call.arguments[15] == 72);
-	CHECK(call.budget.cpu_us == 100 && call.budget.memory_bytes == 4096);
-	CHECK(call.approval == 91 && call.permit == 92);
-	CHECK(entelea_action_envelope_validate(&call, &requirements) ==
+	CHECK(envelope.request.request_id == 41 && envelope.request.idempotent);
+	CHECK(envelope.target.device == UINT64_C(0x100000007));
+	CHECK(envelope.target.operation == 54 && envelope.target.version == 2);
+	CHECK(envelope.arguments[7] == 71 && envelope.arguments[15] == 72);
+	CHECK(envelope.budget.cpu_us == 100 &&
+	      envelope.budget.memory_bytes == 4096);
+	CHECK(envelope.approval == 91 && envelope.permit == 92);
+	CHECK(entelea_action_envelope_validate(&envelope, &requirements) ==
 	      ENTELEA_OK);
-	entelea_call_encode(&call, &encoded);
+	entelea_call_encode(&envelope, &encoded);
 	CHECK(encoded.size == sizeof(message));
 	CHECK(!memcmp(encoded.data, message, sizeof(message)));
 
 	/* 宽整数往返保持原值，幂等布尔与版本互不影响。 */
-	call.request.idempotent = false;
-	call.request.request_id = UINT64_MAX;
-	call.idempotency_key = UINT32_MAX;
-	call.target.version = UINT16_MAX;
-	entelea_call_encode(&call, &encoded);
-	CHECK(entelea_action_envelope_decode(encoded.data, encoded.size, &call)
+	envelope.request.idempotent = false;
+	envelope.request.request_id = UINT64_MAX;
+	envelope.idempotency_key = UINT32_MAX;
+	envelope.target.version = UINT16_MAX;
+	entelea_call_encode(&envelope, &encoded);
+	CHECK(entelea_action_envelope_decode(encoded.data,
+					     encoded.size, &envelope)
 	      == ENTELEA_OK);
-	CHECK(!call.request.idempotent);
-	CHECK(call.request.request_id == UINT64_MAX);
-	CHECK(call.target.version == UINT16_MAX);
-	CHECK(call.idempotency_key == UINT32_MAX);
+	CHECK(!envelope.request.idempotent);
+	CHECK(envelope.request.request_id == UINT64_MAX);
+	CHECK(envelope.target.version == UINT16_MAX);
+	CHECK(envelope.idempotency_key == UINT32_MAX);
 	return true;
 }
 
@@ -136,62 +139,79 @@ static entelea_result_t bad_digest(const uint8_t *data, size_t size,
  */
 static bool check_meaning(void)
 {
-	struct entelea_action_envelope original, e;
-	struct entelea_call_requirements req = requirements;
+	struct entelea_action_envelope original, envelope;
+	struct entelea_call_requirements changed_requirements = requirements;
 	size_t i;
 
 	CHECK(entelea_action_envelope_decode(message, sizeof(message),
 					     &original) == ENTELEA_OK);
-	CHECK(entelea_action_envelope_validate(NULL, &req) ==
+	CHECK(entelea_action_envelope_validate(NULL, &changed_requirements) ==
 	      ENTELEA_E_INVALID);
 	CHECK(entelea_action_envelope_validate(&original, NULL) ==
 	      ENTELEA_E_INVALID);
-	e = original;
-	e.origin = 99;
-	CHECK(entelea_action_envelope_validate(&e, &req) == ENTELEA_E_INVALID);
-	e = original;
-	e.target.device++;
-	CHECK(entelea_action_envelope_validate(&e, &req) == ENTELEA_E_PERM);
-	e = original;
-	e.target.version = 1;
-	CHECK(entelea_action_envelope_validate(&e, &req) ==
+	envelope = original;
+	envelope.origin = 99;
+	CHECK(entelea_action_envelope_validate(&envelope,
+					       &changed_requirements) ==
+	      ENTELEA_E_INVALID);
+	envelope = original;
+	envelope.target.device++;
+	CHECK(entelea_action_envelope_validate(&envelope,
+					       &changed_requirements) ==
+	      ENTELEA_E_PERM);
+	envelope = original;
+	envelope.target.version = 1;
+	CHECK(entelea_action_envelope_validate(&envelope,
+					       &changed_requirements) ==
 	      ENTELEA_E_UNSUPPORTED);
-	e = original;
-	e.target.generation++;
-	CHECK(entelea_action_envelope_validate(&e, &req) == ENTELEA_E_STALE);
-	e = original;
-	e.target.output = 64;
-	CHECK(entelea_action_envelope_validate(&e, &req) == ENTELEA_E_INVALID);
-	e = original;
-	e.arguments[7]++;
-	CHECK(entelea_action_envelope_validate(&e, &req) ==
+	envelope = original;
+	envelope.target.generation++;
+	CHECK(entelea_action_envelope_validate(&envelope,
+					       &changed_requirements) ==
+	      ENTELEA_E_STALE);
+	envelope = original;
+	envelope.target.output = 64;
+	CHECK(entelea_action_envelope_validate(&envelope,
+					       &changed_requirements) ==
+	      ENTELEA_E_INVALID);
+	envelope = original;
+	envelope.arguments[7]++;
+	CHECK(entelea_action_envelope_validate(&envelope,
+					       &changed_requirements) ==
 	      ENTELEA_E_INVALID_SIG);
-	e = original;
-	e.arguments_digest[31] ^= 1;
-	CHECK(entelea_action_envelope_validate(&e, &req) ==
+	envelope = original;
+	envelope.arguments_digest[31] ^= 1;
+	CHECK(entelea_action_envelope_validate(&envelope,
+					       &changed_requirements) ==
 	      ENTELEA_E_INVALID_SIG);
 	for (i = 0; i < ENTELEA_CALL_RESOURCES; i++) {
-		e = original;
-		e.resources[i].revision++;
-		CHECK(entelea_action_envelope_validate(&e, &req) ==
+		envelope = original;
+		envelope.resources[i].revision++;
+		CHECK(entelea_action_envelope_validate(&envelope,
+						       &changed_requirements) ==
 		      ENTELEA_E_STALE);
-		e = original;
-		e.resources[i].constraint++;
-		CHECK(entelea_action_envelope_validate(&e, &req) ==
+		envelope = original;
+		envelope.resources[i].constraint++;
+		CHECK(entelea_action_envelope_validate(&envelope,
+						       &changed_requirements) ==
 		      ENTELEA_E_INVALID);
-		e = original;
-		e.resources[i] = e.resources[1 - i];
-		CHECK(entelea_action_envelope_validate(&e, &req) ==
+		envelope = original;
+		envelope.resources[i] = envelope.resources[1 - i];
+		CHECK(entelea_action_envelope_validate(&envelope,
+						       &changed_requirements) ==
 		      ENTELEA_E_INVALID);
 	}
-	req.window_id++;
-	CHECK(entelea_action_envelope_validate(&original, &req) ==
+	changed_requirements.window_id++;
+	CHECK(entelea_action_envelope_validate(&original,
+					       &changed_requirements) ==
 	      ENTELEA_E_PERM);
-	req.sha256 = bad_digest;
-	CHECK(entelea_action_envelope_validate(&original, &req) ==
+	changed_requirements.sha256 = bad_digest;
+	CHECK(entelea_action_envelope_validate(&original,
+					       &changed_requirements) ==
 	      ENTELEA_E_STATE);
-	req.sha256 = NULL;
-	CHECK(entelea_action_envelope_validate(&original, &req) ==
+	changed_requirements.sha256 = NULL;
+	CHECK(entelea_action_envelope_validate(&original,
+					       &changed_requirements) ==
 	      ENTELEA_E_UNAVAILABLE);
 	return true;
 }

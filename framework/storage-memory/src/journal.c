@@ -15,22 +15,23 @@ static entelea_result_t status(entelea_result_t code)
 	return code;
 }
 
-entelea_result_t entelea_journal_count(const struct entelea_journal *j,
+entelea_result_t entelea_journal_count(const struct entelea_journal *journal,
 				       size_t *out)
 {
 	size_t count[2] = { SIZE_MAX, SIZE_MAX };
 	entelea_result_t result;
 	unsigned int i;
 
-	if (!j || !out || !j->capacity)
+	if (!journal || !out || !journal->capacity)
 		return ENTELEA_E_INVALID;
-	if (!j->head || !j->read || !j->stage || !j->commit || !j->sha256)
+	if (!journal->head || !journal->read || !journal->stage ||
+	    !journal->commit || !journal->sha256)
 		return ENTELEA_E_UNAVAILABLE;
 	for (i = 0; i < 2; i++) {
-		result = status(j->head(j->context, i, &count[i]));
+		result = status(journal->head(journal->context, i, &count[i]));
 		if (result != ENTELEA_OK)
 			return result;
-		if (count[i] > j->capacity)
+		if (count[i] > journal->capacity)
 			return ENTELEA_E_CORRUPT;
 	}
 
@@ -64,7 +65,7 @@ static bool seal_matches(const uint8_t *digest, const uint8_t *seal)
 
 /* 暂存核对也走同一路径，但调用者必须先确认序号和提交边界。 */
 static entelea_result_t
-read_pair(const struct entelea_journal *j, size_t index,
+read_pair(const struct entelea_journal *journal, size_t index,
 	  struct entelea_journal_record *out)
 {
 	struct entelea_journal_record first = { 0 };
@@ -75,14 +76,14 @@ read_pair(const struct entelea_journal *j, size_t index,
 
 	for (i = 0; i < 2; i++) {
 		size = 0;
-		result = status(j->read(j->context, i, index, data,
+		result = status(journal->read(journal->context, i, index, data,
 					sizeof(data), &size));
 		if (result != ENTELEA_OK)
 			return result;
 		if (size <= SEAL_SIZE || size > sizeof(data))
 			return ENTELEA_E_CORRUPT;
 		size -= SEAL_SIZE;
-		result = status(j->sha256(data, size, digest));
+		result = status(journal->sha256(data, size, digest));
 		if (result != ENTELEA_OK)
 			return result;
 		if (!seal_matches(digest, data + size))
@@ -105,7 +106,7 @@ read_pair(const struct entelea_journal *j, size_t index,
 }
 
 entelea_result_t
-entelea_journal_read(const struct entelea_journal *j, size_t index,
+entelea_journal_read(const struct entelea_journal *journal, size_t index,
 		     struct entelea_journal_record *out)
 {
 	entelea_result_t result;
@@ -113,16 +114,16 @@ entelea_journal_read(const struct entelea_journal *j, size_t index,
 
 	if (!out)
 		return ENTELEA_E_INVALID;
-	result = entelea_journal_count(j, &count);
+	result = entelea_journal_count(journal, &count);
 	if (result != ENTELEA_OK)
 		return result;
 	if (index >= count)
 		return ENTELEA_E_RANGE;
-	return read_pair(j, index, out);
+	return read_pair(journal, index, out);
 }
 
 static entelea_result_t
-stage_pair(const struct entelea_journal *j, size_t index,
+stage_pair(const struct entelea_journal *journal, size_t index,
 	   const struct entelea_journal_record *record, size_t offset)
 {
 	uint8_t tail[ENTELEA_JOURNAL_BYTES + SEAL_SIZE];
@@ -132,15 +133,17 @@ stage_pair(const struct entelea_journal *j, size_t index,
 
 	/* 校验值覆盖两段。即使写完回执，审计写满仍不能推进提交点。 */
 	memcpy(tail, record->data + offset, length);
-	result = status(j->sha256(record->data, record->size, tail + length));
+	result = status(journal->sha256(record->data, record->size,
+					tail + length));
 	if (result != ENTELEA_OK)
 		return result;
 	for (i = 0; i < 2; i++) {
-		result = status(j->stage(j->context, i, index, 0,
+		result = status(journal->stage(journal->context, i, index, 0,
 					 record->data, offset));
 		if (result != ENTELEA_OK)
 			return result;
-		result = status(j->stage(j->context, i, index, offset,
+		result = status(journal->stage(journal->context,
+					       i, index, offset,
 					 tail, length + SEAL_SIZE));
 		if (result != ENTELEA_OK)
 			return result;
@@ -149,7 +152,7 @@ stage_pair(const struct entelea_journal *j, size_t index,
 }
 
 entelea_result_t
-entelea_journal_append(const struct entelea_journal *j, size_t index,
+entelea_journal_append(const struct entelea_journal *journal, size_t index,
 		       const struct entelea_journal_record *record,
 		       size_t critical_offset, bool *uncertain)
 {
@@ -163,14 +166,14 @@ entelea_journal_append(const struct entelea_journal *j, size_t index,
 	if (!record || record->size > ENTELEA_JOURNAL_BYTES ||
 	    !critical_offset || critical_offset >= record->size)
 		return ENTELEA_E_INVALID;
-	result = entelea_journal_count(j, &count);
+	result = entelea_journal_count(journal, &count);
 	if (result != ENTELEA_OK)
 		return result;
 	if (index != count)
 		return ENTELEA_E_CONFLICT;
-	if (count == j->capacity)
+	if (count == journal->capacity)
 		return ENTELEA_E_NOMEM;
-	result = stage_pair(j, index, record, critical_offset);
+	result = stage_pair(journal, index, record, critical_offset);
 	if (result != ENTELEA_OK)
 		return result;
 
@@ -178,7 +181,7 @@ entelea_journal_append(const struct entelea_journal *j, size_t index,
 	 * 回读比较覆盖正文与关键审计。尚未移动提交点，
 	 * 任何暂存或回读错误都不能使这笔候选对普通读取可见。
 	 */
-	result = read_pair(j, index, &staged);
+	result = read_pair(journal, index, &staged);
 	if (result != ENTELEA_OK)
 		return result;
 	if (staged.size != record->size ||
@@ -187,10 +190,10 @@ entelea_journal_append(const struct entelea_journal *j, size_t index,
 
 	/* 从此刻起，调用失败也可能已经发布。保留不确定性直至恢复。 */
 	*uncertain = true;
-	result = status(j->commit(j->context, index));
+	result = status(journal->commit(journal->context, index));
 	if (result != ENTELEA_OK)
 		return result;
-	result = entelea_journal_count(j, &count);
+	result = entelea_journal_count(journal, &count);
 	if (result != ENTELEA_OK)
 		return result;
 	if (count != index + 1)

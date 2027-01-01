@@ -51,18 +51,19 @@ static inline bool entelea_instant_has_clock_id(entelea_instant_t instant)
 
 /**
  * entelea_instant_same_clock_id() - 检查两个时点是否携带相同的时钟域标识
- * @a: 第一个时点
- * @b: 第二个时点
+ * @left: 第一个时点
+ * @right: 第二个时点
  *
  * 两个零标识无法证明时点同域。即使标识匹配，比较刻度前仍须
  * 确认时基可信，并排除时钟回退或重启导致的起点变化。
  *
  * Return: 两个标识相同且非零时返回 true，否则返回 false。
  */
-static inline bool entelea_instant_same_clock_id(entelea_instant_t a,
-						 entelea_instant_t b)
+static inline bool entelea_instant_same_clock_id(entelea_instant_t left,
+						 entelea_instant_t right)
 {
-	return entelea_instant_has_clock_id(a) && a.clock_id == b.clock_id;
+	return entelea_instant_has_clock_id(left) &&
+	       left.clock_id == right.clock_id;
 }
 
 /**
@@ -158,13 +159,13 @@ entelea_clock_check_progress(entelea_instant_t previous,
 
 /**
  * entelea_instant_compare() - 比较同一有效时基下两个时点的先后
- * @a: 左侧时点，可以早于、等于或晚于右侧时点
- * @a_saved: 取得 a 时由可信宿主按值保存的时基快照
- * @b: 右侧时点，调用时不要求两个时点按采样顺序排列
- * @b_saved: 取得 b 时保存的快照，交换两个时点时也须交换各自的快照
+ * @left: 左侧时点，可以早于、等于或晚于右侧时点
+ * @left_saved: 取得 left 时由可信宿主按值保存的时基快照
+ * @right: 右侧时点，调用时不要求两个时点按采样顺序排列
+ * @right_saved: 取得 right 时保存的快照，交换两个时点时也须交换各自的快照
  * @current: 两侧共用的当前时基，用于识别已经失效的旧快照
- * @order: 调用方提供的独立输出，不能与时基重叠。成功时 a 早于 b
- *         写入 -1，相等写入 0，晚于 b 写入 1。失败保持原值，
+ * @order: 调用方提供的独立输出，不能与时基重叠。成功时 left 早于 right
+ *         写入 -1，相等写入 0，晚于 right 写入 1。失败保持原值，
  *         调用方只能在返回 ENTELEA_OK 后使用本次比较结果。
  *
  * 三份映射只在调用期间只读借用，调用方须保证其内容稳定。缺失的
@@ -176,10 +177,10 @@ entelea_clock_check_progress(entelea_instant_t previous,
  * ENTELEA_E_UNAVAILABLE、ENTELEA_E_INVALID、ENTELEA_E_STALE。
  */
 entelea_result_t
-entelea_instant_compare(entelea_instant_t a,
-			const struct entelea_timebase *a_saved,
-			entelea_instant_t b,
-			const struct entelea_timebase *b_saved,
+entelea_instant_compare(entelea_instant_t left,
+			const struct entelea_timebase *left_saved,
+			entelea_instant_t right,
+			const struct entelea_timebase *right_saved,
 			const struct entelea_timebase *current, int *order);
 
 /**

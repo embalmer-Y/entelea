@@ -2,9 +2,8 @@
 #ifndef ENTELEA_HOST_TASK_H
 #define ENTELEA_HOST_TASK_H
 
-#include "task_id.h"
-
 #include <entelea/task_buffer.h>
+#include <entelea/task_id.h>
 #include <entelea/time.h>
 
 struct entelea_host;
@@ -49,11 +48,12 @@ struct entelea_task_report {
  * 输出地址。执行端须能在交接应答丢失后按原标识查询。
  */
 struct entelea_task_ops {
-	entelea_result_t (*handoff)(void *context, struct entelea_task_id id,
+	entelea_result_t (*handoff)(void *context,
+				    struct entelea_task_id task_id,
 				    struct entelea_task_input input);
-	entelea_result_t (*poll)(void *context, struct entelea_task_id id,
+	entelea_result_t (*poll)(void *context, struct entelea_task_id task_id,
 				 struct entelea_task_report *out);
-	entelea_result_t (*stop)(void *context, struct entelea_task_id id);
+	entelea_result_t (*stop)(void *context, struct entelea_task_id task_id);
 };
 
 /* 只有占用中的槽才有以下状态。由宿主串行修改。 */
@@ -108,6 +108,29 @@ struct entelea_host_task {
 	enum entelea_task_stop stop;
 };
 
+struct entelea_host_clock;
+
+/* 单槽与多槽共用。读钟成功才更新连续读数，未采样时 observed 为零。 */
+entelea_result_t
+entelea_host_deadline(struct entelea_host_clock *clock,
+		      const struct entelea_host_task *task,
+		      const struct entelea_timebase *current,
+		      entelea_instant_t *observed);
+
+/* 只比较执行次数与结论。结果字节及完整标识由各自的存储层核对。 */
+entelea_result_t
+entelea_host_execution(const struct entelea_host_task *task,
+		       const struct entelea_task_report *report);
+
+/* 消费与释放互不推导。多槽还必须保证该任务没有待合并的回调。 */
+static inline bool
+entelea_host_reclaimable(const struct entelea_host_task *task)
+{
+	return task->phase == ENTELEA_TASK_RELEASED &&
+	       (task->delivery == ENTELEA_TASK_ACKED ||
+		task->delivery == ENTELEA_TASK_ABANDONED);
+}
+
 /**
  * entelea_host_submit() - 复制两个输入字节并排队，不调用执行端
  * @host: 已就绪的宿主。以下各接口均须串行调用。
@@ -151,7 +174,7 @@ entelea_result_t entelea_host_step(struct entelea_host *host,
 /**
  * entelea_host_cancel() - 结束调用方的等待，要求原任务停止
  * @host: 正在服务或关闭的宿主。与推进、关闭等操作串行调用。
- * @id: 同一宿主内的完整任务标识，按值传入。
+ * @task_id: 同一宿主内的完整任务标识，按值传入。
  *
  * 不读时钟。排队取消阻止交接，已先关闭的队列仍由下一步按未交出
  * 处理。已尝试交接时只把待定结论置为 ENTELEA_E_CANCELLED。
@@ -163,7 +186,7 @@ entelea_result_t entelea_host_step(struct entelea_host *host,
  * 已确定的结论，后续可按原标识重试停止。
  */
 entelea_result_t entelea_host_cancel(struct entelea_host *host,
-				     struct entelea_task_id id);
+				     struct entelea_task_id task_id);
 
 /**
  * entelea_host_request_stop() - 宿主内部共用的停止步骤
@@ -177,7 +200,7 @@ entelea_result_t entelea_host_request_stop(struct entelea_host *host);
 /**
  * entelea_host_query() - 读取任务结果，不自动确认消费
  * @host: 持有任务的宿主。关闭期间仍可查询。
- * @id: 完整的任务标识。
+ * @task_id: 完整的任务标识。
  * @output: 仅任务成功时写入一个字节。调用方提供独立于宿主的存储。
  * @result: 与输出区和宿主分开存放。调用成功时写入当前任务结果，
  *          包括 ENTELEA_PENDING。调用失败时两个输出均不变。
@@ -187,32 +210,32 @@ entelea_result_t entelea_host_request_stop(struct entelea_host *host);
  * 放弃返回 ENTELEA_E_STATE，容量不足返回 ENTELEA_E_NOMEM。
  */
 entelea_result_t entelea_host_query(struct entelea_host *host,
-				    struct entelea_task_id id,
+				    struct entelea_task_id task_id,
 				    struct entelea_task_output output,
 				    entelea_result_t *result);
 
 /**
  * entelea_host_ack() - 确认已经取走最终结果
  * @host: 持有任务的宿主。
- * @id: 已成功查询到终态的任务标识。
+ * @task_id: 已成功查询到终态的任务标识。
  *
  * Return: 成功及仍占槽时重复确认返回 ENTELEA_OK。空宿主或零标识
  * 返回 ENTELEA_E_INVALID，旧标识返回 ENTELEA_E_STALE，未取走终态
  * 或已放弃返回 ENTELEA_E_STATE。
  */
 entelea_result_t entelea_host_ack(struct entelea_host *host,
-				  struct entelea_task_id id);
+				  struct entelea_task_id task_id);
 
 /**
  * entelea_host_abandon() - 放弃读取，即使任务还在排队也允许
  * @host: 持有任务的宿主。放弃不取消执行，也不证明输入已经释放。
- * @id: 不再需要取回结果的任务标识。
+ * @task_id: 不再需要取回结果的任务标识。
  *
  * Return: 成功及仍占槽时重复放弃返回 ENTELEA_OK。空宿主或零标识
  * 返回 ENTELEA_E_INVALID，旧标识返回 ENTELEA_E_STALE，已经确认
  * 消费返回 ENTELEA_E_STATE。
  */
 entelea_result_t entelea_host_abandon(struct entelea_host *host,
-				      struct entelea_task_id id);
+				      struct entelea_task_id task_id);
 
 #endif /* ENTELEA_HOST_TASK_H */

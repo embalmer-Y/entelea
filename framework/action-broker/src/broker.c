@@ -8,9 +8,10 @@
  * 独占权，能把最后一份额度的检查、预留和记录发布放在同一临界区。
  * 竞争失败立即返回，不能替当前持有者调用 broker_leave()。
  */
-bool broker_enter(struct entelea_broker *b)
+bool broker_enter(struct entelea_broker *broker)
 {
-	return !atomic_exchange_explicit(&b->busy, true, memory_order_acquire);
+	return !atomic_exchange_explicit(&broker->busy, true,
+					 memory_order_acquire);
 }
 
 /*
@@ -21,95 +22,98 @@ bool broker_enter(struct entelea_broker *b)
  * 原样返回本次接口的结果。失败路径需要保留的暂占或隔离状态，
  * 必须在调用前处理好。这里不回滚，也不负责确认账本已持久化。
  */
-entelea_result_t broker_leave(struct entelea_broker *b, entelea_result_t result)
+entelea_result_t broker_leave(struct entelea_broker *broker,
+			      entelea_result_t rc)
 {
-	atomic_store_explicit(&b->busy, false, memory_order_release);
-	return result;
+	atomic_store_explicit(&broker->busy, false, memory_order_release);
+	return rc;
 }
 
 /*
  * 同一主体号可跨实例或凭据轮换继续存在。旧回执和去重键绑定到
  * 受理时的完整主体快照，不能仅靠相同的主体号恢复访问权。
  */
-bool broker_same(const struct entelea_principal *a,
-		 const struct entelea_principal *b)
+bool broker_same(const struct entelea_principal *left,
+		 const struct entelea_principal *right)
 {
-	return a->device_id == b->device_id && a->subject_id == b->subject_id &&
-	       a->instance_id == b->instance_id &&
-	       a->generation == b->generation &&
-	       a->credential_revision == b->credential_revision &&
-	       a->security_revision == b->security_revision &&
-	       a->revocation_epoch == b->revocation_epoch &&
-	       a->scope_id == b->scope_id;
+	return left->device_id == right->device_id &&
+	       left->subject_id == right->subject_id &&
+	       left->instance_id == right->instance_id &&
+	       left->generation == right->generation &&
+	       left->credential_revision == right->credential_revision &&
+	       left->security_revision == right->security_revision &&
+	       left->revocation_epoch == right->revocation_epoch &&
+	       left->scope_id == right->scope_id;
 }
 
 /* 先核实连接和查询权限，避免外部调用者通过猜测请求号读取索引。 */
 entelea_result_t
-broker_identify(const struct entelea_broker *b,
-		const struct entelea_broker_context *c,
+broker_identify(const struct entelea_broker *broker,
+		const struct entelea_broker_context *context,
 		struct entelea_principal *caller)
 {
 	entelea_result_t result;
 
-	if (!b->storage)
+	if (!broker->storage)
 		return ENTELEA_E_STATE;
-	if (!c->current || !c->policy || !c->source_id)
+	if (!context->current || !context->policy || !context->source_id)
 		return ENTELEA_E_INVALID;
-	result = entelea_identity_resolve(c->channel, c->identity,
-					  c->current->now, c->current->current,
+	result = entelea_identity_resolve(context->channel, context->identity,
+					  context->current->now,
+					  context->current->current,
 					  caller);
 	if (result != ENTELEA_OK)
 		return result;
-	if (!c->policy->can_query ||
-	    caller->device_id != b->storage->device_id ||
-	    !broker_same(caller, &c->policy->principal))
+	if (!context->policy->can_query ||
+	    caller->device_id != broker->storage->device_id ||
+	    !broker_same(caller, &context->policy->principal))
 		return ENTELEA_E_PERM;
 	return ENTELEA_OK;
 }
 
 /* 设备内请求号和去重键各自唯一。任一命中都必须核对另一项。 */
 struct entelea_admission_entry *
-broker_find(struct entelea_broker *b, uint64_t request_id, uint64_t key)
+broker_find(struct entelea_broker *broker, uint64_t request_id, uint64_t key)
 {
 	size_t i;
 
-	for (i = 0; i < b->count; i++) {
-		struct entelea_admission_entry *e = &b->entries[i];
+	for (i = 0; i < broker->count; i++) {
+		struct entelea_admission_entry *entry = &broker->entries[i];
 
-		if (e->receipt.request_id == request_id ||
-		    (key && e->call.idempotency_key == key))
-			return e;
+		if (entry->receipt.request_id == request_id ||
+		    (key && entry->call.idempotency_key == key))
+			return entry;
 	}
 	return NULL;
 }
 
 entelea_result_t
-entelea_broker_query(struct entelea_broker *b,
-		     const struct entelea_broker_context *c,
+entelea_broker_query(struct entelea_broker *broker,
+		     const struct entelea_broker_context *context,
 		     uint64_t request_id, struct entelea_action_receipt *out)
 {
-	const struct entelea_admission_entry *e;
+	const struct entelea_admission_entry *entry;
 	struct entelea_principal caller;
 	entelea_result_t result;
 
-	if (!b || !c || !request_id || !out)
+	if (!broker || !context || !request_id || !out)
 		return ENTELEA_E_INVALID;
-	if (!broker_enter(b))
+	if (!broker_enter(broker))
 		return ENTELEA_E_BUSY;
-	result = broker_identify(b, c, &caller);
+	result = broker_identify(broker, context, &caller);
 	if (result != ENTELEA_OK)
-		return broker_leave(b, result);
+		return broker_leave(broker, result);
 
 	/*
 	 * 查询只按请求号查找。缺记录、来源不符和主体不同统一返回拒绝，
 	 * 防止调用方通过错误码探测别人的请求号。
 	 */
-	e = broker_find(b, request_id, 0);
-	if (!e || !broker_same(&e->owner, &caller) ||
-	    c->source_id != e->receipt.source_id)
-		return broker_leave(b, ENTELEA_E_PERM);
-	*out = e->receipt;
-	return broker_leave(b, ENTELEA_OK);
+	entry = broker_find(broker, request_id, 0);
+	if (!entry || !broker_same(&entry->owner, &caller) ||
+	    context->source_id != entry->receipt.source_id)
+		return broker_leave(broker, ENTELEA_E_PERM);
+	*out = entry->receipt;
+	return broker_leave(broker, ENTELEA_OK);
 }
 
 static bool within(struct entelea_call_budget need,
@@ -124,19 +128,22 @@ static bool within(struct entelea_call_budget need,
  * 预算、读取窗口和计算资源，不能把不同授权的部分条件拼在一起。
  */
 static bool allowed(const struct entelea_resource_grant *grant,
-		    const struct entelea_action_envelope *call)
+		    const struct entelea_action_envelope *envelope)
 {
 	size_t i;
 
-	if (!within(call->budget, grant->limit))
+	if (!within(envelope->budget, grant->limit))
 		return false;
 	for (i = 0; i < ENTELEA_CALL_RESOURCES; i++) {
-		const struct entelea_resource_request *a = &grant->resources[i];
-		const struct entelea_resource_request *r = &call->resources[i];
+		const struct entelea_resource_request *granted =
+			&grant->resources[i];
+		const struct entelea_resource_request *requested =
+			&envelope->resources[i];
 
-		if (a->resource != r->resource || a->access != r->access ||
-		    a->constraint != r->constraint ||
-		    a->revision != r->revision)
+		if (granted->resource != requested->resource ||
+		    granted->access != requested->access ||
+		    granted->constraint != requested->constraint ||
+		    granted->revision != requested->revision)
 			return false;
 	}
 	return true;
@@ -144,20 +151,21 @@ static bool allowed(const struct entelea_resource_grant *grant,
 
 /* 只读性质来自已经确认的操作，不能由消息中的风险标记自行降级。 */
 static entelea_result_t
-resolve_target(const struct entelea_broker_context *c,
-	       const struct entelea_action_envelope *call)
+resolve_target(const struct entelea_broker_context *context,
+	       const struct entelea_action_envelope *envelope)
 {
-	const struct entelea_call_target *t = &call->target;
-	const struct entelea_broker_policy *policy = c->policy;
+	const struct entelea_call_target *target = &envelope->target;
+	const struct entelea_broker_policy *policy = context->policy;
 	const struct entelea_app_query query = {
-		.target_kind = call->request.target_kind,
-		.app_id = t->app,
-		.instance = { t->manager, t->slot, t->generation },
+		.target_kind = envelope->request.target_kind,
+		.app_id = target->app,
+		.instance = { target->manager, target->slot,
+			target->generation },
 		.operation = {
-			.operation_id = t->operation,
-			.interface_version = t->version,
-			.input_binding = t->input,
-			.output_binding = t->output,
+			.operation_id = target->operation,
+			.interface_version = target->version,
+			.input_binding = target->input,
+			.output_binding = target->output,
 			.read_only = true,
 		},
 	};
@@ -165,16 +173,17 @@ resolve_target(const struct entelea_broker_context *c,
 	entelea_result_t result;
 
 	/* 身份声明已另行比对，不把它作为 App 查询的主体输入。 */
-	result = entelea_app_resolve(c->apps, &query, c->channel, c->identity,
-				     c->current, &match);
+	result = entelea_app_resolve(context->apps, &query,
+				     context->channel, context->identity,
+				     context->current, &match);
 	if (result != ENTELEA_OK)
 		return result;
-	if (t->device != match.target.package.device_id ||
+	if (target->device != match.target.package.device_id ||
 	    match.target.package.permissions_id != policy->permissions_id ||
 	    match.target.package.budget_id != policy->budget_id ||
-	    !allowed(&policy->manifest, call) ||
-	    !allowed(&policy->policy, call) ||
-	    !allowed(&policy->scope, call))
+	    !allowed(&policy->manifest, envelope) ||
+	    !allowed(&policy->policy, envelope) ||
+	    !allowed(&policy->scope, envelope))
 		return ENTELEA_E_PERM;
 	return ENTELEA_OK;
 }
@@ -184,27 +193,28 @@ resolve_target(const struct entelea_broker_context *c,
  * 登记信息判定只读资格。整份调用的审批摘要由对应受理路径核对。
  */
 entelea_result_t
-broker_observer(const struct entelea_broker_context *c,
-		const struct entelea_action_envelope *call)
+broker_observer(const struct entelea_broker_context *context,
+		const struct entelea_action_envelope *envelope)
 {
-	const struct entelea_broker_policy *p = c->policy;
-	const struct entelea_app_context *now = c->current;
+	const struct entelea_broker_policy *policy = context->policy;
+	const struct entelea_app_context *now = context->current;
 	entelea_result_t result;
 
-	result = entelea_action_envelope_validate(call, c->requirements);
+	result = entelea_action_envelope_validate(envelope,
+						  context->requirements);
 	if (result != ENTELEA_OK)
 		return result;
-	if (!c->approval || p->profile != call->profile)
+	if (!context->approval || policy->profile != envelope->profile)
 		return ENTELEA_E_PERM;
-	if (p->profile_epoch != call->profile_epoch)
+	if (policy->profile_epoch != envelope->profile_epoch)
 		return ENTELEA_E_STALE;
-	result = entelea_action_deadline_check(call->request.deadline,
-					       &c->approval->timebase,
+	result = entelea_action_deadline_check(envelope->request.deadline,
+					       &context->approval->timebase,
 					       now->now, now->current,
 					       now->current);
 	if (result != ENTELEA_OK)
 		return result;
-	return resolve_target(c, call);
+	return resolve_target(context, envelope);
 }
 
 /* 两项预留都用减法判界。即使总额度为 UINT64_MAX 也不会相加回绕。 */
@@ -219,59 +229,68 @@ static bool fits(const struct entelea_broker_storage *storage,
 }
 
 static entelea_result_t
-check_approval(const struct entelea_broker_context *c,
-	       const struct entelea_admission_entry *e, const uint8_t *digest)
+check_approval(const struct entelea_broker_context *context,
+	       const struct entelea_admission_entry *entry,
+	       const uint8_t *digest)
 {
-	const struct entelea_broker_approval *a = c->approval;
+	const struct entelea_broker_approval *approval = context->approval;
 	entelea_result_t result;
 	int order;
 
-	if (!a->active || !broker_same(&a->principal, &e->owner) ||
-	    a->approval != e->call.approval || a->permit != e->call.permit ||
-	    memcmp(a->call_digest, digest, sizeof(a->call_digest)))
+	if (!approval->active ||
+	    !broker_same(&approval->principal, &entry->owner) ||
+	    approval->approval != entry->call.approval ||
+	    approval->permit != entry->call.permit ||
+	    memcmp(approval->call_digest, digest,
+		   sizeof(approval->call_digest)))
 		return ENTELEA_E_PERM;
-	result = entelea_instant_compare(e->observed, &e->timebase, a->expires,
-					 &a->timebase, &e->timebase, &order);
+	result = entelea_instant_compare(entry->observed,
+					 &entry->timebase, approval->expires,
+					 &approval->timebase,
+					 &entry->timebase, &order);
 	if (result != ENTELEA_OK)
 		return result;
 	if (order >= 0)
 		return ENTELEA_E_STALE;
-	return c->adapter_available ? ENTELEA_OK : ENTELEA_E_UNSUPPORTED;
+	return context->adapter_available ? ENTELEA_OK : ENTELEA_E_UNSUPPORTED;
 }
 
 /* 调用者已经持有唯一写入权。局部预留在离开独占区前不能被其他请求使用。 */
 static entelea_result_t
-commit_new(struct entelea_broker *b, const struct entelea_broker_context *c,
-	   struct entelea_admission_entry *e,
+commit_new(struct entelea_broker *broker,
+	   const struct entelea_broker_context *context,
+	   struct entelea_admission_entry *entry,
 	   const struct entelea_call_bytes *bytes)
 {
-	const struct entelea_broker_storage *storage = b->storage;
+	const struct entelea_broker_storage *storage = broker->storage;
 	const struct entelea_journal *journal = storage->journal;
-	struct entelea_call_budget reserved = b->held;
+	struct entelea_call_budget reserved = broker->held;
 	bool uncertain = false;
 	entelea_result_t result;
 	uint8_t digest[32];
 
-	if (b->count >= ENTELEA_BROKER_CAPACITY ||
-	    b->count >= journal->capacity)
+	if (broker->count >= ENTELEA_BROKER_CAPACITY ||
+	    broker->count >= journal->capacity)
 		return ENTELEA_E_NOMEM;
-	if (b->held_slots >= storage->slots ||
-	    !fits(storage, reserved, e->call.budget))
+	if (broker->held_slots >= storage->slots ||
+	    !fits(storage, reserved, entry->call.budget))
 		return ENTELEA_E_BUSY;
-	reserved.cpu_us += e->call.budget.cpu_us;
-	reserved.memory_bytes += e->call.budget.memory_bytes;
+	reserved.cpu_us += entry->call.budget.cpu_us;
+	reserved.memory_bytes += entry->call.budget.memory_bytes;
 
 	result = journal->sha256(bytes->data, bytes->size, digest);
 	if (result != ENTELEA_OK)
 		return ENTELEA_E_IO;
-	result = check_approval(c, e, digest);
+	result = check_approval(context, entry, digest);
 	if (result != ENTELEA_OK)
 		return result;
-	result = entelea_action_receipt_init(e->call.request.request_id,
-					     storage->source_id, &e->receipt);
+	result = entelea_action_receipt_init(entry->call.request.request_id,
+					     storage->source_id,
+					     &entry->receipt);
 	if (result != ENTELEA_OK)
 		return result;
-	result = entelea_admission_store(journal, b->count, e, bytes, digest,
+	result = entelea_admission_store(journal, broker->count,
+					 entry, bytes, digest,
 					 &uncertain);
 
 	/*
@@ -279,17 +298,17 @@ commit_new(struct entelea_broker *b, const struct entelea_broker_context *c,
 	 * 但不能把未核清的条目计入 count 或作为成功回执返回。
 	 */
 	if (result == ENTELEA_OK || uncertain) {
-		b->held = reserved;
-		b->held_slots++;
+		broker->held = reserved;
+		broker->held_slots++;
 	}
 	if (result == ENTELEA_OK) {
-		b->entries[b->count++] = *e;
-		b->committed_floor = b->count;
+		broker->entries[broker->count++] = *entry;
+		broker->committed_floor = broker->count;
 	} else {
-		if (b->storage_failures != UINT64_MAX)
-			b->storage_failures++;
+		if (broker->storage_failures != UINT64_MAX)
+			broker->storage_failures++;
 		if (uncertain || result != ENTELEA_E_NOMEM)
-			b->blocked = true;
+			broker->blocked = true;
 	}
 	return result;
 }
@@ -299,8 +318,9 @@ commit_new(struct entelea_broker *b, const struct entelea_broker_context *c,
  * 初始回执，不能把找到的 ACCEPTED 当成可以交给执行端的指令。
  */
 static entelea_result_t
-admit_locked(struct entelea_broker *b, const struct entelea_broker_context *c,
-	     const struct entelea_action_envelope *call,
+admit_locked(struct entelea_broker *broker,
+	     const struct entelea_broker_context *context,
+	     const struct entelea_action_envelope *envelope,
 	     struct entelea_admission *out)
 {
 	const struct entelea_admission_entry *prior;
@@ -308,23 +328,24 @@ admit_locked(struct entelea_broker *b, const struct entelea_broker_context *c,
 	struct entelea_call_bytes bytes;
 	entelea_result_t result;
 
-	if (b->blocked || !b->storage)
+	if (broker->blocked || !broker->storage)
 		return ENTELEA_E_STATE;
-	if (!call->request.request_id || !call->idempotency_key)
+	if (!envelope->request.request_id || !envelope->idempotency_key)
 		return ENTELEA_E_INVALID;
-	result = broker_identify(b, c, &entry.owner);
+	result = broker_identify(broker, context, &entry.owner);
 	if (result != ENTELEA_OK)
 		return result;
-	if (call->requester != entry.owner.subject_id ||
-	    call->key_id != c->policy->key_id || !call->key_id)
+	if (envelope->requester != entry.owner.subject_id ||
+	    envelope->key_id != context->policy->key_id || !envelope->key_id)
 		return ENTELEA_E_PERM;
-	if (memcmp(call->auth_digest, c->policy->auth_digest, 32) ||
-	    memcmp(call->scope_digest, c->policy->scope_digest, 32))
+	if (memcmp(envelope->auth_digest, context->policy->auth_digest, 32) ||
+	    memcmp(envelope->scope_digest, context->policy->scope_digest, 32))
 		return ENTELEA_E_INVALID_SIG;
 
 	/* 原样重投只读原记录，既不需要新额度也不能重开已失效的许可。 */
-	entelea_call_encode(call, &bytes);
-	prior = broker_find(b, call->request.request_id, call->idempotency_key);
+	entelea_call_encode(envelope, &bytes);
+	prior = broker_find(broker, envelope->request.request_id,
+			    envelope->idempotency_key);
 	if (prior) {
 		struct entelea_call_bytes saved;
 
@@ -332,7 +353,7 @@ admit_locked(struct entelea_broker *b, const struct entelea_broker_context *c,
 			return ENTELEA_E_PERM;
 		entelea_call_encode(&prior->call, &saved);
 		if (!broker_same(&prior->owner, &entry.owner) ||
-		    prior->receipt.source_id != c->source_id ||
+		    prior->receipt.source_id != context->source_id ||
 		    saved.size != bytes.size ||
 		    memcmp(saved.data, bytes.data, bytes.size))
 			return ENTELEA_E_CONFLICT;
@@ -341,16 +362,16 @@ admit_locked(struct entelea_broker *b, const struct entelea_broker_context *c,
 		return ENTELEA_OK;
 	}
 
-	if (c->source_id != b->storage->source_id)
+	if (context->source_id != broker->storage->source_id)
 		return ENTELEA_E_PERM;
-	result = broker_observer(c, call);
+	result = broker_observer(context, envelope);
 	if (result != ENTELEA_OK)
 		return result;
 
-	entry.observed = c->current->now;
-	entry.timebase = *c->current->current;
-	entry.call = *call;
-	result = commit_new(b, c, &entry, &bytes);
+	entry.observed = context->current->now;
+	entry.timebase = *context->current->current;
+	entry.call = *envelope;
+	result = commit_new(broker, context, &entry, &bytes);
 	if (result != ENTELEA_OK)
 		return result;
 	out->receipt = entry.receipt;
@@ -359,38 +380,39 @@ admit_locked(struct entelea_broker *b, const struct entelea_broker_context *c,
 }
 
 entelea_result_t
-entelea_broker_admit(struct entelea_broker *b,
-		     const struct entelea_broker_context *c,
-		     const struct entelea_action_envelope *call,
+entelea_broker_admit(struct entelea_broker *broker,
+		     const struct entelea_broker_context *context,
+		     const struct entelea_action_envelope *envelope,
 		     struct entelea_admission *out)
 {
 	entelea_result_t result;
 
-	if (!b || !c || !call || !out)
+	if (!broker || !context || !envelope || !out)
 		return ENTELEA_E_INVALID;
-	if (!broker_enter(b))
+	if (!broker_enter(broker))
 		return ENTELEA_E_BUSY;
 
 	/*
 	 * 从旧入口进入的新装配也要走统一索引和额度核算。已持锁，
 	 * 直接调用内部受理函数，避免再次进入公共入口被判为争用。
 	 */
-	if (b->storage && b->storage->runtime) {
-		struct entelea_broker_proposal p;
+	if (broker->storage && broker->storage->runtime) {
+		struct entelea_broker_proposal proposal;
 		struct entelea_principal owner;
 
-		broker_import(call, &p);
-		result = broker_identify(b, c, &owner);
-		if (!result && c->source_id != b->storage->source_id)
+		broker_import(envelope, &proposal);
+		result = broker_identify(broker, context, &owner);
+		if (!result && context->source_id != broker->storage->source_id)
 			result = ENTELEA_E_PERM;
 		if (!result)
-			result = broker_binding(c, &p);
+			result = broker_binding(context, &proposal);
 		if (!result)
-			result = broker_submit_locked(b, &owner, &p, out);
+			result = broker_submit_locked(broker,
+						      &owner, &proposal, out);
 	} else {
-		result = admit_locked(b, c, call, out);
+		result = admit_locked(broker, context, envelope, out);
 	}
-	return broker_leave(b, result);
+	return broker_leave(broker, result);
 }
 
 /*
@@ -398,76 +420,131 @@ entelea_broker_admit(struct entelea_broker *b,
  * 整个服务保持受限。无法核实的余额绝不作为空闲额度继续分配。
  */
 static entelea_result_t
-rebuild(struct entelea_broker *b, const struct entelea_broker_storage *storage)
+rebuild(struct entelea_broker *broker,
+	const struct entelea_broker_storage *storage)
 {
 	struct entelea_call_budget held = { 0 };
-	struct entelea_admission_entry e;
+	struct entelea_admission_entry entry;
 	size_t count, i;
 	entelea_result_t result;
 
-	b->blocked = true;
-	b->count = 0;
-	b->storage = storage;
+	broker->blocked = true;
+	broker->count = 0;
+	broker->storage = storage;
 	result = entelea_journal_count(storage->journal, &count);
 	if (result != ENTELEA_OK)
 		return result;
-	if (count < b->committed_floor || count > ENTELEA_BROKER_CAPACITY ||
-	    count > storage->slots)
+	if (count < broker->committed_floor ||
+	    count > ENTELEA_BROKER_CAPACITY || count > storage->slots)
 		return ENTELEA_E_CONFLICT;
 
 	/*
 	 * 两个提交点一致且未倒退。即使后续内容不能读取，也不能
 	 * 允许下一次恢复直接退回更短的前缀。
 	 */
-	b->committed_floor = count;
+	broker->committed_floor = count;
 	for (i = 0; i < count; i++) {
-		result = entelea_admission_load(storage, i, &e);
+		result = entelea_admission_load(storage, i, &entry);
 		if (result != ENTELEA_OK)
 			return result;
-		if (broker_find(b, e.receipt.request_id,
-				e.call.idempotency_key) ||
-		    !fits(storage, held, e.call.budget))
+		if (broker_find(broker, entry.receipt.request_id,
+				entry.call.idempotency_key) ||
+		    !fits(storage, held, entry.call.budget))
 			return ENTELEA_E_CONFLICT;
-		held.cpu_us += e.call.budget.cpu_us;
-		held.memory_bytes += e.call.budget.memory_bytes;
-		b->entries[b->count++] = e;
-		if (b->count > b->held_slots)
-			b->held_slots = b->count;
-		if (held.cpu_us > b->held.cpu_us)
-			b->held.cpu_us = held.cpu_us;
-		if (held.memory_bytes > b->held.memory_bytes)
-			b->held.memory_bytes = held.memory_bytes;
+		held.cpu_us += entry.call.budget.cpu_us;
+		held.memory_bytes += entry.call.budget.memory_bytes;
+		broker->entries[broker->count++] = entry;
+		if (broker->count > broker->held_slots)
+			broker->held_slots = broker->count;
+		if (held.cpu_us > broker->held.cpu_us)
+			broker->held.cpu_us = held.cpu_us;
+		if (held.memory_bytes > broker->held.memory_bytes)
+			broker->held.memory_bytes = held.memory_bytes;
 	}
 
 	/* 只有核清完整提交点后，才允许归还确定没有提交的暂留部分。 */
-	b->held_slots = count;
-	b->held = held;
-	b->blocked = false;
+	broker->held_slots = count;
+	broker->held = held;
+	broker->blocked = false;
 	return ENTELEA_OK;
 }
 
 entelea_result_t
-entelea_broker_recover(struct entelea_broker *b,
+entelea_broker_recover(struct entelea_broker *broker,
 		       const struct entelea_broker_storage *storage)
 {
 	entelea_result_t result;
 
-	if (!b || !storage || !storage->journal || !storage->device_id ||
+	if (storage && storage->host &&
+	    (!storage->host->closing || !storage->host->paused ||
+	     !storage->host->classify ||
+	     !storage->runtime))
+		return ENTELEA_E_INVALID;
+	if (!broker || !storage || !storage->journal || !storage->device_id ||
 	    !storage->source_id || !storage->slots ||
 	    !storage->capacity.cpu_us || !storage->capacity.memory_bytes)
 		return ENTELEA_E_INVALID;
-	if (!broker_enter(b))
+	if (!broker_enter(broker))
 		return ENTELEA_E_BUSY;
 
 	/*
 	 * 同一服务不能中途换账本，否则已有的提交下界和占用量
 	 * 就可能被错误地套到另一台设备或另一份记录上。
 	 */
-	if (b->storage && b->storage != storage)
-		return broker_leave(b, ENTELEA_E_CONFLICT);
-	result = storage->runtime ? broker_restore(b, storage) :
-		 rebuild(b, storage);
-	if (result != ENTELEA_OK && b->storage_failures != UINT64_MAX)
-		b->storage_failures++;
-	return broker_leave(b, result);
+	if (broker->storage && broker->storage != storage)
+		return broker_leave(broker, ENTELEA_E_CONFLICT);
+	result = storage->runtime ? broker_restore(broker, storage) :
+		 rebuild(broker, storage);
+	if (result != ENTELEA_OK && broker->storage_failures != UINT64_MAX)
+		broker->storage_failures++;
+	return broker_leave(broker, result);
+}
+
+/* 与记录发布共用互斥。写入存疑时不出具确认，也不借出内部指针。 */
+entelea_result_t
+entelea_broker_progress(struct entelea_broker *broker,
+			const struct entelea_broker_host *host,
+			struct entelea_broker_progress *out)
+{
+	struct entelea_broker_progress next = { 0 };
+	entelea_result_t rc;
+	size_t i;
+
+	if (!broker || !host || !out)
+		return ENTELEA_E_INVALID;
+	if (!broker_enter(broker))
+		return ENTELEA_E_BUSY;
+	if (!broker->storage || broker->storage->host != host)
+		return broker_leave(broker, ENTELEA_E_PERM);
+	if (broker->blocked)
+		return broker_leave(broker, ENTELEA_E_STATE);
+
+	/* 旧写入者不得通知后端丢弃证据。 */
+	rc = broker_writer(broker);
+	if (rc)
+		return broker_leave(broker, rc);
+	next.floor = broker->committed_floor;
+	for (i = 0; i < sizeof(broker->queue) / sizeof(broker->queue[0]); i++)
+		if (broker->queue[i].number &&
+		    broker->queue[i].status == ENTELEA_PENDING)
+			next.pending = true;
+	for (i = 0; i < broker->count; i++) {
+		const struct entelea_admission_entry *entry =
+			&broker->entries[i];
+
+		if (!entry->view.released)
+			next.pending = true;
+		if (entry->proposal.cancel_id)
+			continue;
+		if (next.count == ENTELEA_BROKER_CAPACITY)
+			return broker_leave(broker, ENTELEA_E_CONFLICT);
+		next.positions[next.count++] = (struct entelea_broker_position){
+			.ref = entry->view.ref,
+			.sequence = entry->view.sequence,
+			.acknowledged = entry->view.acknowledged,
+			.released = entry->view.released,
+		};
+	}
+	*out = next;
+	return broker_leave(broker, ENTELEA_OK);
 }

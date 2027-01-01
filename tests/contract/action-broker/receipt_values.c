@@ -53,16 +53,18 @@ int main(void)
 	size_t i;
 
 	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-		const struct receipt_value_case *c = &cases[i];
-		bool state = entelea_receipt_state_is_valid(c->value);
-		bool effect = entelea_receipt_effect_is_valid(c->value);
+		const struct receipt_value_case *test_case = &cases[i];
+		bool state = entelea_receipt_state_is_valid(test_case->value);
+		bool effect = entelea_receipt_effect_is_valid(test_case->value);
 
-		if (state == c->valid_state && effect == c->valid_effect)
+		if (state == test_case->valid_state &&
+		    effect == test_case->valid_effect)
 			continue;
 
 		fprintf(stderr, "value %" PRId64 ": expected state=%d "
-			"effect=%d, got state=%d effect=%d\n", c->value,
-			c->valid_state, c->valid_effect, state, effect);
+			"effect=%d, got state=%d effect=%d\n", test_case->value,
+			test_case->valid_state, test_case->valid_effect,
+			state, effect);
 		return 1;
 	}
 

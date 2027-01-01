@@ -15,75 +15,80 @@ static entelea_result_t pending(const uint8_t *data, size_t size,
 
 static bool check_journal(void)
 {
-	struct test_medium m = { 0 };
-	struct entelea_journal j = test_journal(&m);
-	struct entelea_journal_record r = { .size = 3, .data = { 1, 2, 3 } };
+	struct test_medium medium = { 0 };
+	struct entelea_journal journal = test_journal(&medium);
+	struct entelea_journal_record record = { .size = 3,
+		.data = { 1, 2, 3 } };
 	struct entelea_journal_record out = { .size = 777 };
 	size_t count = 19;
 	bool uncertain;
 
-	j.capacity = 1;
+	journal.capacity = 1;
 	CHECK(entelea_journal_count(NULL, &count) == ENTELEA_E_INVALID);
 	CHECK(count == 19);
-	CHECK(entelea_journal_read(&j, 0, &out) == ENTELEA_E_RANGE);
-	CHECK(entelea_journal_append(&j, 0, &r, 3, &uncertain) ==
+	CHECK(entelea_journal_read(&journal, 0, &out) == ENTELEA_E_RANGE);
+	CHECK(entelea_journal_append(&journal, 0, &record, 3, &uncertain) ==
 	      ENTELEA_E_INVALID);
-	CHECK(!uncertain && !m.stages);
-	CHECK(entelea_journal_read(&j, 0, NULL) == ENTELEA_E_INVALID);
-	CHECK(entelea_journal_append(&j, 0, &r, 2, NULL) == ENTELEA_E_INVALID);
-	j.sha256 = pending;
-	CHECK(entelea_journal_append(&j, 0, &r, 2, &uncertain) ==
+	CHECK(!uncertain && !medium.stages);
+	CHECK(entelea_journal_read(&journal, 0, NULL) == ENTELEA_E_INVALID);
+	CHECK(entelea_journal_append(&journal, 0, &record, 2,
+				     NULL) == ENTELEA_E_INVALID);
+	journal.sha256 = pending;
+	CHECK(entelea_journal_append(&journal, 0, &record, 2, &uncertain) ==
 	      ENTELEA_E_IO);
-	CHECK(!uncertain && !m.stages);
-	j.sha256 = test_sha256;
-	m.fault = PARTIAL;
-	CHECK(entelea_journal_append(&j, 0, &r, 2, &uncertain) ==
+	CHECK(!uncertain && !medium.stages);
+	journal.sha256 = test_sha256;
+	medium.fault = PARTIAL;
+	CHECK(entelea_journal_append(&journal, 0, &record, 2, &uncertain) ==
 	      ENTELEA_E_IO);
-	CHECK(!uncertain && !m.commits);
-	CHECK(entelea_journal_read(&j, 0, &out) == ENTELEA_E_RANGE);
+	CHECK(!uncertain && !medium.commits);
+	CHECK(entelea_journal_read(&journal, 0, &out) == ENTELEA_E_RANGE);
 	CHECK(out.size == 777);
 
 	/* 覆盖暂存尾部可以成功。重新覆盖已提交的槽则必须失败。 */
-	m.fault = NORMAL;
-	CHECK(entelea_journal_append(&j, 0, &r, 2, &uncertain) == ENTELEA_OK);
-	CHECK(!uncertain && m.commits == 1);
-	CHECK(entelea_journal_read(&j, 0, &out) == ENTELEA_OK);
-	CHECK(out.size == r.size && !memcmp(r.data, out.data, r.size));
-	CHECK(entelea_journal_append(&j, 0, &r, 2, &uncertain) ==
+	medium.fault = NORMAL;
+	CHECK(entelea_journal_append(&journal, 0, &record, 2,
+				     &uncertain) == ENTELEA_OK);
+	CHECK(!uncertain && medium.commits == 1);
+	CHECK(entelea_journal_read(&journal, 0, &out) == ENTELEA_OK);
+	CHECK(out.size == record.size &&
+	      !memcmp(record.data, out.data, record.size));
+	CHECK(entelea_journal_append(&journal, 0, &record, 2, &uncertain) ==
 	      ENTELEA_E_CONFLICT);
-	CHECK(entelea_journal_append(&j, 1, &r, 2, &uncertain) ==
+	CHECK(entelea_journal_append(&journal, 1, &record, 2, &uncertain) ==
 	      ENTELEA_E_NOMEM);
-	CHECK(!uncertain && m.commits == 1);
+	CHECK(!uncertain && medium.commits == 1);
 
 	/* 同样的缺失不能伪装成空账本。 */
-	m.fault = READ_IO;
-	CHECK(entelea_journal_read(&j, 0, &out) == ENTELEA_E_IO);
-	m.fault = NORMAL;
-	j.sha256 = pending;
-	CHECK(entelea_journal_read(&j, 0, &out) == ENTELEA_E_IO);
-	j.sha256 = test_sha256;
-	m.fault = HEAD_IO;
-	CHECK(entelea_journal_read(&j, 0, &out) == ENTELEA_E_IO);
-	CHECK(entelea_journal_append(&j, 1, &r, 2, &uncertain) ==
+	medium.fault = READ_IO;
+	CHECK(entelea_journal_read(&journal, 0, &out) == ENTELEA_E_IO);
+	medium.fault = NORMAL;
+	journal.sha256 = pending;
+	CHECK(entelea_journal_read(&journal, 0, &out) == ENTELEA_E_IO);
+	journal.sha256 = test_sha256;
+	medium.fault = HEAD_IO;
+	CHECK(entelea_journal_read(&journal, 0, &out) == ENTELEA_E_IO);
+	CHECK(entelea_journal_append(&journal, 1, &record, 2, &uncertain) ==
 	      ENTELEA_E_IO);
-	CHECK(!uncertain && m.commits == 1);
-	CHECK(entelea_journal_count(&j, &count) == ENTELEA_E_IO && count == 19);
-	m.fault = NORMAL;
+	CHECK(!uncertain && medium.commits == 1);
+	CHECK(entelea_journal_count(&journal, &count) == ENTELEA_E_IO &&
+	      count == 19);
+	medium.fault = NORMAL;
 
 	/*
 	 * 容量仅一条。计数 2 本身越界，计数 0 虽合法却与另一份不一致。
 	 * 分别期望记录损坏和副本冲突，不能一律退回较短的前缀。
 	 */
-	m.heads[1] = 2;
-	CHECK(entelea_journal_count(&j, &count) == ENTELEA_E_CORRUPT);
-	m.heads[1] = 0;
-	CHECK(entelea_journal_count(&j, &count) == ENTELEA_E_CONFLICT);
-	m.heads[1] = 1;
-	m.copies[0][0].length = 1;
-	CHECK(entelea_journal_read(&j, 0, &out) == ENTELEA_E_CORRUPT);
+	medium.heads[1] = 2;
+	CHECK(entelea_journal_count(&journal, &count) == ENTELEA_E_CORRUPT);
+	medium.heads[1] = 0;
+	CHECK(entelea_journal_count(&journal, &count) == ENTELEA_E_CONFLICT);
+	medium.heads[1] = 1;
+	medium.copies[0][0].length = 1;
+	CHECK(entelea_journal_read(&journal, 0, &out) == ENTELEA_E_CORRUPT);
 	CHECK(out.size == 3 && out.data[2] == 3);
-	j.commit = NULL;
-	CHECK(entelea_journal_count(&j, &count) == ENTELEA_E_UNAVAILABLE);
+	journal.commit = NULL;
+	CHECK(entelea_journal_count(&journal, &count) == ENTELEA_E_UNAVAILABLE);
 	return true;
 }
 

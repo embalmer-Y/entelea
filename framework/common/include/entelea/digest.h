@@ -37,16 +37,16 @@ entelea_digest_validate(const struct entelea_digest_ref *ref);
 
 /**
  * entelea_digest_equal() - 比较两份格式合法的公开内容摘要
- * @a: 第一份只读引用，含声明和实际范围。
- * @b: 同一语义对象的另一份引用。两份输入只借用到返回。
+ * @left: 第一份只读引用，含声明和实际范围。
+ * @right: 同一语义对象的另一份引用。两份输入只借用到返回。
  * @out: 调用方独占的独立输出，失败时保留原值。
  *
  * Return: 任一参数或摘要非法返回 ENTELEA_E_INVALID。
  * 成功比较返回 ENTELEA_OK，内容不同时写 false，由领域裁决后果。
  * 不用于比较密钥或认证令牌。
  */
-entelea_result_t entelea_digest_equal(const struct entelea_digest_ref *a,
-				      const struct entelea_digest_ref *b,
+entelea_result_t entelea_digest_equal(const struct entelea_digest_ref *left,
+				      const struct entelea_digest_ref *right,
 				      bool *out);
 
 #endif /* ENTELEA_DIGEST_H */

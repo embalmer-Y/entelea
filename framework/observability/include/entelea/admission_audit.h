@@ -33,8 +33,12 @@ struct entelea_admission_audit {
  * @event: 已核实事实，调用期间只读借用。
  * @out: 独立可写的固定大小数组，失败保持不变。
  *
- * Return: 成功为 ENTELEA_OK，参数或标识非法为 ENTELEA_E_INVALID。
- * 只编码不提交，不更新回执或占用普通诊断队列。
+ * 格式号后依次写入八个大端整数和完整调用摘要。调用者负责核实
+ * 时基与摘要来源，并将编码结果和受理记录放入同一事务。编码过程
+ * 不保存输入地址，不更新回执或占用普通诊断队列。
+ *
+ * Return: 成功为 ENTELEA_OK。空参数、缺少非零标识、时钟域或
+ * 代次均返回 ENTELEA_E_INVALID。
  */
 entelea_result_t
 entelea_admission_audit_encode(const struct entelea_admission_audit *event,

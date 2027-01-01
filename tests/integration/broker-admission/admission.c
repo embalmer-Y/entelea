@@ -6,20 +6,22 @@
 #include <process.h>
 #include <windows.h>
 
-static bool prepare(struct fixture *f)
+static bool prepare(struct fixture *fixture)
 {
-	return prepare_capacity(f, 2, 4, grant.limit);
+	return prepare_capacity(fixture, 2, 4, grant.limit);
 }
 
-static bool accepted(const struct entelea_action_receipt *r, uint64_t id)
+static bool accepted(const struct entelea_action_receipt *receipt,
+		     uint64_t request_id)
 {
-	return r->request_id == id && r->source_id == 7 &&
-	       r->state == ENTELEA_RECEIPT_STATE_ACCEPTED &&
-	       r->result == ENTELEA_PENDING &&
-	       r->effect == ENTELEA_RECEIPT_EFFECT_NONE;
+	return receipt->request_id == request_id && receipt->source_id == 7 &&
+	       receipt->state == ENTELEA_RECEIPT_STATE_ACCEPTED &&
+	       receipt->result == ENTELEA_PENDING &&
+	       receipt->effect == ENTELEA_RECEIPT_EFFECT_NONE;
 }
 
-static bool admit(struct fixture *f, entelea_result_t expected, bool replay)
+static bool admit(struct fixture *fixture,
+		  entelea_result_t expected, bool replay)
 {
 	struct entelea_admission out;
 	uint8_t saved[sizeof(out)];
@@ -27,186 +29,195 @@ static bool admit(struct fixture *f, entelea_result_t expected, bool replay)
 
 	memset(&out, 0xa5, sizeof(out));
 	memcpy(saved, &out, sizeof(out));
-	result = entelea_broker_admit(&f->broker, &f->context, &f->call, &out);
+	result = entelea_broker_admit(&fixture->broker, &fixture->context,
+				      &fixture->call, &out);
 	CHECK(result == expected);
 	if (result != ENTELEA_OK)
 		CHECK(!memcmp(saved, &out, sizeof(saved)));
 	else
-		CHECK(accepted(&out.receipt, f->call.request.request_id) &&
+		CHECK(accepted(&out.receipt,
+			       fixture->call.request.request_id) &&
 		      out.replay == replay);
 	return true;
 }
 
-static bool query(struct fixture *f, uint64_t id, entelea_result_t expected)
+static bool query(struct fixture *fixture,
+		  uint64_t request_id, entelea_result_t expected)
 {
 	struct entelea_action_receipt out;
 	uint8_t saved[sizeof(out)];
 
 	memset(&out, 0xa5, sizeof(out));
 	memcpy(saved, &out, sizeof(out));
-	CHECK(entelea_broker_query(&f->broker, &f->context, id, &out) ==
+	CHECK(entelea_broker_query(&fixture->broker, &fixture->context,
+				   request_id, &out) ==
 	      expected);
 	if (expected == ENTELEA_OK)
-		CHECK(accepted(&out, id));
+		CHECK(accepted(&out, request_id));
 	else
 		CHECK(!memcmp(saved, &out, sizeof(saved)));
 	return true;
 }
 
 /* 两笔申请各自有独立批准的规范摘要。原样重投不重复计量。 */
-static void second(struct fixture *f)
+static void second(struct fixture *fixture)
 {
-	f->call.request.request_id = 42;
-	f->call.idempotency_key = 89;
-	memcpy(f->approval.call_digest, approved_second, 32);
+	fixture->call.request.request_id = 42;
+	fixture->call.idempotency_key = 89;
+	memcpy(fixture->approval.call_digest, approved_second, 32);
 }
 
 static bool check_replay(void)
 {
-	struct fixture f;
+	struct fixture fixture;
 	struct entelea_action_envelope original;
 	struct entelea_host_diagnostic_record record = { 0 };
 	struct entelea_host_diagnostics diag = { 0 };
 	struct entelea_host_event event = { .kind = ENTELEA_HOST_QUEUED };
 	size_t i;
 
-	CHECK(prepare(&f));
+	CHECK(prepare(&fixture));
 	CHECK(entelea_host_diagnostics_bind(&diag, &record) == ENTELEA_OK);
 	for (i = 0; i <= ENTELEA_HOST_EVENT_CAPACITY; i++)
 		entelea_host_diagnostics_note(&diag, event);
 	CHECK(record.count == 8 && record.dropped == 1);
-	CHECK(admit(&f, ENTELEA_OK, false));
-	original = f.call;
-	memset(&f.call, 0, sizeof(f.call));
-	CHECK(query(&f, 41, ENTELEA_OK));
-	f.call = original;
-	CHECK(admit(&f, ENTELEA_OK, true));
-	CHECK(f.medium.heads[0] == 1 && f.medium.heads[1] == 1);
+	CHECK(admit(&fixture, ENTELEA_OK, false));
+	original = fixture.call;
+	memset(&fixture.call, 0, sizeof(fixture.call));
+	CHECK(query(&fixture, 41, ENTELEA_OK));
+	fixture.call = original;
+	CHECK(admit(&fixture, ENTELEA_OK, true));
+	CHECK(fixture.medium.heads[0] == 1 && fixture.medium.heads[1] == 1);
 	CHECK(record.count == 8 && record.dropped == 1);
 	CHECK(entelea_host_diagnostics_unbind(&diag) == ENTELEA_OK);
 
 	/* 请求已到期且目标离线。授权查询和原样重投不产生新执行权。 */
-	f.current.now = boundary;
-	f.runtime.ready = false;
-	CHECK(query(&f, 41, ENTELEA_OK));
-	CHECK(admit(&f, ENTELEA_OK, true));
-	f.current.now = before;
-	f.runtime.ready = true;
-	f.context.source_id++;
-	CHECK(admit(&f, ENTELEA_E_CONFLICT, false));
-	f.context.source_id--;
-	f.call.arguments[7]++;
-	CHECK(admit(&f, ENTELEA_E_CONFLICT, false));
-	f.call = original;
-	f.call.target.generation++;
-	CHECK(admit(&f, ENTELEA_E_CONFLICT, false));
-	f.call = original;
-	f.call.budget.memory_bytes++;
-	CHECK(admit(&f, ENTELEA_E_CONFLICT, false));
-	f.call = original;
-	f.call.idempotency_key++;
-	CHECK(admit(&f, ENTELEA_E_CONFLICT, false));
-	f.call = original;
-	f.call.request.request_id++;
-	CHECK(admit(&f, ENTELEA_E_CONFLICT, false));
-	second(&f);
-	CHECK(admit(&f, ENTELEA_E_BUSY, false));
-	CHECK(f.medium.commits == 1 && f.medium.stages == 4);
-	CHECK(f.broker.held_slots == 1 && f.broker.held.cpu_us == 100);
-	CHECK(f.broker.held.memory_bytes == 4096 && f.broker.count == 1);
+	fixture.current.now = boundary;
+	fixture.runtime.ready = false;
+	CHECK(query(&fixture, 41, ENTELEA_OK));
+	CHECK(admit(&fixture, ENTELEA_OK, true));
+	fixture.current.now = before;
+	fixture.runtime.ready = true;
+	fixture.context.source_id++;
+	CHECK(admit(&fixture, ENTELEA_E_CONFLICT, false));
+	fixture.context.source_id--;
+	fixture.call.arguments[7]++;
+	CHECK(admit(&fixture, ENTELEA_E_CONFLICT, false));
+	fixture.call = original;
+	fixture.call.target.generation++;
+	CHECK(admit(&fixture, ENTELEA_E_CONFLICT, false));
+	fixture.call = original;
+	fixture.call.budget.memory_bytes++;
+	CHECK(admit(&fixture, ENTELEA_E_CONFLICT, false));
+	fixture.call = original;
+	fixture.call.idempotency_key++;
+	CHECK(admit(&fixture, ENTELEA_E_CONFLICT, false));
+	fixture.call = original;
+	fixture.call.request.request_id++;
+	CHECK(admit(&fixture, ENTELEA_E_CONFLICT, false));
+	second(&fixture);
+	CHECK(admit(&fixture, ENTELEA_E_BUSY, false));
+	CHECK(fixture.medium.commits == 1 && fixture.medium.stages == 4);
+	CHECK(fixture.broker.held_slots == 1 &&
+	      fixture.broker.held.cpu_us == 100);
+	CHECK(fixture.broker.held.memory_bytes == 4096 &&
+	      fixture.broker.count == 1);
 
 	/* 主体已无查询权时，不区分记录不存在和对方无权。 */
-	f.policy.can_query = false;
-	f.call = original;
-	CHECK(admit(&f, ENTELEA_E_PERM, false));
-	CHECK(query(&f, 41, ENTELEA_E_PERM) && query(&f, 42, ENTELEA_E_PERM));
-	f.policy.can_query = true;
-	f.identity.revoked = true;
-	CHECK(query(&f, 41, ENTELEA_E_STALE));
-	f.identity.revoked = false;
+	fixture.policy.can_query = false;
+	fixture.call = original;
+	CHECK(admit(&fixture, ENTELEA_E_PERM, false));
+	CHECK(query(&fixture, 41, ENTELEA_E_PERM) &&
+	      query(&fixture, 42, ENTELEA_E_PERM));
+	fixture.policy.can_query = true;
+	fixture.identity.revoked = true;
+	CHECK(query(&fixture, 41, ENTELEA_E_STALE));
+	fixture.identity.revoked = false;
 	/* 同一主体换了安全版本也不能接管旧调用。 */
-	f.channel.authenticated.security_revision++;
-	f.identity.principal = f.channel.authenticated;
-	f.policy.principal = f.identity.principal;
-	CHECK(query(&f, 41, ENTELEA_E_PERM));
-	CHECK(admit(&f, ENTELEA_E_CONFLICT, false));
-	f.channel.authenticated.subject_id++;
-	f.identity.principal = f.channel.authenticated;
-	f.policy.principal = f.identity.principal;
-	CHECK(query(&f, 41, ENTELEA_E_PERM));
-	f.call = original;
-	f.call.requester++;
-	CHECK(admit(&f, ENTELEA_E_PERM, false));
-	CHECK(f.medium.commits == 1);
+	fixture.channel.authenticated.security_revision++;
+	fixture.identity.principal = fixture.channel.authenticated;
+	fixture.policy.principal = fixture.identity.principal;
+	CHECK(query(&fixture, 41, ENTELEA_E_PERM));
+	CHECK(admit(&fixture, ENTELEA_E_CONFLICT, false));
+	fixture.channel.authenticated.subject_id++;
+	fixture.identity.principal = fixture.channel.authenticated;
+	fixture.policy.principal = fixture.identity.principal;
+	CHECK(query(&fixture, 41, ENTELEA_E_PERM));
+	fixture.call = original;
+	fixture.call.requester++;
+	CHECK(admit(&fixture, ENTELEA_E_PERM, false));
+	CHECK(fixture.medium.commits == 1);
 	return true;
 }
 
-static bool refused(struct fixture *f, entelea_result_t expected)
+static bool refused(struct fixture *fixture, entelea_result_t expected)
 {
-	CHECK(admit(f, expected, false));
-	CHECK(!f->broker.count && !f->broker.held_slots && !f->medium.stages);
-	CHECK(!f->broker.held.cpu_us && !f->broker.held.memory_bytes);
+	CHECK(admit(fixture, expected, false));
+	CHECK(!fixture->broker.count && !fixture->broker.held_slots &&
+	      !fixture->medium.stages);
+	CHECK(!fixture->broker.held.cpu_us &&
+	      !fixture->broker.held.memory_bytes);
 	return true;
 }
 
 static bool check_gates(void)
 {
-	struct fixture f;
+	struct fixture fixture;
 
-	CHECK(prepare(&f));
-	f.current.now = boundary;
-	CHECK(refused(&f, ENTELEA_E_TIMEOUT));
-	f.current.now = before;
-	f.identity.revoked = true;
-	CHECK(refused(&f, ENTELEA_E_STALE));
-	f.identity.revoked = false;
-	f.qualification.expires = before;
-	CHECK(refused(&f, ENTELEA_E_STALE));
-	f.qualification.expires.ticks = 25;
-	f.runtime.ready = false;
-	CHECK(refused(&f, ENTELEA_E_UNAVAILABLE));
-	f.runtime.ready = true;
-	f.call.profile_epoch++;
-	CHECK(refused(&f, ENTELEA_E_STALE));
-	f.call.profile_epoch--;
-	f.call.requester++;
-	CHECK(refused(&f, ENTELEA_E_PERM));
-	f.call.requester--;
-	f.call.scope_digest[31] ^= 1;
-	CHECK(refused(&f, ENTELEA_E_INVALID_SIG));
-	f.call.scope_digest[31] ^= 1;
-	f.call.resources[1].resource = 0;
-	CHECK(refused(&f, ENTELEA_E_INVALID));
+	CHECK(prepare(&fixture));
+	fixture.current.now = boundary;
+	CHECK(refused(&fixture, ENTELEA_E_TIMEOUT));
+	fixture.current.now = before;
+	fixture.identity.revoked = true;
+	CHECK(refused(&fixture, ENTELEA_E_STALE));
+	fixture.identity.revoked = false;
+	fixture.qualification.expires = before;
+	CHECK(refused(&fixture, ENTELEA_E_STALE));
+	fixture.qualification.expires.ticks = 25;
+	fixture.runtime.ready = false;
+	CHECK(refused(&fixture, ENTELEA_E_UNAVAILABLE));
+	fixture.runtime.ready = true;
+	fixture.call.profile_epoch++;
+	CHECK(refused(&fixture, ENTELEA_E_STALE));
+	fixture.call.profile_epoch--;
+	fixture.call.requester++;
+	CHECK(refused(&fixture, ENTELEA_E_PERM));
+	fixture.call.requester--;
+	fixture.call.scope_digest[31] ^= 1;
+	CHECK(refused(&fixture, ENTELEA_E_INVALID_SIG));
+	fixture.call.scope_digest[31] ^= 1;
+	fixture.call.resources[1].resource = 0;
+	CHECK(refused(&fixture, ENTELEA_E_INVALID));
 
-	CHECK(prepare(&f));
-	f.policy.manifest.resources[0].access = ENTELEA_ACCESS_USE;
-	CHECK(refused(&f, ENTELEA_E_PERM));
-	f.policy.manifest = grant;
-	f.policy.policy.resources[1].revision++;
-	CHECK(refused(&f, ENTELEA_E_PERM));
-	f.policy.policy = grant;
-	f.policy.scope.limit.memory_bytes--;
-	CHECK(refused(&f, ENTELEA_E_PERM));
-	f.policy.scope = grant;
-	f.policy.budget_id++;
-	CHECK(refused(&f, ENTELEA_E_PERM));
-	f.policy.budget_id--;
-	f.approval.active = false;
-	CHECK(refused(&f, ENTELEA_E_PERM));
-	f.approval.active = true;
-	f.approval.permit++;
-	CHECK(refused(&f, ENTELEA_E_PERM));
-	f.approval.permit--;
-	f.approval.expires = before;
-	CHECK(refused(&f, ENTELEA_E_STALE));
-	f.approval.expires.ticks = 23;
-	f.call.parent_goal++;
-	CHECK(refused(&f, ENTELEA_E_PERM));
-	f.call.parent_goal--;
-	f.context.adapter_available = false;
-	CHECK(refused(&f, ENTELEA_E_UNSUPPORTED));
-	f.context.adapter_available = true;
-	CHECK(admit(&f, ENTELEA_OK, false));
+	CHECK(prepare(&fixture));
+	fixture.policy.manifest.resources[0].access = ENTELEA_ACCESS_USE;
+	CHECK(refused(&fixture, ENTELEA_E_PERM));
+	fixture.policy.manifest = grant;
+	fixture.policy.policy.resources[1].revision++;
+	CHECK(refused(&fixture, ENTELEA_E_PERM));
+	fixture.policy.policy = grant;
+	fixture.policy.scope.limit.memory_bytes--;
+	CHECK(refused(&fixture, ENTELEA_E_PERM));
+	fixture.policy.scope = grant;
+	fixture.policy.budget_id++;
+	CHECK(refused(&fixture, ENTELEA_E_PERM));
+	fixture.policy.budget_id--;
+	fixture.approval.active = false;
+	CHECK(refused(&fixture, ENTELEA_E_PERM));
+	fixture.approval.active = true;
+	fixture.approval.permit++;
+	CHECK(refused(&fixture, ENTELEA_E_PERM));
+	fixture.approval.permit--;
+	fixture.approval.expires = before;
+	CHECK(refused(&fixture, ENTELEA_E_STALE));
+	fixture.approval.expires.ticks = 23;
+	fixture.call.parent_goal++;
+	CHECK(refused(&fixture, ENTELEA_E_PERM));
+	fixture.call.parent_goal--;
+	fixture.context.adapter_available = false;
+	CHECK(refused(&fixture, ENTELEA_E_UNSUPPORTED));
+	fixture.context.adapter_available = true;
+	CHECK(admit(&fixture, ENTELEA_OK, false));
 	return true;
 }
 
@@ -223,65 +234,69 @@ static bool check_limits(void)
 		{ 2, 2, { 199, UINT64_MAX }, ENTELEA_E_BUSY },
 		{ 2, 2, { UINT64_MAX, 8191 }, ENTELEA_E_BUSY },
 	};
-	struct fixture f;
+	struct fixture fixture;
 	size_t i;
 
 	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-		CHECK(prepare_capacity(&f, cases[i].slots, cases[i].records,
+		CHECK(prepare_capacity(&fixture, cases[i].slots,
+				       cases[i].records,
 				       cases[i].capacity));
-		CHECK(admit(&f, ENTELEA_OK, false));
-		CHECK(admit(&f, ENTELEA_OK, true));
-		second(&f);
-		CHECK(admit(&f, cases[i].error, false));
-		CHECK(f.medium.commits == 1 && f.broker.count == 1);
-		CHECK(query(&f, 41, ENTELEA_OK));
+		CHECK(admit(&fixture, ENTELEA_OK, false));
+		CHECK(admit(&fixture, ENTELEA_OK, true));
+		second(&fixture);
+		CHECK(admit(&fixture, cases[i].error, false));
+		CHECK(fixture.medium.commits == 1 && fixture.broker.count == 1);
+		CHECK(query(&fixture, 41, ENTELEA_OK));
 	}
 	return true;
 }
 
 static bool check_arguments(void)
 {
-	struct fixture f;
+	struct fixture fixture;
 	struct entelea_broker empty = { 0 };
 	struct entelea_action_receipt receipt;
 	struct entelea_broker_storage other;
 
-	CHECK(prepare(&f));
-	CHECK(entelea_broker_query(&empty, &f.context, 41, &receipt) ==
+	CHECK(prepare(&fixture));
+	CHECK(entelea_broker_query(&empty, &fixture.context, 41, &receipt) ==
 	      ENTELEA_E_STATE);
-	CHECK(entelea_broker_admit(&f.broker, &f.context, &f.call, NULL) ==
+	CHECK(entelea_broker_admit(&fixture.broker, &fixture.context,
+				   &fixture.call, NULL) ==
 	      ENTELEA_E_INVALID);
 	CHECK(entelea_broker_recover(&empty, NULL) == ENTELEA_E_INVALID);
-	CHECK(query(&f, 0, ENTELEA_E_INVALID));
-	other = f.storage;
-	CHECK(entelea_broker_recover(&f.broker, &other) == ENTELEA_E_CONFLICT);
-	atomic_store(&f.broker.busy, true);
-	CHECK(query(&f, 41, ENTELEA_E_BUSY));
-	CHECK(entelea_broker_recover(&f.broker, &f.storage) == ENTELEA_E_BUSY);
-	CHECK(admit(&f, ENTELEA_E_BUSY, false));
-	atomic_store(&f.broker.busy, false);
-	f.context.source_id = 0;
-	CHECK(refused(&f, ENTELEA_E_INVALID));
-	f.context.source_id = 8;
-	CHECK(refused(&f, ENTELEA_E_PERM));
-	f.context.source_id = 7;
-	f.call.idempotency_key = 0;
-	CHECK(refused(&f, ENTELEA_E_INVALID));
-	f.call.idempotency_key = 88;
-	f.approval.timebase.valid = false;
-	CHECK(refused(&f, ENTELEA_E_STALE));
-	f.approval.timebase = mapping;
-	f.call.profile++;
-	CHECK(refused(&f, ENTELEA_E_PERM));
-	f.call.profile--;
-	f.call.approval = 0;
-	CHECK(refused(&f, ENTELEA_E_PERM));
-	f.call.approval = 91;
-	f.call.permit = 0;
-	CHECK(refused(&f, ENTELEA_E_PERM));
-	f.call.permit = 92;
-	f.context.approval = NULL;
-	CHECK(refused(&f, ENTELEA_E_PERM));
+	CHECK(query(&fixture, 0, ENTELEA_E_INVALID));
+	other = fixture.storage;
+	CHECK(entelea_broker_recover(&fixture.broker,
+				     &other) == ENTELEA_E_CONFLICT);
+	atomic_store(&fixture.broker.busy, true);
+	CHECK(query(&fixture, 41, ENTELEA_E_BUSY));
+	CHECK(entelea_broker_recover(&fixture.broker,
+				     &fixture.storage) == ENTELEA_E_BUSY);
+	CHECK(admit(&fixture, ENTELEA_E_BUSY, false));
+	atomic_store(&fixture.broker.busy, false);
+	fixture.context.source_id = 0;
+	CHECK(refused(&fixture, ENTELEA_E_INVALID));
+	fixture.context.source_id = 8;
+	CHECK(refused(&fixture, ENTELEA_E_PERM));
+	fixture.context.source_id = 7;
+	fixture.call.idempotency_key = 0;
+	CHECK(refused(&fixture, ENTELEA_E_INVALID));
+	fixture.call.idempotency_key = 88;
+	fixture.approval.timebase.valid = false;
+	CHECK(refused(&fixture, ENTELEA_E_STALE));
+	fixture.approval.timebase = mapping;
+	fixture.call.profile++;
+	CHECK(refused(&fixture, ENTELEA_E_PERM));
+	fixture.call.profile--;
+	fixture.call.approval = 0;
+	CHECK(refused(&fixture, ENTELEA_E_PERM));
+	fixture.call.approval = 91;
+	fixture.call.permit = 0;
+	CHECK(refused(&fixture, ENTELEA_E_PERM));
+	fixture.call.permit = 92;
+	fixture.context.approval = NULL;
+	CHECK(refused(&fixture, ENTELEA_E_PERM));
 	return true;
 }
 
@@ -292,7 +307,7 @@ static bool check_faults(void)
 		LOST_BEFORE_COMMIT, LOST_AFTER_COMMIT, SPLIT_COMMIT,
 		NO_ADVANCE, VERIFY_IO,
 	};
-	struct fixture f;
+	struct fixture fixture;
 	size_t i;
 
 	for (i = 0; i < sizeof(faults) / sizeof(faults[0]); i++) {
@@ -303,39 +318,46 @@ static bool check_faults(void)
 				 fault == VERIFY_IO;
 		entelea_result_t result = ENTELEA_E_IO;
 
-		CHECK(prepare(&f));
-		f.medium.fault = fault;
+		CHECK(prepare(&fixture));
+		fixture.medium.fault = fault;
 		if (fault == AUDIT_FULL)
 			result = ENTELEA_E_NOMEM;
 		if (fault == BAD_READBACK)
 			result = ENTELEA_E_CORRUPT;
-		CHECK(admit(&f, result, false));
-		CHECK(f.broker.storage_failures == 1);
-		CHECK(!f.broker.count && query(&f, 41, ENTELEA_E_PERM));
+		CHECK(admit(&fixture, result, false));
+		CHECK(fixture.broker.storage_failures == 1);
+		CHECK(!fixture.broker.count &&
+		      query(&fixture, 41, ENTELEA_E_PERM));
 		if (fault >= LOST_BEFORE_COMMIT) {
-			CHECK(f.broker.held_slots == 1 && f.broker.blocked);
-			CHECK(f.broker.held.cpu_us == 100);
-			CHECK(f.broker.held.memory_bytes == 4096);
-			CHECK(admit(&f, ENTELEA_E_STATE, false));
+			CHECK(fixture.broker.held_slots == 1 &&
+			      fixture.broker.blocked);
+			CHECK(fixture.broker.held.cpu_us == 100);
+			CHECK(fixture.broker.held.memory_bytes == 4096);
+			CHECK(admit(&fixture, ENTELEA_E_STATE, false));
 		} else {
-			CHECK(!f.broker.held_slots && !f.medium.commits);
-			CHECK(!f.medium.heads[0] && !f.medium.heads[1]);
+			CHECK(!fixture.broker.held_slots &&
+			      !fixture.medium.commits);
+			CHECK(!fixture.medium.heads[0] &&
+			      !fixture.medium.heads[1]);
 		}
 		printf("fault=%u status=%d heads=%zu,%zu held=%zu\n",
-		       (unsigned int)fault, (int)result, f.medium.heads[0],
-		       f.medium.heads[1], f.broker.held_slots);
+		       (unsigned int)fault, (int)result,
+		       fixture.medium.heads[0],
+		       fixture.medium.heads[1], fixture.broker.held_slots);
 
 		/* 保留介质。旧服务退出后重建，不主动再提交原请求。 */
-		f.medium.fault = NORMAL;
+		fixture.medium.fault = NORMAL;
 		if (fault == SPLIT_COMMIT) {
-			CHECK(entelea_broker_recover(&next, &f.storage) ==
+			CHECK(entelea_broker_recover(&next, &fixture.storage) ==
 			      ENTELEA_E_CONFLICT);
 			CHECK(next.blocked && !next.count);
-			CHECK(entelea_broker_admit(&next, &f.context, &f.call,
+			CHECK(entelea_broker_admit(&next, &fixture.context,
+						   &fixture.call,
 						   &out) == ENTELEA_E_STATE);
 			continue;
 		}
-		CHECK(entelea_broker_recover(&next, &f.storage) == ENTELEA_OK);
+		CHECK(entelea_broker_recover(&next,
+					     &fixture.storage) == ENTELEA_OK);
 		if (published) {
 			CHECK(next.count == 1 && next.held_slots == 1);
 			CHECK(next.held.memory_bytes == 4096);
@@ -343,21 +365,23 @@ static bool check_faults(void)
 			CHECK(!next.count && !next.held_slots);
 		}
 		/* 模拟调用者显式重投。提交前故障可重新受理，已提交只查原项。 */
-		CHECK(entelea_broker_admit(&next, &f.context, &f.call, &out) ==
+		CHECK(entelea_broker_admit(&next, &fixture.context,
+					   &fixture.call, &out) ==
 		      ENTELEA_OK);
 		CHECK(out.replay == published);
 		CHECK(accepted(&out.receipt, 41) && next.count == 1);
-		CHECK(f.medium.heads[0] == 1 && f.medium.heads[1] == 1);
+		CHECK(fixture.medium.heads[0] == 1 &&
+		      fixture.medium.heads[1] == 1);
 	}
 	return true;
 }
 
 /* 在测试介质中构造内容可读但相互矛盾的记录，区别于简单位损坏。 */
-static bool seal(struct test_slot *s)
+static bool seal(struct test_slot *slot)
 {
-	size_t size = s->length - 32;
+	size_t size = slot->length - 32;
 
-	return test_sha256(s->data, size, s->data + size) == ENTELEA_OK;
+	return test_sha256(slot->data, size, slot->data + size) == ENTELEA_OK;
 }
 
 /* 按记录格式独立选取字节。重算两份摘要，确保真正走到领域校验。 */
@@ -379,99 +403,108 @@ static bool check_layout(void)
 		{ 139, 1, ENTELEA_E_CORRUPT }, /* 内存预留不符 */
 		{ 140, 0xa2, ENTELEA_E_CORRUPT }, /* 旧片段 */
 	};
-	struct fixture f;
+	struct fixture fixture;
 	struct test_slot original, *slot;
 	size_t i;
 
-	CHECK(prepare(&f) && admit(&f, ENTELEA_OK, false));
-	slot = &f.medium.copies[0][0];
+	CHECK(prepare(&fixture) && admit(&fixture, ENTELEA_OK, false));
+	slot = &fixture.medium.copies[0][0];
 	original = *slot;
 	CHECK(original.length == 140 + 220 + 97 + 32);
-	f.broker.storage_failures = UINT64_MAX - 1;
+	fixture.broker.storage_failures = UINT64_MAX - 1;
 	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		*slot = original;
 		slot->data[cases[i].offset] = cases[i].value;
 		CHECK(seal(slot));
-		f.medium.copies[1][0] = *slot;
-		CHECK(entelea_broker_recover(&f.broker, &f.storage) ==
+		fixture.medium.copies[1][0] = *slot;
+		CHECK(entelea_broker_recover(&fixture.broker,
+					     &fixture.storage) ==
 		      cases[i].error);
-		CHECK(f.broker.storage_failures == UINT64_MAX);
-		CHECK(f.broker.blocked && f.broker.held_slots == 1);
-		CHECK(!f.broker.count && query(&f, 41, ENTELEA_E_PERM));
-		CHECK(admit(&f, ENTELEA_E_STATE, false));
+		CHECK(fixture.broker.storage_failures == UINT64_MAX);
+		CHECK(fixture.broker.blocked && fixture.broker.held_slots == 1);
+		CHECK(!fixture.broker.count &&
+		      query(&fixture, 41, ENTELEA_E_PERM));
+		CHECK(admit(&fixture, ENTELEA_E_STATE, false));
 	}
 	*slot = original;
-	f.medium.copies[1][0] = original;
-	CHECK(entelea_broker_recover(&f.broker, &f.storage) == ENTELEA_OK);
-	CHECK(admit(&f, ENTELEA_OK, true) && f.medium.commits == 1);
+	fixture.medium.copies[1][0] = original;
+	CHECK(entelea_broker_recover(&fixture.broker,
+				     &fixture.storage) == ENTELEA_OK);
+	CHECK(admit(&fixture, ENTELEA_OK, true) && fixture.medium.commits == 1);
 	return true;
 }
 
 static bool check_recovery(void)
 {
-	struct fixture f;
-	struct test_slot *s;
+	struct fixture fixture;
+	struct test_slot *slot;
 	struct test_slot original;
 	struct entelea_broker next = { 0 };
 	struct entelea_action_receipt receipt;
 
-	CHECK(prepare_capacity(&f, 2, 4,
+	CHECK(prepare_capacity(&fixture, 2, 4,
 			       (struct entelea_call_budget){ 200, 8192 }));
-	CHECK(admit(&f, ENTELEA_OK, false));
-	second(&f);
-	CHECK(admit(&f, ENTELEA_OK, false));
-	CHECK(entelea_broker_recover(&next, &f.storage) == ENTELEA_OK);
+	CHECK(admit(&fixture, ENTELEA_OK, false));
+	second(&fixture);
+	CHECK(admit(&fixture, ENTELEA_OK, false));
+	CHECK(entelea_broker_recover(&next, &fixture.storage) == ENTELEA_OK);
 	CHECK(next.count == 2 && next.held_slots == 2);
 	CHECK(next.held.cpu_us == 200 && next.held.memory_bytes == 8192);
-	CHECK(entelea_broker_query(&next, &f.context, 42, &receipt) ==
+	CHECK(entelea_broker_query(&next, &fixture.context, 42, &receipt) ==
 	      ENTELEA_OK && accepted(&receipt, 42));
 
-	s = &f.medium.copies[1][1];
-	original = *s;
-	s->data[10] ^= 1;
-	CHECK(entelea_broker_recover(&next, &f.storage) == ENTELEA_E_CORRUPT);
+	slot = &fixture.medium.copies[1][1];
+	original = *slot;
+	slot->data[10] ^= 1;
+	CHECK(entelea_broker_recover(&next,
+				     &fixture.storage) == ENTELEA_E_CORRUPT);
 	CHECK(next.blocked && next.count == 1 && next.held_slots == 2);
-	CHECK(entelea_broker_query(&next, &f.context, 41, &receipt) ==
+	CHECK(entelea_broker_query(&next, &fixture.context, 41, &receipt) ==
 	      ENTELEA_OK && accepted(&receipt, 41));
-	CHECK(entelea_broker_query(&next, &f.context, 42, &receipt) ==
+	CHECK(entelea_broker_query(&next, &fixture.context, 42, &receipt) ==
 	      ENTELEA_E_PERM && accepted(&receipt, 41));
-	CHECK(seal(s));
-	CHECK(entelea_broker_recover(&next, &f.storage) == ENTELEA_E_CONFLICT);
+	CHECK(seal(slot));
+	CHECK(entelea_broker_recover(&next,
+				     &fixture.storage) == ENTELEA_E_CONFLICT);
 
 	/* 两副本校验值都正确，也不允许审计与账本分离。 */
-	*s = original;
-	s->data[s->length - 33] ^= 1;
-	CHECK(seal(s));
-	f.medium.copies[0][1] = *s;
-	CHECK(entelea_broker_recover(&next, &f.storage) == ENTELEA_E_CORRUPT);
-	*s = original;
-	f.medium.copies[0][1] = original;
-	CHECK(entelea_broker_recover(&next, &f.storage) == ENTELEA_OK);
+	*slot = original;
+	slot->data[slot->length - 33] ^= 1;
+	CHECK(seal(slot));
+	fixture.medium.copies[0][1] = *slot;
+	CHECK(entelea_broker_recover(&next,
+				     &fixture.storage) == ENTELEA_E_CORRUPT);
+	*slot = original;
+	fixture.medium.copies[0][1] = original;
+	CHECK(entelea_broker_recover(&next, &fixture.storage) == ENTELEA_OK);
 	CHECK(next.count == 2 && !next.blocked);
 
 	/* 重复第一笔，单独修正账本和审计的序号。每条合法，合并后冲突。 */
-	*s = f.medium.copies[0][0];
-	s->data[11] = 2;
-	s->data[140 + 220 + 8] = 2;
-	CHECK(seal(s));
-	f.medium.copies[0][1] = *s;
-	CHECK(entelea_broker_recover(&next, &f.storage) == ENTELEA_E_CONFLICT);
+	*slot = fixture.medium.copies[0][0];
+	slot->data[11] = 2;
+	slot->data[140 + 220 + 8] = 2;
+	CHECK(seal(slot));
+	fixture.medium.copies[0][1] = *slot;
+	CHECK(entelea_broker_recover(&next,
+				     &fixture.storage) == ENTELEA_E_CONFLICT);
 	CHECK(next.blocked && next.count == 1 && next.held_slots == 2);
-	*s = original;
-	f.medium.copies[0][1] = original;
+	*slot = original;
+	fixture.medium.copies[0][1] = original;
 
 	/* 连续两次恢复同一份回退的提交点，第二次也不能吞掉缺口。 */
-	f.medium.heads[0] = f.medium.heads[1] = 1;
-	CHECK(entelea_broker_recover(&next, &f.storage) == ENTELEA_E_CONFLICT);
-	CHECK(entelea_broker_recover(&next, &f.storage) == ENTELEA_E_CONFLICT);
+	fixture.medium.heads[0] = fixture.medium.heads[1] = 1;
+	CHECK(entelea_broker_recover(&next,
+				     &fixture.storage) == ENTELEA_E_CONFLICT);
+	CHECK(entelea_broker_recover(&next,
+				     &fixture.storage) == ENTELEA_E_CONFLICT);
 	CHECK(next.blocked && next.held_slots == 2);
 	CHECK(next.committed_floor == 2);
-	f.medium.heads[0] = f.medium.heads[1] = 2;
-	CHECK(entelea_broker_recover(&next, &f.storage) == ENTELEA_OK);
+	fixture.medium.heads[0] = fixture.medium.heads[1] = 2;
+	CHECK(entelea_broker_recover(&next, &fixture.storage) == ENTELEA_OK);
 
 	/* 缩小可用额度的全新服务不能无条件承接两条旧预留。 */
 	struct entelea_broker smaller = { 0 };
-	struct entelea_broker_storage reduced = f.storage;
+	struct entelea_broker_storage reduced = fixture.storage;
 
 	reduced.capacity.cpu_us--;
 	CHECK(entelea_broker_recover(&smaller, &reduced) ==
@@ -480,7 +513,7 @@ static bool check_recovery(void)
 
 	/* 同一介质交给另一逻辑来源，不能接管旧记录。 */
 	struct entelea_broker other = { 0 };
-	struct entelea_broker_storage wrong = f.storage;
+	struct entelea_broker_storage wrong = fixture.storage;
 
 	wrong.source_id++;
 	CHECK(entelea_broker_recover(&other, &wrong) == ENTELEA_E_CONFLICT);
@@ -499,32 +532,33 @@ struct attempt {
 
 static unsigned int __stdcall compete(void *data)
 {
-	struct attempt *a = data;
+	struct attempt *attempt = data;
 
-	if (WaitForSingleObject(a->start, 5000) != WAIT_OBJECT_0)
+	if (WaitForSingleObject(attempt->start, 5000) != WAIT_OBJECT_0)
 		return 1;
-	a->result = entelea_broker_admit(a->broker, a->context, a->call,
-					 &a->out);
+	attempt->result = entelea_broker_admit(attempt->broker,
+					       attempt->context, attempt->call,
+					 &attempt->out);
 	return 0;
 }
 
 /* 两个真实线程各带一份有效审批，共用同一个 Broker 和最后一份额度。 */
 static bool check_race(void)
 {
-	struct fixture f, g;
+	struct fixture fixture, other_fixture;
 	struct attempt args[2] = { 0 };
 	HANDLE start, threads[2];
 	unsigned int i, winner;
 	DWORD code;
 
-	CHECK(prepare(&f) && prepare(&g));
-	second(&g);
+	CHECK(prepare(&fixture) && prepare(&other_fixture));
+	second(&other_fixture);
 	start = CreateEventW(NULL, TRUE, FALSE, NULL);
 	CHECK(start);
 	for (i = 0; i < 2; i++) {
-		args[i].broker = &f.broker;
-		args[i].context = i ? &g.context : &f.context;
-		args[i].call = i ? &g.call : &f.call;
+		args[i].broker = &fixture.broker;
+		args[i].context = i ? &other_fixture.context : &fixture.context;
+		args[i].call = i ? &other_fixture.call : &fixture.call;
 		args[i].start = start;
 		threads[i] = (HANDLE)_beginthreadex(NULL, 0, compete, &args[i],
 						    0, NULL);
@@ -551,10 +585,10 @@ static bool check_race(void)
 	CHECK(args[1 - winner].result == ENTELEA_E_BUSY);
 	CHECK(!args[winner].out.replay);
 	CHECK(accepted(&args[winner].out.receipt, 41 + winner));
-	CHECK(f.broker.count == 1 && f.broker.held_slots == 1);
-	CHECK(f.broker.held.cpu_us == 100);
-	CHECK(f.broker.held.memory_bytes == 4096);
-	CHECK(f.medium.commits == 1);
+	CHECK(fixture.broker.count == 1 && fixture.broker.held_slots == 1);
+	CHECK(fixture.broker.held.cpu_us == 100);
+	CHECK(fixture.broker.held.memory_bytes == 4096);
+	CHECK(fixture.medium.commits == 1);
 	return true;
 }
 

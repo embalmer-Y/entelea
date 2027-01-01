@@ -142,24 +142,25 @@ _Static_assert(
 		 default: 0), "receipt update signature");
 
 /* 只比较有定义的字段，结构体内的填充字节不属于回执内容。 */
-static bool same_receipt(const struct entelea_action_receipt *a,
-			 const struct entelea_action_receipt *b)
+static bool same_receipt(const struct entelea_action_receipt *left,
+			 const struct entelea_action_receipt *right)
 {
-	return a->request_id == b->request_id && a->state == b->state &&
-	       a->result == b->result && a->effect == b->effect &&
-	       a->source_id == b->source_id;
+	return left->request_id == right->request_id &&
+	       left->state == right->state &&
+	       left->result == right->result && left->effect == right->effect &&
+	       left->source_id == right->source_id;
 }
 
 static bool check_receipt(struct entelea_action_receipt original,
 			  entelea_result_t expected)
 {
-	struct entelea_action_receipt r = original;
+	struct entelea_action_receipt receipt = original;
 	entelea_result_t actual;
 	bool changed;
 
 	/* 逐字段比较副本与原值，确保成功和失败都没有改动输入。 */
-	actual = entelea_action_receipt_validate(&r);
-	changed = !same_receipt(&r, &original);
+	actual = entelea_action_receipt_validate(&receipt);
+	changed = !same_receipt(&receipt, &original);
 	if (!changed && actual == expected)
 		return true;
 
@@ -288,13 +289,13 @@ static bool check_update(const struct entelea_action_receipt *from,
 			 const struct entelea_action_receipt *to,
 			 entelea_result_t expected, bool replay)
 {
-	struct entelea_action_receipt a = { 0 }, b = { 0 };
+	struct entelea_action_receipt saved_from = { 0 }, saved_to = { 0 };
 	int seed;
 
 	if (from)
-		a = *from;
+		saved_from = *from;
 	if (to)
-		b = *to;
+		saved_to = *to;
 
 	for (seed = 0; seed <= 1; seed++) {
 		bool flag = seed != 0;
@@ -303,8 +304,8 @@ static bool check_update(const struct entelea_action_receipt *from,
 		bool changed;
 
 		actual = entelea_action_receipt_check_update(from, to, &flag);
-		changed = (from && !same_receipt(from, &a)) ||
-			  (to && !same_receipt(to, &b));
+		changed = (from && !same_receipt(from, &saved_from)) ||
+			  (to && !same_receipt(to, &saved_to));
 		if (actual == expected && flag == wanted && !changed)
 			continue;
 
@@ -321,7 +322,7 @@ static bool check_update_matrix(void)
 {
 	struct entelea_action_receipt samples[32];
 	const size_t count = sizeof(samples) / sizeof(samples[0]);
-	size_t i, j, n = 0;
+	size_t i, j, used = 0;
 	uint32_t effect;
 
 	/* 从独立的合同表展开 32 份合法回执，避免用被测函数筛选样本。 */
@@ -329,9 +330,9 @@ static bool check_update_matrix(void)
 		for (effect = 0; effect <= 2; effect++) {
 			if (!allowed[i].effects[effect])
 				continue;
-			if (n == count)
+			if (used == count)
 				return false;
-			samples[n++] = (struct entelea_action_receipt) {
+			samples[used++] = (struct entelea_action_receipt) {
 				.request_id = 41,
 				.state = (uint32_t)allowed[i].state,
 				.result = (entelea_result_t)allowed[i].result,
@@ -340,7 +341,7 @@ static bool check_update_matrix(void)
 			};
 		}
 	}
-	if (n != count)
+	if (used != count)
 		return false;
 
 	for (i = 0; i < count; i++) {
@@ -382,58 +383,61 @@ static bool check_update_inputs(void)
 	const struct entelea_action_receipt running = {
 		41, 2, ENTELEA_PENDING, 0, 7
 	};
-	struct entelea_action_receipt a = start;
-	struct entelea_action_receipt b = a;
+	struct entelea_action_receipt current = start;
+	struct entelea_action_receipt candidate = current;
 	size_t i;
 
-	if (entelea_action_receipt_check_update(&a, &b, NULL) !=
-	    ENTELEA_E_INVALID || !same_receipt(&a, &start) ||
-	    !same_receipt(&b, &start))
+	if (entelea_action_receipt_check_update(&current, &candidate, NULL) !=
+	    ENTELEA_E_INVALID || !same_receipt(&current, &start) ||
+	    !same_receipt(&candidate, &start))
 		return false;
 	/* 选用合法迁移，确保不会先写入 RUNNING 再发现输出指针为空。 */
-	b = running;
-	if (entelea_action_receipt_apply_update(&a, &b, NULL) !=
-	    ENTELEA_E_INVALID || !same_receipt(&a, &start) ||
-	    !same_receipt(&b, &running))
+	candidate = running;
+	if (entelea_action_receipt_apply_update(&current, &candidate, NULL) !=
+	    ENTELEA_E_INVALID || !same_receipt(&current, &start) ||
+	    !same_receipt(&candidate, &running))
 		return false;
-	b = start;
-	if (!check_update(NULL, &a, ENTELEA_E_INVALID, false) ||
-	    !check_update(&a, NULL, ENTELEA_E_INVALID, false))
+	candidate = start;
+	if (!check_update(NULL, &current, ENTELEA_E_INVALID, false) ||
+	    !check_update(&current, NULL, ENTELEA_E_INVALID, false))
 		return false;
 
 	/* LLD §12.2 的请求 41 归 7 号 Broker，8 号原样重报仍冲突。 */
-	b.source_id = 8;
-	if (!check_update(&a, &b, ENTELEA_E_CONFLICT, false))
+	candidate.source_id = 8;
+	if (!check_update(&current, &candidate, ENTELEA_E_CONFLICT, false))
 		return false;
 
 	/* 两个操作数都有可能不合法。字段错误须优先于来源冲突。 */
-	b.result = ENTELEA_OK; /* ACCEPTED 只能搭配 PENDING。 */
-	if (!check_update(&a, &b, ENTELEA_E_INVALID, false) ||
-	    !check_update(&b, &a, ENTELEA_E_INVALID, false))
+	candidate.result = ENTELEA_OK; /* ACCEPTED 只能搭配 PENDING。 */
+	if (!check_update(&current, &candidate, ENTELEA_E_INVALID, false) ||
+	    !check_update(&candidate, &current, ENTELEA_E_INVALID, false))
 		return false;
 
-	b = a;
-	b.request_id = 42;
-	if (!check_update(&a, &b, ENTELEA_E_INVALID, false))
+	candidate = current;
+	candidate.request_id = 42;
+	if (!check_update(&current, &candidate, ENTELEA_E_INVALID, false))
 		return false;
 
 	/* 请求号只差最高位。即使来源也改变，请求号不匹配仍优先。 */
-	b.request_id = a.request_id | (UINT64_C(1) << 63);
-	if (!check_update(&a, &b, ENTELEA_E_INVALID, false))
+	candidate.request_id = current.request_id | (UINT64_C(1) << 63);
+	if (!check_update(&current, &candidate, ENTELEA_E_INVALID, false))
 		return false;
-	b.source_id = UINT64_MAX;
-	if (!check_update(&a, &b, ENTELEA_E_INVALID, false) ||
-	    !check_update(&b, &b, ENTELEA_OK, true))
+	candidate.source_id = UINT64_MAX;
+	if (!check_update(&current, &candidate, ENTELEA_E_INVALID, false) ||
+	    !check_update(&candidate, &candidate, ENTELEA_OK, true))
 		return false;
 
 	/* 非法回执放在任意一边均应先报参数错误，不能归为来源冲突。 */
 	for (i = 0; i < sizeof(receipts) / sizeof(receipts[0]); i++) {
-		const struct entelea_action_receipt *r = &receipts[i].input;
+		const struct entelea_action_receipt *result_receipt =
+			&receipts[i].input;
 
 		if (receipts[i].expected == ENTELEA_OK)
 			continue;
-		if (!check_update(r, &a, ENTELEA_E_INVALID, false) ||
-		    !check_update(&a, r, ENTELEA_E_INVALID, false))
+		if (!check_update(result_receipt, &current,
+				  ENTELEA_E_INVALID, false) ||
+		    !check_update(&current, result_receipt,
+				  ENTELEA_E_INVALID, false))
 			return false;
 	}
 	return true;
@@ -514,17 +518,20 @@ int main(void)
 	}
 
 	for (i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
-		const struct invalid_case *c = &invalid[i];
+		const struct invalid_case *test_case = &invalid[i];
 
-		if (!check_combination(c->state, c->result, c->effect, false))
+		if (!check_combination(test_case->state, test_case->result,
+				       test_case->effect, false))
 			return 1;
 	}
 
 	for (i = 0; i < sizeof(invalid_transitions) /
 			sizeof(invalid_transitions[0]); i++) {
-		const struct invalid_transition *c = &invalid_transitions[i];
+		const struct invalid_transition *test_case =
+			&invalid_transitions[i];
 
-		if (!check_transition(c->from, c->to, c->result, c->effect,
+		if (!check_transition(test_case->from, test_case->to,
+				      test_case->result, test_case->effect,
 				      false))
 			return 1;
 	}

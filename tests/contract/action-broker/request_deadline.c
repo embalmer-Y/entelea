@@ -43,19 +43,21 @@ static bool check_boundaries(const struct entelea_timebase *map)
 	size_t i;
 
 	for (i = 0; i < sizeof(boundaries) / sizeof(boundaries[0]); i++) {
-		const struct boundary *c = &boundaries[i];
-		entelea_instant_t deadline = { map->clock_id, c->deadline };
-		entelea_instant_t now = { map->clock_id, c->now };
+		const struct boundary *test_case = &boundaries[i];
+		entelea_instant_t deadline = { map->clock_id,
+			test_case->deadline };
+		entelea_instant_t now = { map->clock_id, test_case->now };
 		entelea_result_t result;
 
 		result = entelea_action_deadline_check(deadline, &limit_map,
 						       now, &now_map, map);
-		if (result != c->expected) {
+		if (result != test_case->expected) {
 			fprintf(stderr, "rate=%" PRIu64 " now=%" PRIu64
 				" deadline=%" PRIu64 " got=%" PRId32
 				" expected=%" PRId32 "\n",
-				map->ticks_per_second, c->now, c->deadline,
-				result, c->expected);
+				map->ticks_per_second, test_case->now,
+				test_case->deadline,
+				result, test_case->expected);
 			return false;
 		}
 	}
@@ -165,17 +167,17 @@ int main(void)
 		return 1;
 	}
 	for (i = 0; i < sizeof(rejected) / sizeof(rejected[0]); i++) {
-		const struct rejected_mapping *c = &rejected[i];
+		const struct rejected_mapping *test_case = &rejected[i];
 		entelea_result_t result;
 
 		/* 相同刻度也必须先核实时基，不能把不可比误报为超时。 */
-		result = entelea_action_deadline_check(at, c->deadline_saved,
-						       at, c->now_saved,
-						       c->current);
-		if (result != c->expected) {
+		result = entelea_action_deadline_check(
+			at, test_case->deadline_saved, at,
+			test_case->now_saved, test_case->current);
+		if (result != test_case->expected) {
 			fprintf(stderr, "deadline mapping %zu got=%" PRId32
 				" expected=%" PRId32 "\n",
-				i, result, c->expected);
+				i, result, test_case->expected);
 			return 1;
 		}
 	}

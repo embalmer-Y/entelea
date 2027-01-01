@@ -18,15 +18,16 @@
 /* 试算不占号。领域如果没有发布候选值，可以用原值重新申请。 */
 static bool counters(void)
 {
-	uint64_t n = 0;
+	uint64_t next = 0;
 
-	CHECK(!entelea_counter_next(0, &n) && n == 1);
-	CHECK(!entelea_counter_next(UINT32_MAX, &n) &&
-	      n == UINT64_C(4294967296));
-	CHECK(!entelea_counter_next(UINT64_MAX - 1, &n) && n == UINT64_MAX);
-	n = 42;
-	CHECK(entelea_counter_next(UINT64_MAX, &n) == ENTELEA_E_RANGE);
-	CHECK(n == 42);
+	CHECK(!entelea_counter_next(0, &next) && next == 1);
+	CHECK(!entelea_counter_next(UINT32_MAX, &next) &&
+	      next == UINT64_C(4294967296));
+	CHECK(!entelea_counter_next(UINT64_MAX - 1, &next) &&
+	      next == UINT64_MAX);
+	next = 42;
+	CHECK(entelea_counter_next(UINT64_MAX, &next) == ENTELEA_E_RANGE);
+	CHECK(next == 42);
 	CHECK(entelea_counter_next(UINT64_MAX, NULL) == ENTELEA_E_INVALID);
 	return true;
 }
@@ -78,25 +79,29 @@ static bool ranges(void)
 /* 声明与实际范围独立变化，即使两边同样错误也不能返回相等。 */
 static bool digests(void)
 {
-	uint8_t a[33] = { 0 }, b[33] = { 0 };
-	const struct entelea_digest_ref ref = { 1, 32, { a, 32 } };
+	uint8_t first_bytes[33] = { 0 }, second_bytes[33] = { 0 };
+	const struct entelea_digest_ref ref = { 1, 32, { first_bytes, 32 } };
 	const struct entelea_digest_ref invalid[] = {
-		{ 0, 32, { b, 32 } }, { 2, 32, { b, 32 } },
-		{ 1, 31, { b, 31 } }, { 1, 33, { b, 33 } },
-		{ 1, 32, { b, 31 } }, { 1, 32, { b, 33 } },
-		{ 1, 31, { b, 32 } }, { 1, UINT32_MAX, { b, 32 } },
+		{ 0, 32, { second_bytes, 32 } }, { 2, 32,
+			{ second_bytes, 32 } },
+		{ 1, 31, { second_bytes, 31 } }, { 1, 33,
+			{ second_bytes, 33 } },
+		{ 1, 32, { second_bytes, 31 } }, { 1, 32,
+			{ second_bytes, 33 } },
+		{ 1, 31, { second_bytes, 32 } }, { 1, UINT32_MAX,
+			{ second_bytes, 32 } },
 		{ 1, 32, { NULL, 32 } }, { 1, 32, { NULL, 0 } },
 	};
-	struct entelea_digest_ref other = { 1, 32, { b, 32 } };
+	struct entelea_digest_ref other = { 1, 32, { second_bytes, 32 } };
 	bool same = false;
 	size_t i;
 
 	CHECK(!entelea_digest_validate(&ref));
 	CHECK(!entelea_digest_equal(&ref, &other, &same) && same);
 	for (i = 0; i < 32; i++) {
-		b[i] = 1;
+		second_bytes[i] = 1;
 		CHECK(!entelea_digest_equal(&ref, &other, &same) && !same);
-		b[i] = 0;
+		second_bytes[i] = 0;
 	}
 	CHECK(entelea_digest_equal(NULL, &ref, &same) == ENTELEA_E_INVALID);
 	CHECK(!same);
@@ -126,10 +131,10 @@ static bool encoding(void)
 	struct entelea_buffer output = { data, sizeof(data) };
 	uint64_t value = 11;
 	entelea_result_t result = 12;
-	size_t pos = 1, n;
+	size_t pos = 1, size;
 
-	for (n = 1; n < 9; n++) {
-		input.size = output.capacity = n;
+	for (size = 1; size < 9; size++) {
+		input.size = output.capacity = size;
 		CHECK(entelea_read_u64_be(input, &pos, &value) ==
 		      ENTELEA_E_RANGE);
 		CHECK(entelea_write_u64_be(output, &pos, word) ==
@@ -143,8 +148,8 @@ static bool encoding(void)
 	pos = 1;
 	CHECK(!entelea_write_u64_be(output, &pos, word));
 	CHECK(pos == 9 && !memcmp(data, bytes, 9));
-	for (n = 9; n < sizeof(data); n++) {
-		input.size = output.capacity = n;
+	for (size = 9; size < sizeof(data); size++) {
+		input.size = output.capacity = size;
 		CHECK(entelea_read_result_be(input, &pos, &result) ==
 		      ENTELEA_E_RANGE);
 		CHECK(entelea_write_result_be(output, &pos, -9) ==

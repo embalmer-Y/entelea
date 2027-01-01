@@ -37,53 +37,56 @@ struct body {
 };
 
 /* 固定长度的不透明字段按原顺序保存，读取目标不和暂存区重叠。 */
-static void block(struct body *m, uint8_t *p, size_t length)
+static void block(struct body *body, uint8_t *data, size_t length)
 {
-	if (m->invalid || !length)
+	if (body->invalid || !length)
 		return;
-	if (m->reading) {
-		struct entelea_bytes input = { m->data, m->size }, part;
+	if (body->reading) {
+		struct entelea_bytes input = { body->data, body->size }, part;
 
-		m->invalid = entelea_bytes_read(input, length, &m->pos,
+		body->invalid = entelea_bytes_read(input, length, &body->pos,
 						&part);
-		if (!m->invalid)
-			memcpy(p, part.data, length);
+		if (!body->invalid)
+			memcpy(data, part.data, length);
 	} else {
-		struct entelea_bytes input = { p, length };
-		struct entelea_buffer output = { m->data, m->size };
+		struct entelea_bytes input = { data, length };
+		struct entelea_buffer output = { body->data, body->size };
 
-		m->invalid = entelea_bytes_write(input, output, &m->pos);
+		body->invalid = entelea_bytes_write(input, output, &body->pos);
 	}
 }
 
 /* 同一套字段顺序读写。首个失败锁定游标，不能再用后续字段补位。 */
-static void word(struct body *m, uint64_t *p)
+static void word(struct body *body, uint64_t *value)
 {
-	struct entelea_bytes input = { m->data, m->size };
-	struct entelea_buffer output = { m->data, m->size };
+	struct entelea_bytes input = { body->data, body->size };
+	struct entelea_buffer output = { body->data, body->size };
 
-	if (m->invalid)
+	if (body->invalid)
 		return;
-	if (m->reading)
-		m->invalid = entelea_read_u64_be(input, &m->pos, p);
+	if (body->reading)
+		body->invalid = entelea_read_u64_be(input, &body->pos, value);
 	else
-		m->invalid = entelea_write_u64_be(output, &m->pos, *p);
+		body->invalid = entelea_write_u64_be(output,
+						     &body->pos, *value);
 }
 
-static void code(struct body *m, entelea_result_t *p)
+static void code(struct body *body, entelea_result_t *value)
 {
-	struct entelea_bytes input = { m->data, m->size };
-	struct entelea_buffer output = { m->data, m->size };
+	struct entelea_bytes input = { body->data, body->size };
+	struct entelea_buffer output = { body->data, body->size };
 	uint64_t old;
 
-	if (m->invalid)
+	if (body->invalid)
 		return;
-	if (!m->reading) {
-		m->invalid = entelea_write_result_be(output, &m->pos, *p);
+	if (!body->reading) {
+		body->invalid = entelea_write_result_be(output,
+			&body->pos, *value);
 		return;
 	}
-	if (m->format == SIGNED_RESULTS) {
-		m->invalid = entelea_read_result_be(input, &m->pos, p);
+	if (body->format == SIGNED_RESULTS) {
+		body->invalid = entelea_read_result_be(input,
+						       &body->pos, value);
 		return;
 	}
 
@@ -91,137 +94,142 @@ static void code(struct body *m, entelea_result_t *p)
 	 * 只有格式 2 使用八字节偏移值。先检查完整原值，绝不尝试
 	 * 用另一种宽度重新读取，否则后续字段也会被错位解释。
 	 */
-	if (m->format != SHIFTED_RESULTS ||
-	    entelea_read_u64_be(input, &m->pos, &old) || old > 17) {
-		m->invalid = true;
+	if (body->format != SHIFTED_RESULTS ||
+	    entelea_read_u64_be(input, &body->pos, &old) || old > 17) {
+		body->invalid = true;
 		return;
 	}
-	*p = (entelea_result_t)old - 16;
+	*value = (entelea_result_t)old - 16;
 }
 
-static void reference(struct body *m, struct entelea_broker_ref *ref)
+static void reference(struct body *body, struct entelea_broker_ref *ref)
 {
-	word(m, &ref->device);
-	word(m, &ref->source);
-	word(m, &ref->request);
-	word(m, &ref->generation);
-	word(m, &ref->writer);
+	word(body, &ref->device);
+	word(body, &ref->source);
+	word(body, &ref->request);
+	word(body, &ref->generation);
+	word(body, &ref->writer);
 }
 
 /*
  * 证据摘要覆盖执行引用、实际提交、回读判据、累计用量和有效结果。
  * 固定数组只记录有效前缀，避免尾部旧数据改变同一证明的摘要。
  */
-static void proof_fields(struct body *m, struct entelea_broker_evidence *p)
+static void proof_fields(struct body *body,
+			 struct entelea_broker_evidence *evidence)
 {
-	uint64_t kind = p->kind, yes = p->confirmed, length = p->length;
+	uint64_t kind = evidence->kind;
+	uint64_t confirmed = evidence->confirmed;
+	uint64_t length = evidence->length;
 	size_t i;
 
-	reference(m, &p->ref);
-	word(m, &p->sequence);
-	word(m, &kind);
-	word(m, &p->ticks);
-	word(m, &p->epoch);
-	word(m, &p->clock_id);
-	word(m, &p->revision);
-	block(m, p->command, 32);
-	word(m, &p->submission);
-	word(m, &p->channel);
-	word(m, &p->sensor);
-	word(m, &p->observation);
-	word(m, &yes);
+	reference(body, &evidence->ref);
+	word(body, &evidence->sequence);
+	word(body, &kind);
+	word(body, &evidence->ticks);
+	word(body, &evidence->epoch);
+	word(body, &evidence->clock_id);
+	word(body, &evidence->revision);
+	block(body, evidence->command, 32);
+	word(body, &evidence->submission);
+	word(body, &evidence->channel);
+	word(body, &evidence->sensor);
+	word(body, &evidence->observation);
+	word(body, &confirmed);
 	for (i = 0; i < ENTELEA_COST_COUNT; i++)
-		word(m, &p->usage.value[i]);
-	word(m, &p->scope.purpose);
-	word(m, &p->scope.origin);
-	word(m, &p->scope.destination);
-	word(m, &p->scope.category);
-	word(m, &p->scope.filter);
-	word(m, &p->scope.zone);
-	code(m, &p->result);
-	word(m, &length);
+		word(body, &evidence->usage.value[i]);
+	word(body, &evidence->scope.purpose);
+	word(body, &evidence->scope.origin);
+	word(body, &evidence->scope.destination);
+	word(body, &evidence->scope.category);
+	word(body, &evidence->scope.filter);
+	word(body, &evidence->scope.zone);
+	code(body, &evidence->result);
+	word(body, &length);
 	/* 先检查原始宽度，防止非布尔值或过长结果经转换后看似有效。 */
-	if (yes > 1 || kind > UINT32_MAX || length > sizeof(p->data)) {
-		m->invalid = true;
+	if (confirmed > 1 || kind > UINT32_MAX ||
+	    length > sizeof(evidence->data)) {
+		body->invalid = true;
 		return;
 	}
-	p->kind = (uint32_t)kind;
-	p->confirmed = yes != 0;
-	p->length = (size_t)length;
-	block(m, p->data, p->length);
+	evidence->kind = (uint32_t)kind;
+	evidence->confirmed = confirmed != 0;
+	evidence->length = (size_t)length;
+	block(body, evidence->data, evidence->length);
 }
 
 /*
  * 此处保存的是受理当时的可信快照。重启后仍需按原时基、命令、
  * 观测窗口和停止条件解释历史事实，不能套用重启后的目录。
  */
-static void accepted(struct body *m, struct entelea_admission_entry *e)
+static void accepted(struct body *body, struct entelea_admission_entry *entry)
 {
-	struct entelea_principal *a = &e->owner;
-	uint64_t clock = e->timebase.clock_id, coop = e->cooperative;
+	struct entelea_principal *owner = &entry->owner;
+	uint64_t clock = entry->timebase.clock_id, coop = entry->cooperative;
 
-	word(m, &a->device_id);
-	word(m, &a->subject_id);
-	word(m, &a->instance_id);
-	word(m, &a->generation);
-	word(m, &a->credential_revision);
-	word(m, &a->security_revision);
-	word(m, &a->revocation_epoch);
-	word(m, &a->scope_id);
-	word(m, &clock);
-	word(m, &e->timebase.ticks_per_second);
-	word(m, &e->timebase.epoch);
-	word(m, &e->revision);
-	word(m, &e->channel);
-	word(m, &e->sensor);
-	word(m, &e->window);
-	word(m, &e->interval);
-	word(m, &e->stop_window);
-	word(m, &e->missing);
-	word(m, &coop);
-	block(m, e->command, 32);
+	word(body, &owner->device_id);
+	word(body, &owner->subject_id);
+	word(body, &owner->instance_id);
+	word(body, &owner->generation);
+	word(body, &owner->credential_revision);
+	word(body, &owner->security_revision);
+	word(body, &owner->revocation_epoch);
+	word(body, &owner->scope_id);
+	word(body, &clock);
+	word(body, &entry->timebase.ticks_per_second);
+	word(body, &entry->timebase.epoch);
+	word(body, &entry->revision);
+	word(body, &entry->channel);
+	word(body, &entry->sensor);
+	word(body, &entry->window);
+	word(body, &entry->interval);
+	word(body, &entry->stop_window);
+	word(body, &entry->missing);
+	word(body, &coop);
+	block(body, entry->command, 32);
 	if (!clock || clock > UINT32_MAX || coop > 1)
-		m->invalid = true;
-	e->cooperative = coop != 0;
-	e->timebase.clock_id = (uint32_t)clock;
-	e->timebase.valid = true;
-	e->observed.clock_id = (uint32_t)clock;
+		body->invalid = true;
+	entry->cooperative = coop != 0;
+	entry->timebase.clock_id = (uint32_t)clock;
+	entry->timebase.valid = true;
+	entry->observed.clock_id = (uint32_t)clock;
 }
 
 /* 每笔事件只关联既有调用摘要，不允许凭新的证据替换授权对象。 */
-static void header(struct body *m, struct entelea_admission_entry *e,
+static void header(struct body *body, struct entelea_admission_entry *entry,
 		   struct broker_event *event)
 {
-	word(m, &event->type);
-	reference(m, &e->view.ref);
-	block(m, e->digest, 32);
-	word(m, &event->ticks);
-	code(m, &event->cause);
+	word(body, &event->type);
+	reference(body, &entry->view.ref);
+	block(body, entry->digest, 32);
+	word(body, &event->ticks);
+	code(body, &event->cause);
 }
 
 /* 始终为在途任务保留停止、结果、确认、清理和一个待补的证明。 */
-static size_t reserve(const struct entelea_broker *b)
+static size_t reserve(const struct entelea_broker *broker)
 {
-	size_t i, n = 0, controls = 0;
+	size_t i, required = 0, controls = 0;
 
-	for (i = 0; i < b->count; i++) {
-		const struct entelea_admission_entry *e = &b->entries[i];
+	for (i = 0; i < broker->count; i++) {
+		const struct entelea_admission_entry *entry =
+			&broker->entries[i];
 
-		if (e->proposal.cancel_id) {
+		if (entry->proposal.cancel_id) {
 			controls++;
-			if (!e->view.released)
-				n += 2;
-		} else if (!e->view.released) {
+			if (!entry->view.released)
+				required += 2;
+		} else if (!entry->view.released) {
 			/*
 			 * 普通在途项为停止、结果、消费确认、清理和补证留位。
 			 * 未结算时还要容纳调度、关权及提交或回读的后续记录。
 			 */
-			n += 5;
-			if (e->receipt.result == ENTELEA_PENDING)
-				n += 3;
+			required += 5;
+			if (entry->receipt.result == ENTELEA_PENDING)
+				required += 3;
 		}
 	}
-	return n + 5 * (ENTELEA_BROKER_CONTROLS - controls);
+	return required + 5 * (ENTELEA_BROKER_CONTROLS - controls);
 }
 
 /*
@@ -229,50 +237,52 @@ static size_t reserve(const struct entelea_broker *b)
  * 已确认的一条物理记录。中途出错可能留下已提交的孤立前缀，
  * 故障后须重读双副本，不能从出错的偏移直接续写。
  */
-static entelea_result_t append(struct entelea_broker *b, struct body *m,
+static entelea_result_t append(struct entelea_broker *broker, struct body *body,
 			       bool ordinary)
 {
-	const struct entelea_journal *j = b->storage->journal;
+	const struct entelea_journal *journal = broker->storage->journal;
 	struct entelea_journal_record record = { 0 };
-	struct entelea_buffer hdr = { record.data, SEGMENT_PREFIX };
-	size_t first = b->committed_floor, left;
-	size_t offset = 0, parts = (m->pos + CHUNK - 1) / CHUNK;
-	uint8_t *p = record.data;
+	struct entelea_buffer segment = { record.data, SEGMENT_PREFIX };
+	size_t first = broker->committed_floor, left;
+	size_t offset = 0, parts = (body->pos + CHUNK - 1) / CHUNK;
+	uint8_t *data = record.data;
 	entelea_result_t rc;
 	bool unknown;
 
-	if (m->invalid)
+	if (body->invalid)
 		return ENTELEA_E_RANGE;
-	if (first > j->capacity)
+	if (first > journal->capacity)
 		return ENTELEA_E_CONFLICT;
-	left = j->capacity - first;
-	if (parts > left || (ordinary && reserve(b) > left - parts))
+	left = journal->capacity - first;
+	if (parts > left || (ordinary && reserve(broker) > left - parts))
 		return ENTELEA_E_NOMEM;
-	if (j->sha256(m->data, m->pos, p + SEGMENT_PREFIX))
+	if (journal->sha256(body->data, body->pos, data + SEGMENT_PREFIX))
 		return ENTELEA_E_IO;
-	while (offset < m->pos) {
-		size_t pos = 2, n = m->pos - offset;
+	while (offset < body->pos) {
+		size_t pos = 2, chunk_size = body->pos - offset;
 
-		if (n > CHUNK)
-			n = CHUNK;
+		if (chunk_size > CHUNK)
+			chunk_size = CHUNK;
 
 		/*
 		 * 版本和末段位各一字节，后接四个大端整数。
 		 * 每段携带同一个整笔摘要，只有末段才能发布逻辑事件。
 		 */
-		p[0] = SIGNED_RESULTS;
-		p[1] = offset + n == m->pos;
-		if (entelea_write_u64_be(hdr, &pos, b->committed_floor + 1) ||
-		    entelea_write_u64_be(hdr, &pos, first + 1) ||
-		    entelea_write_u64_be(hdr, &pos, m->pos) ||
-		    entelea_write_u64_be(hdr, &pos, offset))
+		data[0] = SIGNED_RESULTS;
+		data[1] = offset + chunk_size == body->pos;
+		if (entelea_write_u64_be(segment, &pos,
+					 broker->committed_floor + 1) ||
+		    entelea_write_u64_be(segment, &pos, first + 1) ||
+		    entelea_write_u64_be(segment, &pos, body->pos) ||
+		    entelea_write_u64_be(segment, &pos, offset))
 			return ENTELEA_E_RANGE;
-		memcpy(p + SEGMENT_HEADER, m->data + offset, n);
-		record.size = SEGMENT_HEADER + n;
+		memcpy(data + SEGMENT_HEADER, body->data + offset, chunk_size);
+		record.size = SEGMENT_HEADER + chunk_size;
 		/* 每个物理追加前复核租约，介质提交还须受同一写栅栏保护。 */
-		rc = broker_writer(b);
+		rc = broker_writer(broker);
 		if (!rc)
-			rc = entelea_journal_append(j, b->committed_floor,
+			rc = entelea_journal_append(journal,
+						    broker->committed_floor,
 						    &record, SEGMENT_HEADER,
 						    &unknown);
 		if (rc) {
@@ -280,13 +290,13 @@ static entelea_result_t append(struct entelea_broker *b, struct body *m,
 			 * 即使只写了一部分也暂停新受理，保持原已确认下界。
 			 * 写失败统一隔离，不根据回调错误推测提交点。
 			 */
-			b->blocked = true;
-			if (b->storage_failures < UINT64_MAX)
-				b->storage_failures++;
+			broker->blocked = true;
+			if (broker->storage_failures < UINT64_MAX)
+				broker->storage_failures++;
 			return rc;
 		}
-		b->committed_floor++;
-		offset += n;
+		broker->committed_floor++;
+		offset += chunk_size;
 	}
 	return ENTELEA_OK;
 }
@@ -295,23 +305,24 @@ static entelea_result_t append(struct entelea_broker *b, struct body *m,
  * 在独占区内试插入。受理时和恢复时都要检查唯一性、保留控制索引
  * 并重算整棵请求树。试算失败时撤掉候选项，不移动已发布的前缀。
  */
-static entelea_result_t insert(struct entelea_broker *b,
-			       const struct entelea_admission_entry *e)
+static entelea_result_t insert(struct entelea_broker *broker,
+			       const struct entelea_admission_entry *entry)
 {
 	size_t i, controls = 0;
 	entelea_result_t rc;
 
-	if (broker_find(b, e->receipt.request_id, e->proposal.idempotency_key))
+	if (broker_find(broker, entry->receipt.request_id,
+			entry->proposal.idempotency_key))
 		return ENTELEA_E_CONFLICT;
-	for (i = 0; i < b->count; i++)
-		controls += !!b->entries[i].proposal.cancel_id;
-	if (e->proposal.cancel_id ? controls >= ENTELEA_BROKER_CONTROLS :
-	    b->count - controls >= ENTELEA_BROKER_CAPACITY)
+	for (i = 0; i < broker->count; i++)
+		controls += !!broker->entries[i].proposal.cancel_id;
+	if (entry->proposal.cancel_id ? controls >= ENTELEA_BROKER_CONTROLS :
+	    broker->count - controls >= ENTELEA_BROKER_CAPACITY)
 		return ENTELEA_E_NOMEM;
-	b->entries[b->count++] = *e;
-	rc = broker_account(b);
+	broker->entries[broker->count++] = *entry;
+	rc = broker_account(broker);
 	if (rc)
-		b->count--;
+		broker->count--;
 	return rc;
 }
 
@@ -319,28 +330,30 @@ static entelea_result_t insert(struct entelea_broker *b,
  * 此时插入只对持锁方可见。只有包含规范调用和授权快照的整笔
  * 记录写入成功，调用者才可向外返回初始回执。
  */
-entelea_result_t broker_accept(struct entelea_broker *b,
-			       struct entelea_admission_entry *e,
+entelea_result_t broker_accept(struct entelea_broker *broker,
+			       struct entelea_admission_entry *entry,
 			       const struct broker_bytes *bytes)
 {
-	struct body m = { .size = BODY_MAX };
+	struct body body = { .size = BODY_MAX };
 	struct entelea_bytes call = { bytes->data, bytes->size };
-	struct entelea_buffer target = { m.data, m.size };
-	struct broker_event event = { .type = BROKER_ACCEPT, .ticks = e->born };
-	entelea_result_t rc = insert(b, e);
+	struct entelea_buffer target = { body.data, body.size };
+	struct broker_event event = {
+		.type = BROKER_ACCEPT, .ticks = entry->born,
+	};
+	entelea_result_t rc = insert(broker, entry);
 
 	if (rc)
 		return rc;
-	header(&m, e, &event);
-	accepted(&m, e);
-	if (!m.invalid && entelea_bytes_write(call, target, &m.pos))
-		m.invalid = true;
-	rc = append(b, &m, true);
+	header(&body, entry, &event);
+	accepted(&body, entry);
+	if (!body.invalid && entelea_bytes_write(call, target, &body.pos))
+		body.invalid = true;
+	rc = append(broker, &body, true);
 	if (rc) {
 		/* 不公开暂留项。提交存疑时保留预留下界，等待双副本重建。 */
-		b->count--;
-		if (!b->blocked)
-			broker_account(b);
+		broker->count--;
+		if (!broker->blocked)
+			broker_account(broker);
 	}
 	return rc;
 }
@@ -351,12 +364,12 @@ entelea_result_t broker_accept(struct entelea_broker *b,
  * 得到不同摘要。仅对已经验证的旧证明重新投影，不改写原始记录。
  */
 static entelea_result_t
-proof_hash(const struct entelea_journal *journal, const struct body *m,
-	   size_t start, const struct entelea_broker_evidence *proof,
+proof_hash(const struct entelea_journal *journal, const struct body *body,
+	   size_t start, const struct entelea_broker_evidence *evidence,
 	   uint8_t hash[32])
 {
-	if (m->reading && m->format == SHIFTED_RESULTS) {
-		struct entelea_broker_evidence copy = *proof;
+	if (body->reading && body->format == SHIFTED_RESULTS) {
+		struct entelea_broker_evidence copy = *evidence;
 		struct body canonical = { .size = BODY_MAX };
 
 		proof_fields(&canonical, &copy);
@@ -364,19 +377,20 @@ proof_hash(const struct entelea_journal *journal, const struct body *m,
 			return ENTELEA_E_CORRUPT;
 		if (journal->sha256(canonical.data, canonical.pos, hash))
 			return ENTELEA_E_IO;
-	} else if (journal->sha256(m->data + start, m->pos - start, hash)) {
+	} else if (journal->sha256(body->data + start, body->pos - start,
+				   hash)) {
 		return ENTELEA_E_IO;
 	}
 	return ENTELEA_OK;
 }
 
 /* 在互斥区内试算，再恢复原值。只有落盘成功才发布新状态和额度。 */
-static entelea_result_t publish(struct entelea_broker *b,
-				struct entelea_admission_entry *e,
+static entelea_result_t publish(struct entelea_broker *broker,
+				struct entelea_admission_entry *entry,
 				const struct broker_event *event,
-				struct body *m, size_t start)
+				struct body *body, size_t start)
 {
-	struct entelea_admission_entry candidate = *e, saved = *e;
+	struct entelea_admission_entry candidate = *entry, saved = *entry;
 	uint8_t hash[32] = { 0 };
 	entelea_result_t rc;
 	bool ordinary = event->proof.kind == ENTELEA_NEXT_ITEM;
@@ -386,12 +400,13 @@ static entelea_result_t publish(struct entelea_broker *b,
 	 * 把本机头部一起散列会误报同一证据冲突。
 	 */
 	if (event->type == BROKER_PROOF) {
-		rc = proof_hash(b->storage->journal, m, start, &event->proof,
+		rc = proof_hash(broker->storage->journal, body,
+				start, &event->proof,
 				hash);
 		if (rc)
 			return rc;
 	}
-	rc = broker_apply(b, &candidate, event, hash);
+	rc = broker_apply(broker, &candidate, event, hash);
 	if (rc)
 		return rc;
 
@@ -399,20 +414,20 @@ static entelea_result_t publish(struct entelea_broker *b,
 	 * 试算整个服务的额度，包括候选项对父级和兄弟项的影响。
 	 * 追加前还原可见状态，这样介质出错也不会泄露候选结果。
 	 */
-	*e = candidate;
-	rc = broker_account(b);
-	*e = saved;
-	broker_account(b);
-	if (!rc && !m->reading) {
+	*entry = candidate;
+	rc = broker_account(broker);
+	*entry = saved;
+	broker_account(broker);
+	if (!rc && !body->reading) {
 		/* 持续操作先给本项的实际提交和回读各留一条，再发许可。 */
-		if (ordinary && b->storage->journal->capacity -
-		    b->committed_floor < reserve(b) + 3)
+		if (ordinary && broker->storage->journal->capacity -
+		    broker->committed_floor < reserve(broker) + 3)
 			return ENTELEA_E_NOMEM;
-		rc = append(b, m, ordinary);
+		rc = append(broker, body, ordinary);
 	}
 	if (!rc) {
-		*e = candidate;
-		rc = broker_account(b);
+		*entry = candidate;
+		rc = broker_account(broker);
 	}
 	return rc;
 }
@@ -421,107 +436,114 @@ static entelea_result_t publish(struct entelea_broker *b,
  * 先复制待记录事件，避免编码器与原始输入共享可写字段。
  * start 标记证据起点，供现场和恢复路径以相同范围计算摘要。
  */
-entelea_result_t broker_record(struct entelea_broker *b,
-			       struct entelea_admission_entry *e,
+entelea_result_t broker_record(struct entelea_broker *broker,
+			       struct entelea_admission_entry *entry,
 			       const struct broker_event *event)
 {
 	struct broker_event copy = *event;
-	struct body m = { .size = BODY_MAX };
+	struct body body = { .size = BODY_MAX };
 	size_t start;
 
-	if (b->blocked)
+	if (broker->blocked)
 		return ENTELEA_E_STATE;
-	header(&m, e, &copy);
-	start = m.pos;
+	header(&body, entry, &copy);
+	start = body.pos;
 	if (copy.type == BROKER_PROOF)
-		proof_fields(&m, &copy.proof);
-	if (m.invalid)
+		proof_fields(&body, &copy.proof);
+	if (body.invalid)
 		return ENTELEA_E_RANGE;
-	return publish(b, e, &copy, &m, start);
+	return publish(broker, entry, &copy, &body, start);
 }
 
 /*
  * 完整消息能解码仍不够。还要核对受理时的期限、执行引用、
  * 主体、整笔调用摘要和参数摘要，防止把合法片段接到另一笔请求。
  */
-static entelea_result_t load_call(struct entelea_broker *b, struct body *m,
-				  struct entelea_admission_entry *e)
+static entelea_result_t load_call(struct entelea_broker *broker,
+				  struct body *body,
+				  struct entelea_admission_entry *entry)
 {
-	struct entelea_broker_proposal *p = &e->proposal;
-	const struct entelea_journal *j = b->storage->journal;
-	const struct entelea_broker_ref *ref = &e->view.ref;
+	struct entelea_broker_proposal *proposal = &entry->proposal;
+	const struct entelea_journal *journal = broker->storage->journal;
+	const struct entelea_broker_ref *ref = &entry->view.ref;
 	uint8_t hash[32];
-	size_t n;
+	size_t length;
 
-	accepted(m, e);
-	n = m->size - m->pos;
-	if (m->invalid || !ref->writer || !e->revision || !e->stop_window ||
-	    !e->owner.instance_id || !e->owner.generation ||
-	    !e->owner.credential_revision || !e->owner.security_revision ||
-	    !e->owner.revocation_epoch || !e->owner.scope_id ||
-	    entelea_broker_decode(m->data + m->pos, n, p) ||
-	    entelea_action_deadline_check(p->request.deadline, &e->timebase,
-					  e->observed, &e->timebase,
-					  &e->timebase))
+	accepted(body, entry);
+	length = body->size - body->pos;
+	if (body->invalid || !ref->writer || !entry->revision ||
+	    !entry->stop_window ||
+	    !entry->owner.instance_id || !entry->owner.generation ||
+	    !entry->owner.credential_revision ||
+	    !entry->owner.security_revision ||
+	    !entry->owner.revocation_epoch || !entry->owner.scope_id ||
+	    entelea_broker_decode(body->data + body->pos, length, proposal) ||
+	    entelea_action_deadline_check(proposal->request.deadline,
+					  &entry->timebase,
+					  entry->observed, &entry->timebase,
+					  &entry->timebase))
 		return ENTELEA_E_CORRUPT;
-	if (j->sha256(m->data + m->pos, n, hash))
+	if (journal->sha256(body->data + body->pos, length, hash))
 		return ENTELEA_E_IO;
-	if (memcmp(hash, e->digest, 32) || p->subject != e->owner.subject_id ||
-	    p->target.device != ref->device ||
-	    e->owner.device_id != ref->device ||
-	    p->target.generation != ref->generation ||
-	    p->request.request_id != ref->request ||
-	    entelea_action_receipt_init(ref->request, ref->source, &e->receipt))
+	if (memcmp(hash, entry->digest, 32) ||
+	    proposal->subject != entry->owner.subject_id ||
+	    proposal->target.device != ref->device ||
+	    entry->owner.device_id != ref->device ||
+	    proposal->target.generation != ref->generation ||
+	    proposal->request.request_id != ref->request ||
+	    entelea_action_receipt_init(ref->request, ref->source,
+					&entry->receipt))
 		return ENTELEA_E_CONFLICT;
-	if (j->sha256(p->arguments, p->length, hash))
+	if (journal->sha256(proposal->arguments, proposal->length, hash))
 		return ENTELEA_E_IO;
-	if (memcmp(hash, p->digest, 32))
+	if (memcmp(hash, proposal->digest, 32))
 		return ENTELEA_E_CORRUPT;
-	e->call.idempotency_key = p->idempotency_key;
-	if (!p->scope.purpose &&
-	    entelea_action_envelope_decode(m->data + m->pos, n, &e->call))
+	entry->call.idempotency_key = proposal->idempotency_key;
+	if (!proposal->scope.purpose &&
+	    entelea_action_envelope_decode(body->data + body->pos,
+					   length, &entry->call))
 		return ENTELEA_E_CORRUPT;
-	return insert(b, e);
+	return insert(broker, entry);
 }
 
 /*
  * 非受理事件只能附加到已存在且绑定一致的请求。恢复复用相同
  * 状态迁移与资源核算，并重新验真外部证据，绝不调用执行端。
  */
-static entelea_result_t replay(struct entelea_broker *b, struct body *m)
+static entelea_result_t replay(struct entelea_broker *broker, struct body *body)
 {
-	struct entelea_admission_entry a = { 0 }, *e;
-	const struct entelea_broker_ref *ref = &a.view.ref;
-	struct broker_event ev = { 0 };
+	struct entelea_admission_entry saved = { 0 }, *entry;
+	const struct entelea_broker_ref *ref = &saved.view.ref;
+	struct broker_event event = { 0 };
 	size_t start;
 	entelea_result_t rc;
 
-	m->pos = 0;
-	header(m, &a, &ev);
-	if (m->invalid)
+	body->pos = 0;
+	header(body, &saved, &event);
+	if (body->invalid)
 		return ENTELEA_E_CORRUPT;
-	if (ref->device != b->storage->device_id ||
-	    ref->source != b->storage->source_id)
+	if (ref->device != broker->storage->device_id ||
+	    ref->source != broker->storage->source_id)
 		return ENTELEA_E_CONFLICT;
-	if (ev.type == BROKER_ACCEPT && !ev.cause) {
-		a.born = ev.ticks;
-		a.observed.ticks = a.born;
-		return load_call(b, m, &a);
+	if (event.type == BROKER_ACCEPT && !event.cause) {
+		saved.born = event.ticks;
+		saved.observed.ticks = saved.born;
+		return load_call(broker, body, &saved);
 	}
-	e = broker_find(b, ref->request, 0);
-	if (!e || memcmp(e->digest, a.digest, 32) ||
-	    ref->writer != e->view.ref.writer ||
-	    ref->generation != e->view.ref.generation)
+	entry = broker_find(broker, ref->request, 0);
+	if (!entry || memcmp(entry->digest, saved.digest, 32) ||
+	    ref->writer != entry->view.ref.writer ||
+	    ref->generation != entry->view.ref.generation)
 		return ENTELEA_E_CONFLICT;
-	start = m->pos;
-	if (ev.type == BROKER_PROOF) {
-		proof_fields(m, &ev.proof);
-		if (m->invalid)
+	start = body->pos;
+	if (event.type == BROKER_PROOF) {
+		proof_fields(body, &event.proof);
+		if (body->invalid)
 			return ENTELEA_E_CORRUPT;
-		if (!b->storage->runtime->verify)
+		if (!broker->storage->runtime->verify)
 			return ENTELEA_E_UNAVAILABLE;
-		rc = broker_status(b->storage->runtime->verify(
-			b->storage->runtime->context, &ev.proof));
+		rc = broker_status(broker->storage->runtime->verify(
+			broker->storage->runtime->context, &event.proof));
 		if (rc)
 			return rc;
 	}
@@ -530,32 +552,35 @@ static entelea_result_t replay(struct entelea_broker *b, struct body *m)
 	 * 拒绝未解释的尾部字段和倒退的入账刻度。
 	 * 历史证明可以迟到，记录本身的本机时序不能倒退。
 	 */
-	if (m->pos != m->size || ev.ticks < e->observed.ticks)
+	if (body->pos != body->size || event.ticks < entry->observed.ticks)
 		return ENTELEA_E_CORRUPT;
-	rc = publish(b, e, &ev, m, start);
+	rc = publish(broker, entry, &event, body, start);
 	return rc == ENTELEA_PENDING ? ENTELEA_E_CONFLICT : rc;
 }
 
 /* 原受理没有写入代次，不为其制造派发记录。零代次只可核对旧受理。 */
-static entelea_result_t import_old(struct entelea_broker *b, size_t index)
+static entelea_result_t import_old(struct entelea_broker *broker, size_t index)
 {
-	struct entelea_admission_entry e = { 0 };
+	struct entelea_admission_entry entry = { 0 };
 	struct entelea_call_bytes bytes;
-	entelea_result_t rc = entelea_admission_load(b->storage, index, &e);
+	entelea_result_t rc = entelea_admission_load(broker->storage,
+						     index, &entry);
 
 	if (rc)
 		return rc;
-	broker_import(&e.call, &e.proposal);
-	entelea_call_encode(&e.call, &bytes);
-	if (b->storage->journal->sha256(bytes.data, bytes.size, e.digest))
+	broker_import(&entry.call, &entry.proposal);
+	entelea_call_encode(&entry.call, &bytes);
+	if (broker->storage->journal->sha256(bytes.data, bytes.size,
+					     entry.digest))
 		return ENTELEA_E_IO;
-	e.legacy = true;
-	e.born = e.observed.ticks;
-	e.view.ref = (struct entelea_broker_ref){
-		e.owner.device_id, e.receipt.source_id, e.receipt.request_id,
-		e.call.target.generation, 0
+	entry.legacy = true;
+	entry.born = entry.observed.ticks;
+	entry.view.ref = (struct entelea_broker_ref){
+		entry.owner.device_id, entry.receipt.source_id,
+			entry.receipt.request_id,
+		entry.call.target.generation, 0
 	};
-	return insert(b, &e);
+	return insert(broker, &entry);
 }
 
 /* 记录头固定为 32 字节整笔摘要，不能拿首段校验值代替。 */
@@ -573,81 +598,121 @@ static bool body_matches(const uint8_t *expected, const uint8_t *actual)
 	return !entelea_digest_equal(&saved, &computed, &same) && same;
 }
 
-/*
- * 每段先由日志验证两个副本。格式只允许向前升级，且必须从首段
- * 开始切换。孤立的未发布前缀可以跳过，但不能与下一笔拼接。
+/**
+ * struct replay_record - 扫描物理分段时保留的一笔逻辑事件
+ * @body: 只按已验证的段长追加，完整后从头解码。
+ * @origin: 首段在账本中从 1 开始的物理序号，续段必须引用同一序号。
+ * @digest: 首段携带的整笔摘要，各段须一致，末段到齐后再按正文复算。
+ *
+ * 缓冲区只在本次恢复中使用。新首段可替换未发布的前缀，不能把两个
+ * 不同事务的片段拼接为可重放事件。
  */
-static entelea_result_t scan(struct entelea_broker *b, size_t count)
+struct replay_record {
+	struct body body;
+	uint64_t origin;
+	uint8_t digest[ENTELEA_SHA256_BYTES];
+};
+
+/*
+ * journal 已核实单段封印和两个副本。此处再核对它在逻辑事件中的位置。
+ * number 和 origin 从 1 开始，offset 是从 0 开始的字节偏移。
+ */
+static entelea_result_t
+append_segment(struct replay_record *pending,
+	       const struct entelea_journal_record *record, size_t index)
 {
-	const struct entelea_journal *j = b->storage->journal;
-	struct body m = { .reading = true };
-	struct entelea_journal_record record;
-	const uint8_t *p = record.data;
-	uint8_t expected[32], actual[32];
-	size_t i, first = 0, n;
+	struct body *body = &pending->body;
+	const uint8_t *data = record->data;
+	struct entelea_bytes segment = { data, SEGMENT_PREFIX };
+	uint64_t number, origin, total, offset;
+	size_t pos = 2, length;
+
+	if (record->size <= SEGMENT_HEADER ||
+	    entelea_read_u64_be(segment, &pos, &number) ||
+	    entelea_read_u64_be(segment, &pos, &origin) ||
+	    entelea_read_u64_be(segment, &pos, &total) ||
+	    entelea_read_u64_be(segment, &pos, &offset) ||
+	    number != index + 1 || total > BODY_MAX)
+		return ENTELEA_E_CORRUPT;
+
+	if (!offset) {
+		pending->origin = number;
+		body->format = data[0];
+		body->pos = 0;
+		body->size = (size_t)total;
+		memcpy(pending->digest, data + SEGMENT_PREFIX,
+		       sizeof(pending->digest));
+	}
+	/* 非末段必须写满。先查剩余空间，再计算末段位置和复制长度。 */
+	length = record->size - SEGMENT_HEADER;
+	if (data[0] != body->format || origin != pending->origin ||
+	    offset != body->pos || total != body->size ||
+	    length > body->size - body->pos ||
+	    data[1] != (body->pos + length == body->size) ||
+	    (!data[1] && length != CHUNK) ||
+	    memcmp(pending->digest, data + SEGMENT_PREFIX,
+		   sizeof(pending->digest)))
+		return ENTELEA_E_CORRUPT;
+
+	memcpy(body->data + body->pos, data + SEGMENT_HEADER, length);
+	body->pos += length;
+	return ENTELEA_OK;
+}
+
+/* 整笔摘要通过后才允许重建索引、回执及额度。途中失败直接停止扫描。 */
+static entelea_result_t
+replay_complete(struct entelea_broker *broker, struct replay_record *pending)
+{
+	const struct entelea_journal *journal = broker->storage->journal;
+	struct body *body = &pending->body;
+	uint8_t actual[ENTELEA_SHA256_BYTES];
 	entelea_result_t rc;
+
+	if (journal->sha256(body->data, body->size, actual))
+		return ENTELEA_E_IO;
+	if (!body_matches(pending->digest, actual))
+		return ENTELEA_E_CORRUPT;
+	rc = replay(broker, body);
+	if (rc)
+		return rc;
+
+	/* 已发布事件不能再接续段。下一个首段会重设格式、总长和摘要。 */
+	body->size = 0;
+	body->pos = 0;
+	return ENTELEA_OK;
+}
+
+/*
+ * 账本格式只能向前升级。latest 约束整份账本，pending.body.format
+ * 约束单笔事件。扫描结束时若只见到未完成前缀，保留提交下界但不发布。
+ */
+static entelea_result_t scan(struct entelea_broker *broker, size_t count)
+{
+	const struct entelea_journal *journal = broker->storage->journal;
+	struct replay_record pending = { .body.reading = true };
+	struct entelea_journal_record record;
 	uint8_t latest = ADMISSION_ONLY;
+	entelea_result_t rc;
+	size_t i;
 
 	for (i = 0; i < count; i++) {
-		struct entelea_bytes hdr = { p, SEGMENT_PREFIX };
-		uint64_t number, origin, total, offset;
-		size_t pos = 2;
-
-		rc = entelea_journal_read(j, i, &record);
+		rc = entelea_journal_read(journal, i, &record);
 		if (rc)
 			return rc;
-		if (!record.size || p[0] < latest || p[0] > SIGNED_RESULTS)
+		if (!record.size || record.data[0] < latest ||
+		    record.data[0] > SIGNED_RESULTS)
 			return ENTELEA_E_CORRUPT;
-		latest = p[0];
+
+		latest = record.data[0];
 		if (latest == ADMISSION_ONLY) {
-			rc = import_old(b, i);
-			if (rc)
-				return rc;
-			continue;
+			rc = import_old(broker, i);
+		} else {
+			rc = append_segment(&pending, &record, i);
+			if (!rc && record.data[1])
+				rc = replay_complete(broker, &pending);
 		}
-		if (record.size <= SEGMENT_HEADER ||
-		    entelea_read_u64_be(hdr, &pos, &number) ||
-		    entelea_read_u64_be(hdr, &pos, &origin) ||
-		    entelea_read_u64_be(hdr, &pos, &total) ||
-		    entelea_read_u64_be(hdr, &pos, &offset) ||
-		    number != i + 1 || total > BODY_MAX)
-			return ENTELEA_E_CORRUPT;
-		if (!offset) {
-			first = i;
-			m.format = latest;
-			m.pos = 0;
-			m.size = (size_t)total;
-			memcpy(expected, p + SEGMENT_PREFIX, 32);
-		}
-		n = record.size - SEGMENT_HEADER;
-
-		/*
-		 * 分段必须连续、非末段必须写满、末段位必须与总长一致。
-		 * 每次追加前先校验剩余空间，再复制正文。
-		 */
-		if (latest != m.format || origin != first + 1 ||
-		    offset != m.pos || total != m.size || n > m.size - m.pos ||
-		    p[1] != (m.pos + n == m.size) || (!p[1] && n != CHUNK) ||
-		    memcmp(expected, p + SEGMENT_PREFIX, 32))
-			return ENTELEA_E_CORRUPT;
-		memcpy(m.data + m.pos, p + SEGMENT_HEADER, n);
-		m.pos += n;
-		if (!p[1])
-			continue;
-
-		/*
-		 * 段内封印正确不能保证来自同一笔记录。重算整笔摘要后
-		 * 才能让该事件参与索引、回执和额度重建。
-		 */
-		if (j->sha256(m.data, m.size, actual))
-			return ENTELEA_E_IO;
-		if (!body_matches(expected, actual))
-			return ENTELEA_E_CORRUPT;
-		rc = replay(b, &m);
 		if (rc)
 			return rc;
-		m.size = 0;
-		m.pos = 0;
 	}
 	return ENTELEA_OK;
 }
@@ -656,45 +721,45 @@ static entelea_result_t scan(struct entelea_broker *b, size_t count)
  * 先关闭新准入，再按提交点顺序恢复。只有完整核对后才允许
  * 下调占用。部分恢复失败时保留每一维的较大值，防止误放额度。
  */
-entelea_result_t broker_restore(struct entelea_broker *b,
+entelea_result_t broker_restore(struct entelea_broker *broker,
 				const struct entelea_broker_storage *storage)
 {
-	size_t count, i, previous = b->held_slots;
-	struct entelea_cost prior = b->charged;
+	size_t count, i, previous = broker->held_slots;
+	struct entelea_cost prior = broker->charged;
 	entelea_result_t rc;
 
-	b->blocked = true;
-	b->storage = storage;
-	b->writer = storage->runtime->writer;
-	rc = broker_writer(b);
+	broker->blocked = true;
+	broker->storage = storage;
+	broker->writer = storage->runtime->writer;
+	rc = broker_writer(broker);
 	if (!rc)
 		rc = entelea_journal_count(storage->journal, &count);
 	if (rc)
 		return rc;
-	if (count < b->committed_floor)
+	if (count < broker->committed_floor)
 		return ENTELEA_E_CONFLICT;
-	b->committed_floor = count;
-	b->count = 0;
+	broker->committed_floor = count;
+	broker->count = 0;
 
 	/*
 	 * 排队凭据只在原内存队列中有效。清除队列但不回退序号，
 	 * 同一进程重新恢复后也不能用旧凭据领取下一笔判定。
 	 */
-	memset(b->queue, 0, sizeof(b->queue));
-	rc = scan(b, count);
-	for (i = 0; i < b->count; i++)
-		b->entries[i].restored = true;
+	memset(broker->queue, 0, sizeof(broker->queue));
+	rc = scan(broker, count);
+	for (i = 0; i < broker->count; i++)
+		broker->entries[i].restored = true;
 	if (rc) {
-		if (b->held_slots < previous)
-			b->held_slots = previous;
+		if (broker->held_slots < previous)
+			broker->held_slots = previous;
 		for (i = 0; i < ENTELEA_COST_COUNT; i++)
-			if (b->charged.value[i] < prior.value[i])
-				b->charged.value[i] = prior.value[i];
-		b->held.cpu_us = b->charged.value[0];
-		b->held.memory_bytes = b->charged.value[1];
+			if (broker->charged.value[i] < prior.value[i])
+				broker->charged.value[i] = prior.value[i];
+		broker->held.cpu_us = broker->charged.value[0];
+		broker->held.memory_bytes = broker->charged.value[1];
 		return rc;
 	}
-	rc = broker_account(b);
-	b->blocked = rc != ENTELEA_OK;
+	rc = broker_account(broker);
+	broker->blocked = rc != ENTELEA_OK;
 	return rc;
 }

@@ -73,17 +73,19 @@ static bool check_fields(void)
 		.timebase = mapping,
 	};
 	struct entelea_identity_binding binding = { .channel = &channel };
-	struct entelea_principal *p = &binding.principal;
+	struct entelea_principal *principal = &binding.principal;
 	uint64_t *fields[] = {
-		&p->device_id, &p->subject_id, &p->instance_id, &p->scope_id,
-		&p->generation, &p->credential_revision, &p->security_revision,
-		&p->revocation_epoch,
+		&principal->device_id, &principal->subject_id,
+			&principal->instance_id, &principal->scope_id,
+		&principal->generation, &principal->credential_revision,
+			&principal->security_revision,
+		&principal->revocation_epoch,
 	};
 	size_t i;
 
 	/* 前四项替换身份或范围，后四项只改变已有身份的有效版本。 */
 	for (i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
-		*p = observer_client;
+		*principal = observer_client;
 		*fields[i] ^= UINT64_C(1) << 32;
 		CHECK(refused(&channel, &binding, before, &mapping,
 			      i < 4 ? ENTELEA_E_PERM : ENTELEA_E_STALE));

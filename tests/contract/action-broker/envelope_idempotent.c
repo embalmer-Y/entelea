@@ -69,12 +69,12 @@ static bool check_handoff(const uint8_t *data, size_t size, size_t start,
 			  enum expectation expected)
 {
 	entelea_instant_t deadline;
-	uint64_t id;
+	uint64_t request_id;
 	uint32_t kind;
 	size_t offset;
 	entelea_result_t code;
 
-	code = entelea_action_envelope_read_request_id(data, size, &id,
+	code = entelea_action_envelope_read_request_id(data, size, &request_id,
 						       &offset);
 	if (code != ENTELEA_OK)
 		return false;

@@ -18,7 +18,7 @@ fi
 
 out=build/windows-x86_64/ucrt64/broker-admission
 mkdir -p "$out"
-flags=(-std=c11 -Wall -Wextra -Werror -Wconversion -pedantic-errors
+flags=(-std=c11 -Wall -Wextra -Wshadow -Werror -Wconversion -pedantic-errors
 	-fshort-enums -Iframework/common/include)
 identity=-Iframework/safety-identity/include
 delivery=-Iframework/update-delivery/include
@@ -55,7 +55,7 @@ done
 for name in broker admission_record "${lifecycle[@]}"; do
 	compile_module "framework/action-broker/src/$name.c" "${broker[@]}"
 done
-compile_module framework/host/src/host_diagnostics.c
+compile_module framework/host/src/host_diagnostics.c -Iframework/host/include
 compile_module framework/host/src/host_clock.c
 
 test_flags=("${broker[@]}" -Itests/support)
@@ -75,8 +75,8 @@ echo 'PASS: Full read-only envelope and canonical bytes'
 "$out/test-journal.exe"
 echo 'PASS: Mirrored journal, critical audit and commit boundary'
 
-"$cc" "${flags[@]}" "${test_flags[@]}" -iquote framework/host/src \
-	tests/integration/broker-admission/admission.c "${calls[@]}" \
+"$cc" "${flags[@]}" "${test_flags[@]}" -Iframework/host/include \
+	-iquote framework/host/src tests/integration/broker-admission/admission.c "${calls[@]}" \
 	"${journal[@]}" "$out"/{identity,delivery,app_discovery,time}.o \
 	"$out"/{action_request,action_receipt,admission_record,broker}.o \
 	"${objects[@]}" "$out"/{sha256_ucrt64,host_diagnostics}.o -lbcrypt \
@@ -92,10 +92,31 @@ echo 'PASS: Admission, replay, faults, recovery and 32 two-thread races'
 "$out/test-consumers.exe"
 
 # 新模块仍链接同一份生产对象。测试可读取模块内部的规范编码器。
-for suite in contract/action-broker/proposal integration/action-broker/lifecycle; do
+for suite in contract/action-broker/proposal \
+	integration/action-broker/lifecycle integration/action-broker/round; do
 	test_exe="$out/test-${suite##*/}.exe"
 	"$cc" "${flags[@]}" "${test_flags[@]}" -iquote framework/action-broker/src \
 		"tests/$suite.c" "${calls[@]}" "${journal[@]}" "${objects[@]}" \
+		"$out"/{identity,delivery,app_discovery,time,action_request}.o \
+		"$out"/{action_receipt,admission_record,broker,sha256_ucrt64}.o \
+		-lbcrypt -o "$test_exe"
+	"$test_exe"
+done
+
+# 宿主与 Broker 复用同一组生产对象和测试介质。Windows 线程只用于测试。
+host=(-Iframework/host/include -iquote framework/host/src)
+host_objects=("$out"/{host_clock,host_diagnostics}.o)
+for name in task_buffer task_slot host_lifecycle host_task runtime runtime_slots \
+	runtime_local runtime_broker; do
+	compile_module "framework/host/src/$name.c" "${broker[@]}" "${host[@]}"
+	host_objects+=("$out/$name.o")
+done
+for suite in local actions parallel; do
+	test_exe="$out/test-host-$suite.exe"
+	"$cc" "${flags[@]}" "${test_flags[@]}" "${host[@]}" \
+		-iquote framework/action-broker/src \
+		"tests/integration/host/$suite.c" "${host_objects[@]}" \
+		"${calls[@]}" "${journal[@]}" "${objects[@]}" \
 		"$out"/{identity,delivery,app_discovery,time,action_request}.o \
 		"$out"/{action_receipt,admission_record,broker,sha256_ucrt64}.o \
 		-lbcrypt -o "$test_exe"

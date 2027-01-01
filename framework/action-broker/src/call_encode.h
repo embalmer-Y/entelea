@@ -24,7 +24,7 @@ void entelea_call_encode_request(struct entelea_call_bytes *out,
  * 写出完整只读调用，覆盖 out 先前内容。此步骤只确定字段顺序
  * 和表示，调用者还须单独验证语义、摘要与许可。
  */
-void entelea_call_encode(const struct entelea_action_envelope *call,
+void entelea_call_encode(const struct entelea_action_envelope *envelope,
 			 struct entelea_call_bytes *out);
 
 #endif /* ENTELEA_CALL_ENCODE_H */

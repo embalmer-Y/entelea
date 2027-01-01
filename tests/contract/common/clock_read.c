@@ -53,7 +53,7 @@ struct test_source {
 static entelea_result_t read_sample(void *context, entelea_instant_t *out)
 {
 	struct test_source *source = context;
-	const struct read_case *c;
+	const struct read_case *test_case;
 
 	if (!source) {
 		*out = (entelea_instant_t){ 3, 42 };
@@ -61,13 +61,13 @@ static entelea_result_t read_sample(void *context, entelea_instant_t *out)
 	}
 
 	source->calls++;
-	c = source->current;
+	test_case = source->current;
 	/* 非零刻度缺少标识时只写刻度，另用全零时点检查显式写零。 */
-	if (!c->sample.clock_id && c->sample.ticks)
-		out->ticks = c->sample.ticks;
+	if (!test_case->sample.clock_id && test_case->sample.ticks)
+		out->ticks = test_case->sample.ticks;
 	else
-		*out = c->sample;
-	return c->reported;
+		*out = test_case->sample;
+	return test_case->reported;
 }
 
 int main(void)
@@ -100,16 +100,16 @@ int main(void)
 	}
 
 	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-		const struct read_case *c = &cases[i];
+		const struct read_case *test_case = &cases[i];
 		entelea_instant_t expected = out;
 		entelea_result_t result;
 
 		/* 预期输出取决于合同，不能根据被测函数的实际返回值选择。 */
-		if (c->expected == ENTELEA_OK)
-			expected = c->sample;
-		source.current = c;
+		if (test_case->expected == ENTELEA_OK)
+			expected = test_case->sample;
+		source.current = test_case;
 		result = entelea_clock_read(&clock, &out);
-		if (result != c->expected || source.calls != i + 1 ||
+		if (result != test_case->expected || source.calls != i + 1 ||
 		    out.clock_id != expected.clock_id ||
 		    out.ticks != expected.ticks) {
 			fprintf(stderr, "cases[%zu]: result=%" PRId32

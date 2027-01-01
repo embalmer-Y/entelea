@@ -85,34 +85,37 @@ entelea_clock_check_progress(entelea_instant_t previous,
 }
 
 entelea_result_t
-entelea_instant_compare(entelea_instant_t a,
-			const struct entelea_timebase *a_saved,
-			entelea_instant_t b,
-			const struct entelea_timebase *b_saved,
+entelea_instant_compare(entelea_instant_t left,
+			const struct entelea_timebase *left_saved,
+			entelea_instant_t right,
+			const struct entelea_timebase *right_saved,
 			const struct entelea_timebase *current, int *order)
 {
-	entelea_result_t a_result, b_result;
+	entelea_result_t left_result, right_result;
 
 	if (!order)
 		return ENTELEA_E_INVALID;
 
 	/* 两份旧快照可能彼此相同，却都属于重启前的起点。 */
-	a_result = entelea_instant_check_timebase(a, a_saved, current);
-	b_result = entelea_instant_check_timebase(b, b_saved, current);
+	left_result = entelea_instant_check_timebase(left, left_saved,
+						     current);
+	right_result = entelea_instant_check_timebase(right, right_saved,
+						      current);
 
 	/* 先核对两侧再按错误类别返回，避免交换参数改变错误码。 */
-	if (a_result == ENTELEA_E_UNAVAILABLE ||
-	    b_result == ENTELEA_E_UNAVAILABLE)
+	if (left_result == ENTELEA_E_UNAVAILABLE ||
+	    right_result == ENTELEA_E_UNAVAILABLE)
 		return ENTELEA_E_UNAVAILABLE;
-	if (a_result == ENTELEA_E_INVALID || b_result == ENTELEA_E_INVALID)
+	if (left_result == ENTELEA_E_INVALID ||
+	    right_result == ENTELEA_E_INVALID)
 		return ENTELEA_E_INVALID;
-	if (a_result != ENTELEA_OK || b_result != ENTELEA_OK)
+	if (left_result != ENTELEA_OK || right_result != ENTELEA_OK)
 		return ENTELEA_E_STALE;
 
 	/* 直接比较无符号刻度，避免相减回绕或转成有符号数时丢失范围。 */
-	if (a.ticks < b.ticks)
+	if (left.ticks < right.ticks)
 		*order = -1;
-	else if (a.ticks > b.ticks)
+	else if (left.ticks > right.ticks)
 		*order = 1;
 	else
 		*order = 0;

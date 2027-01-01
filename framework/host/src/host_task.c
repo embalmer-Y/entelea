@@ -35,23 +35,25 @@ static void note_event(struct entelea_host *host,
 }
 
 static entelea_result_t check_id(const struct entelea_host *host,
-				 struct entelea_task_id id)
+				 struct entelea_task_id task_id)
 {
-	if (!host || !id.generation || !id.sequence)
+	if (!host || !task_id.generation || !task_id.sequence)
 		return ENTELEA_E_INVALID;
 
 	/* 即使编号还没变，回收后的重复通知也不能操作已空的槽。 */
 	if (host->slot.state != ENTELEA_TASK_SLOT_OCCUPIED ||
-	    id.generation != host->generation || id.sequence != host->sequence)
+	    task_id.generation != host->generation ||
+	    task_id.sequence != host->sequence)
 		return ENTELEA_E_STALE;
 
 	return ENTELEA_OK;
 }
 
-static entelea_result_t check_deadline(struct entelea_host_clock *clock,
-				       const struct entelea_host_task *task,
-				       const struct entelea_timebase *current,
-				       entelea_instant_t *observed)
+entelea_result_t
+entelea_host_deadline(struct entelea_host_clock *clock,
+		      const struct entelea_host_task *task,
+		      const struct entelea_timebase *current,
+		      entelea_instant_t *observed)
 {
 	entelea_instant_t now;
 	entelea_result_t result;
@@ -124,8 +126,8 @@ entelea_host_submit(struct entelea_host *host, struct entelea_task_input input,
 		if (!deadline_saved)
 			return ENTELEA_E_UNAVAILABLE;
 		next.deadline_saved = *deadline_saved;
-		result = check_deadline(&host->clock, &next, current,
-					&observed);
+		result = entelea_host_deadline(&host->clock, &next, current,
+					       &observed);
 		if (result != ENTELEA_OK)
 			return result;
 	}
@@ -145,10 +147,7 @@ static void try_reclaim(struct entelea_host *host, entelea_instant_t observed)
 {
 	const struct entelea_host_task *task = &host->task;
 
-	if (task->phase != ENTELEA_TASK_RELEASED)
-		return;
-	if (task->delivery != ENTELEA_TASK_ACKED &&
-	    task->delivery != ENTELEA_TASK_ABANDONED)
+	if (!entelea_host_reclaimable(task))
 		return;
 
 	host->slot = (struct entelea_task_slot){
@@ -183,7 +182,8 @@ static entelea_result_t handoff(struct entelea_host *host,
 	if (host->state == ENTELEA_HOST_CLOSING)
 		return finish_without_handoff(host, ENTELEA_E_NOT_SENT,
 					      no_sample);
-	result = check_deadline(&host->clock, &host->task, current, &observed);
+	result = entelea_host_deadline(&host->clock, &host->task,
+				      current, &observed);
 	if (result != ENTELEA_OK)
 		return finish_without_handoff(host, result, observed);
 
@@ -226,9 +226,9 @@ entelea_result_t entelea_host_request_stop(struct entelea_host *host)
 }
 
 entelea_result_t entelea_host_cancel(struct entelea_host *host,
-				     struct entelea_task_id id)
+				     struct entelea_task_id task_id)
 {
-	entelea_result_t status = check_id(host, id);
+	entelea_result_t status = check_id(host, task_id);
 
 	if (status != ENTELEA_OK)
 		return status;
@@ -255,9 +255,9 @@ entelea_result_t entelea_host_cancel(struct entelea_host *host,
  * 执行端报告本标识的累计值。未知、已知零、已执行只能向前变化。
  * 先核对证据再改任何状态，避免冲突报告中的释放位导致过早回收。
  */
-static entelea_result_t
-check_execution(const struct entelea_host_task *task,
-		const struct entelea_task_report *report)
+entelea_result_t
+entelea_host_execution(const struct entelea_host_task *task,
+		       const struct entelea_task_report *report)
 {
 	if (!report->execution_known) {
 		if (report->execution_count ||
@@ -298,7 +298,7 @@ static entelea_result_t poll_task(struct entelea_host *host,
 	    (report->result == ENTELEA_PENDING && report->released))
 		return ENTELEA_E_STATE;
 
-	result = check_execution(task, report);
+	result = entelea_host_execution(task, report);
 	if (result != ENTELEA_OK)
 		return result;
 
@@ -326,7 +326,8 @@ static entelea_result_t check_wait(struct entelea_host *host,
 	if (host->task.result != ENTELEA_PENDING)
 		return ENTELEA_OK;
 
-	result = check_deadline(&host->clock, &host->task, current, observed);
+	result = entelea_host_deadline(&host->clock, &host->task,
+				      current, observed);
 	if (result != ENTELEA_OK)
 		host->task.result = result;
 	return result;
@@ -435,7 +436,7 @@ entelea_result_t entelea_host_step(struct entelea_host *host,
 }
 
 entelea_result_t entelea_host_query(struct entelea_host *host,
-				    struct entelea_task_id id,
+				    struct entelea_task_id task_id,
 				    struct entelea_task_output output,
 				    entelea_result_t *result)
 {
@@ -444,7 +445,7 @@ entelea_result_t entelea_host_query(struct entelea_host *host,
 
 	if (!result || !entelea_task_output_is_valid(output))
 		return ENTELEA_E_INVALID;
-	status = check_id(host, id);
+	status = check_id(host, task_id);
 	if (status != ENTELEA_OK)
 		return status;
 
@@ -473,9 +474,9 @@ entelea_result_t entelea_host_query(struct entelea_host *host,
 }
 
 entelea_result_t entelea_host_ack(struct entelea_host *host,
-				  struct entelea_task_id id)
+				  struct entelea_task_id task_id)
 {
-	entelea_result_t status = check_id(host, id);
+	entelea_result_t status = check_id(host, task_id);
 
 	if (status != ENTELEA_OK)
 		return status;
@@ -490,9 +491,9 @@ entelea_result_t entelea_host_ack(struct entelea_host *host,
 }
 
 entelea_result_t entelea_host_abandon(struct entelea_host *host,
-				      struct entelea_task_id id)
+				      struct entelea_task_id task_id)
 {
-	entelea_result_t status = check_id(host, id);
+	entelea_result_t status = check_id(host, task_id);
 
 	if (status != ENTELEA_OK)
 		return status;

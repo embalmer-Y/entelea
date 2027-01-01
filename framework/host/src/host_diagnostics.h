@@ -2,13 +2,12 @@
 #ifndef ENTELEA_HOST_DIAGNOSTICS_H
 #define ENTELEA_HOST_DIAGNOSTICS_H
 
-#include "task_id.h"
-
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #include <entelea/result.h>
+#include <entelea/task_id.h>
 #include <entelea/time.h>
 
 /* 最小宿主只保留八项普通事件。关键控制路径不向这里申请容量。 */

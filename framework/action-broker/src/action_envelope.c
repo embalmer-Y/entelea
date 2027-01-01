@@ -83,7 +83,7 @@ static entelea_result_t
 read_id_at(const uint8_t *data, size_t size, size_t offset,
 	   uint64_t *request_id, size_t *next_offset)
 {
-	uint64_t id;
+	uint64_t decoded_id;
 	size_t width;
 
 	/*
@@ -95,11 +95,12 @@ read_id_at(const uint8_t *data, size_t size, size_t offset,
 		return ENTELEA_E_INVALID;
 
 	offset += 2;
-	width = entelea_action_read_uint(data + offset, size - offset, &id);
-	if (!width || !id)
+	width = entelea_action_read_uint(data + offset, size - offset,
+					 &decoded_id);
+	if (!width || !decoded_id)
 		return ENTELEA_E_INVALID;
 
-	*request_id = id;
+	*request_id = decoded_id;
 	*next_offset = offset + width;
 	return ENTELEA_OK;
 }
@@ -228,34 +229,34 @@ entelea_action_envelope_read_idempotent(const uint8_t *data, size_t size,
 }
 
 entelea_result_t
-entelea_request_body_read(const uint8_t *data, size_t size, size_t *position,
+entelea_request_body_read(const uint8_t *data, size_t size, size_t *offset,
 			  struct entelea_action_request *out)
 {
 	struct entelea_action_request request;
 	entelea_result_t result;
-	size_t offset;
+	size_t next_offset;
 
-	if (!data || !position || !out || *position > size)
+	if (!data || !offset || !out || *offset > size)
 		return ENTELEA_E_INVALID;
 
-	result = read_id_at(data, size, *position, &request.request_id,
-			    &offset);
+	result = read_id_at(data, size, *offset, &request.request_id,
+			    &next_offset);
 	if (result != ENTELEA_OK)
 		return result;
 	/* 偏移始终相对同一片段。按请求内的编号顺序接续，不能跳过字段。 */
 	result = entelea_action_envelope_read_target_kind(data, size,
 							  &request.target_kind,
-							  &offset);
+							  &next_offset);
 	if (result != ENTELEA_OK)
 		return result;
 	result = entelea_action_envelope_read_deadline(data, size,
 						       &request.deadline,
-						       &offset);
+						       &next_offset);
 	if (result != ENTELEA_OK)
 		return result;
 	result = entelea_action_envelope_read_idempotent(data, size,
 							 &request.idempotent,
-							 &offset);
+							 &next_offset);
 	if (result != ENTELEA_OK)
 		return result;
 
@@ -263,7 +264,7 @@ entelea_request_body_read(const uint8_t *data, size_t size, size_t *position,
 		return ENTELEA_E_INVALID;
 
 	*out = request;
-	*position = offset;
+	*offset = next_offset;
 	return ENTELEA_OK;
 }
 

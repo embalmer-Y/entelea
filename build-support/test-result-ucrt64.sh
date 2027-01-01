@@ -20,7 +20,7 @@ fi
 out=build/windows-x86_64/ucrt64
 mkdir -p "$out"
 # 即使编译器压缩枚举，公开的结果字段仍须保留 32 位。
-cflags=(-std=c11 -Wall -Wextra -Werror -Wconversion -pedantic-errors
+cflags=(-std=c11 -Wall -Wextra -Wshadow -Werror -Wconversion -pedantic-errors
 	-fshort-enums -Iframework/common/include)
 "$cc" "${cflags[@]}" tests/contract/common/result.c -o "$out/test-result.exe"
 "$out/test-result.exe"
@@ -95,9 +95,9 @@ echo 'PASS: Host task input length and bounded writes'
 echo 'PASS: Host clock binding and unbinding'
 
 # 诊断记录由调用方提供。这组单元测试单独检查前两步的逆序清理。
-"$cc" "${cflags[@]}" -c framework/host/src/host_diagnostics.c \
+"$cc" "${host_flags[@]}" -c framework/host/src/host_diagnostics.c \
 	-o "$out/host_diagnostics.o"
-"$cc" "${cflags[@]}" -iquote framework/host/src -Itests/support \
+"$cc" "${host_flags[@]}" -iquote framework/host/src -Itests/support \
 	tests/unit/host/host_diagnostics.c "$out/host_diagnostics.o" \
 	"$out/host_clock.o" "$out/time.o" -o "$out/test-host-diagnostics.exe"
 "$out/test-host-diagnostics.exe"
@@ -105,7 +105,7 @@ echo 'PASS: Host diagnostic binding, bounded queue and counter limits'
 
 # 槽本身不依赖诊断或时钟。这组单元测试由驱动组合三项资源。
 "$cc" "${cflags[@]}" -c framework/host/src/task_slot.c -o "$out/task_slot.o"
-"$cc" "${cflags[@]}" -iquote framework/host/src -Itests/support \
+"$cc" "${host_flags[@]}" -iquote framework/host/src -Itests/support \
 	tests/unit/host/task_slot.c "$out/task_slot.o" \
 	"$out/host_diagnostics.o" "$out/host_clock.o" "$out/time.o" \
 	-o "$out/test-task-slot.exe"

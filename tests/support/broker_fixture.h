@@ -37,7 +37,8 @@ static const struct entelea_resource_grant grant = {
 };
 
 /* 每个场景从独立的空介质开始。准备后有内部引用，不能移动夹具。 */
-static bool prepare_capacity(struct fixture *f, size_t slots, size_t records,
+static bool prepare_capacity(struct fixture *fixture,
+			     size_t slots, size_t records,
 			     struct entelea_call_budget capacity)
 {
 	const struct entelea_app_binding verified = {
@@ -47,13 +48,13 @@ static bool prepare_capacity(struct fixture *f, size_t slots, size_t records,
 		.scope_id = 37,
 	};
 
-	*f = (struct fixture){
+	*fixture = (struct fixture){
 		.storage = {
 			.device_id = observer_client.device_id,
 			.source_id = 7,
 			.slots = slots,
 			.capacity = capacity,
-			.journal = &f->journal,
+			.journal = &fixture->journal,
 		},
 		.channel = {
 			.authenticated = observer_client,
@@ -61,7 +62,7 @@ static bool prepare_capacity(struct fixture *f, size_t slots, size_t records,
 			.timebase = mapping,
 		},
 		.identity = {
-			.channel = &f->channel,
+			.channel = &fixture->channel,
 			.principal = observer_client,
 		},
 		.qualification = {
@@ -77,8 +78,8 @@ static bool prepare_capacity(struct fixture *f, size_t slots, size_t records,
 			.timebase = mapping,
 		},
 		.current = {
-			.runtime = &f->runtime,
-			.qualification = &f->qualification,
+			.runtime = &fixture->runtime,
+			.qualification = &fixture->qualification,
 			.now = before,
 			.current = &mapping,
 		},
@@ -102,26 +103,28 @@ static bool prepare_capacity(struct fixture *f, size_t slots, size_t records,
 		},
 		.context = {
 			.source_id = 7,
-			.channel = &f->channel,
-			.identity = &f->identity,
-			.apps = &f->registry,
-			.current = &f->current,
+			.channel = &fixture->channel,
+			.identity = &fixture->identity,
+			.apps = &fixture->registry,
+			.current = &fixture->current,
 			.requirements = &requirements,
-			.policy = &f->policy,
-			.approval = &f->approval,
+			.policy = &fixture->policy,
+			.approval = &fixture->approval,
 			.adapter_available = true,
 		},
 	};
-	memcpy(f->policy.auth_digest, verified_auth, 32);
-	memcpy(f->policy.scope_digest, verified_scope, 32);
-	memcpy(f->approval.call_digest, approved_first, 32);
-	f->journal = test_journal(&f->medium);
-	f->journal.capacity = records;
-	CHECK(entelea_app_register(&f->registry, &verified, &f->current) ==
+	memcpy(fixture->policy.auth_digest, verified_auth, 32);
+	memcpy(fixture->policy.scope_digest, verified_scope, 32);
+	memcpy(fixture->approval.call_digest, approved_first, 32);
+	fixture->journal = test_journal(&fixture->medium);
+	fixture->journal.capacity = records;
+	CHECK(entelea_app_register(&fixture->registry, &verified,
+				   &fixture->current) ==
 	      ENTELEA_OK);
 	CHECK(entelea_action_envelope_decode(message, sizeof(message),
-					     &f->call) == ENTELEA_OK);
-	CHECK(entelea_broker_recover(&f->broker, &f->storage) == ENTELEA_OK);
+					     &fixture->call) == ENTELEA_OK);
+	CHECK(entelea_broker_recover(&fixture->broker,
+				     &fixture->storage) == ENTELEA_OK);
 	return true;
 }
 

@@ -19,7 +19,7 @@ fi
 
 out=build/windows-x86_64/ucrt64/app-discovery
 mkdir -p "$out"
-common=(-std=c11 -Wall -Wextra -Werror -Wconversion -pedantic-errors
+common=(-std=c11 -Wall -Wextra -Wshadow -Werror -Wconversion -pedantic-errors
 	-fshort-enums -Iframework/common/include)
 identity=-Iframework/safety-identity/include
 delivery=-Iframework/update-delivery/include

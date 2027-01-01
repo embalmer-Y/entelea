@@ -57,8 +57,12 @@ struct entelea_journal {
  * @journal: 独占借用的后端。
  * @out: 成功时写入可信记录条数，失败保持原值。
  *
+ * 只核对两份提交点与容量，不逐条读回或修复数据。分歧时不能取较大
+ * 或较小的一份继续写。调用者须隔离该后端并核实实际提交状态。
+ *
  * Return: 一致为 ENTELEA_OK，越界为 ENTELEA_E_CORRUPT，分歧为
- * ENTELEA_E_CONFLICT。空参数非法，缺少必要回调为 ENTELEA_E_UNAVAILABLE。
+ * ENTELEA_E_CONFLICT。空参数或零容量为 ENTELEA_E_INVALID，缺必要
+ * 回调为 ENTELEA_E_UNAVAILABLE。其余沿用后端错误。
  */
 entelea_result_t entelea_journal_count(const struct entelea_journal *journal,
 				       size_t *out);

@@ -27,11 +27,13 @@ static struct entelea_task_slot marked_slot(enum entelea_task_slot_state state)
 	};
 }
 
-static bool same_slot(const struct entelea_task_slot *a,
-		      const struct entelea_task_slot *b)
+static bool same_slot(const struct entelea_task_slot *left,
+		      const struct entelea_task_slot *right)
 {
-	return a->state == b->state && a->input[0] == b->input[0] &&
-	       a->input[1] == b->input[1] && a->output[0] == b->output[0];
+	return left->state == right->state &&
+	       left->input[0] == right->input[0] &&
+	       left->input[1] == right->input[1] &&
+	       left->output[0] == right->output[0];
 }
 
 static bool check_lifetime(void)

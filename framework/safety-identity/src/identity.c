@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <entelea/identity.h>
 
-static bool principal_valid(const struct entelea_principal *p)
+static bool principal_valid(const struct entelea_principal *principal)
 {
-	return p->device_id && p->subject_id && p->instance_id &&
-	       p->generation && p->credential_revision &&
-	       p->security_revision && p->revocation_epoch && p->scope_id;
+	return principal->device_id && principal->subject_id &&
+	       principal->instance_id &&
+	       principal->generation && principal->credential_revision &&
+	       principal->security_revision && principal->revocation_epoch &&
+	       principal->scope_id;
 }
 
 entelea_result_t

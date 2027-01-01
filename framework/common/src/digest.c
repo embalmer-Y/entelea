@@ -13,16 +13,17 @@ entelea_digest_validate(const struct entelea_digest_ref *ref)
 	return ENTELEA_OK;
 }
 
-entelea_result_t entelea_digest_equal(const struct entelea_digest_ref *a,
-				      const struct entelea_digest_ref *b,
+entelea_result_t entelea_digest_equal(const struct entelea_digest_ref *left,
+				      const struct entelea_digest_ref *right,
 				      bool *out)
 {
-	if (!out || entelea_digest_validate(a) || entelea_digest_validate(b))
+	if (!out || entelea_digest_validate(left) ||
+	    entelea_digest_validate(right))
 		return ENTELEA_E_INVALID;
 
 	/* 两侧都已通过各自的长度检查。只比较内容，不比较指针或填充。 */
-	*out = a->algorithm_id == b->algorithm_id &&
-	       a->bytes.size == b->bytes.size &&
-	       !memcmp(a->bytes.data, b->bytes.data, a->bytes.size);
+	*out = left->algorithm_id == right->algorithm_id &&
+	       left->bytes.size == right->bytes.size &&
+	       !memcmp(left->bytes.data, right->bytes.data, left->bytes.size);
 	return ENTELEA_OK;
 }

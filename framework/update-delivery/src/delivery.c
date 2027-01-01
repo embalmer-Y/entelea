@@ -33,10 +33,11 @@ static bool package_valid(const struct entelea_delivery_package *package)
 	       digest_valid(&package->payload);
 }
 
-static bool digest_equal(const struct entelea_delivery_digest *a,
-			 const struct entelea_delivery_digest *b)
+static bool digest_equal(const struct entelea_delivery_digest *actual,
+			 const struct entelea_delivery_digest *approved)
 {
-	struct entelea_digest_ref left = reference(a), right = reference(b);
+	struct entelea_digest_ref left = reference(actual);
+	struct entelea_digest_ref right = reference(approved);
 	bool same;
 
 	/* 两份包已分别通过格式检查，此处只判定同一类内容是否相符。 */

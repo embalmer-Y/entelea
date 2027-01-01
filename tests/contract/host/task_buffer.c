@@ -28,17 +28,17 @@ static const struct buffer_case cases[] = {
 	{ true,  SIZE_MAX, true },
 };
 
-static bool check_case(const struct buffer_case *c)
+static bool check_case(const struct buffer_case *test_case)
 {
 	const uint8_t source[] = { 0x03, 0x09 };
 	uint8_t destination[] = { 0xa5, 0x5a };
 	struct entelea_task_input input = {
-		.data = c->has_data ? source : NULL,
-		.size = c->bytes,
+		.data = test_case->has_data ? source : NULL,
+		.size = test_case->bytes,
 	};
 	struct entelea_task_output output = {
-		.data = c->has_data ? destination : NULL,
-		.capacity = c->bytes,
+		.data = test_case->has_data ? destination : NULL,
+		.capacity = test_case->bytes,
 	};
 
 	/* 分别核对指向只读字节和可写字节的指针，不依赖结构体布局。 */
@@ -51,8 +51,8 @@ static bool check_case(const struct buffer_case *c)
 	_Static_assert(_Generic(output.capacity, size_t: 1, default: 0),
 		       "output capacity must be size_t");
 
-	if (entelea_task_input_is_valid(input) != c->expected ||
-	    entelea_task_output_is_valid(output) != c->expected)
+	if (entelea_task_input_is_valid(input) != test_case->expected ||
+	    entelea_task_output_is_valid(output) != test_case->expected)
 		return false;
 
 	/* 表示检查即使成功也不能提前写结果或清空调用方的缓冲区。 */

@@ -30,13 +30,13 @@ static bool decisions(entelea_instant_t now,
 		.expires = boundary,
 		.timebase = mapping,
 	};
-	struct entelea_principal who = { .subject_id = 999 };
+	struct entelea_principal principal = { .subject_id = 999 };
 
 	CHECK(entelea_action_deadline_check(boundary, &mapping, now, current,
 					     current) == deadline);
 	CHECK(entelea_identity_resolve(&channel, &binding, now, current,
-				       &who) == credential);
-	CHECK(who.subject_id == (credential ? 999 : 31));
+				       &principal) == credential);
+	CHECK(principal.subject_id == (credential ? 999 : 31));
 	CHECK(entelea_delivery_check_qualification(&observer_package,
 						    &qualification, now,
 						    current) == credential);
@@ -78,7 +78,7 @@ static bool shared_clock(void)
 /* 同样的最后一个字节发生变化，安装资格和介质完整性各自裁决。 */
 static bool shared_digest(void)
 {
-	struct entelea_delivery_qualification q = {
+	struct entelea_delivery_qualification qualification = {
 		.package = observer_package,
 		.granted = true,
 		.expires = boundary,
@@ -97,11 +97,12 @@ static bool shared_digest(void)
 
 	CHECK(!entelea_journal_append(&journal, 0, &record, 1, &uncertain));
 	CHECK(!uncertain && !memcmp(seal, pkg.archive.bytes, 32));
-	CHECK(!entelea_delivery_check_qualification(&pkg, &q, before,
+	CHECK(!entelea_delivery_check_qualification(&pkg,
+						    &qualification, before,
 						    &mapping));
 	seal[31] ^= 1;
 	memcpy(pkg.archive.bytes, seal, 32);
-	CHECK(entelea_delivery_check_qualification(&pkg, &q, before,
+	CHECK(entelea_delivery_check_qualification(&pkg, &qualification, before,
 						   &mapping) ==
 	      ENTELEA_E_INVALID_SIG);
 	CHECK(entelea_journal_read(&journal, 0, &out) == ENTELEA_E_CORRUPT);
@@ -150,15 +151,18 @@ static void release(struct lease *port)
 
 static bool ownership(void)
 {
-	uint8_t a[] = { 1, 2 }, b[] = { 3, 4 };
-	struct entelea_buffer first = { a, 1 }, second = { b, 2 };
+	uint8_t first_bytes[] = { 1, 2 }, second_bytes[] = { 3, 4 };
+	struct entelea_buffer first = { first_bytes, 1 },
+		second = { second_bytes, 2 };
 	struct lease port = { 0 };
 
 	CHECK(take(&port, &first) == ENTELEA_E_RANGE);
-	CHECK(first.data == a && !port.owned.data && !port.retained.data);
+	CHECK(first.data == first_bytes && !port.owned.data &&
+	      !port.retained.data);
 	first.capacity = 2;
 	CHECK(!take(&port, &first) && !first.data && !first.capacity);
-	CHECK(take(&port, &second) == ENTELEA_E_BUSY && second.data == b);
+	CHECK(take(&port, &second) == ENTELEA_E_BUSY &&
+	      second.data == second_bytes);
 	CHECK(!port.releases && port.retained.data[1] == 2);
 	release(&port);
 	release(&port);

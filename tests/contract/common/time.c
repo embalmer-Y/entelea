@@ -25,8 +25,8 @@ _Static_assert(_Generic(cases[0].value.ticks, uint64_t: 1, default: 0),
 	       "ticks must be uint64_t");
 
 struct clock_pair {
-	entelea_instant_t a;
-	entelea_instant_t b;
+	entelea_instant_t left;
+	entelea_instant_t right;
 	bool expected;
 };
 
@@ -48,24 +48,28 @@ int main(void)
 	size_t i;
 
 	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-		const struct instant_case *c = &cases[i];
+		const struct instant_case *test_case = &cases[i];
 
-		if (entelea_instant_is_zero(c->value) != c->is_zero) {
+		if (entelea_instant_is_zero(test_case->value) !=
+		    test_case->is_zero) {
 			fprintf(stderr, "cases[%zu]: is_zero failed\n", i);
 			return 1;
 		}
-		if (entelea_instant_has_clock_id(c->value) != c->has_clock_id) {
+		if (entelea_instant_has_clock_id(test_case->value) !=
+		    test_case->has_clock_id) {
 			fprintf(stderr, "cases[%zu]: has_clock_id failed\n", i);
 			return 1;
 		}
 	}
 
 	for (i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++) {
-		const struct clock_pair *p = &pairs[i];
+		const struct clock_pair *pair = &pairs[i];
 
 		/* 交换两个参数不应影响判断。 */
-		if (entelea_instant_same_clock_id(p->a, p->b) != p->expected ||
-		    entelea_instant_same_clock_id(p->b, p->a) != p->expected) {
+		if (entelea_instant_same_clock_id(pair->left, pair->right) !=
+		    pair->expected ||
+		    entelea_instant_same_clock_id(pair->right, pair->left) !=
+		    pair->expected) {
 			fprintf(stderr, "pairs[%zu]: same_clock_id\n", i);
 			return 1;
 		}

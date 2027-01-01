@@ -22,25 +22,25 @@ enum {
  */
 static bool scalar(struct entelea_bytes label)
 {
-	const uint8_t *p = label.data;
-	size_t n = label.size, i;
+	const uint8_t *data = label.data;
+	size_t length = label.size, i;
 
-	if (!n || n > 4)
+	if (!length || length > 4)
 		return false;
-	for (i = 1; i < n; i++)
-		if ((p[i] & 0xc0) != 0x80)
+	for (i = 1; i < length; i++)
+		if ((data[i] & 0xc0) != 0x80)
 			return false;
-	if (n == 1)
-		return p[0] < 0x80;
-	if (n == 2)
-		return p[0] >= 0xc2 && p[0] <= 0xdf;
-	if (n == 3)
-		return p[0] >= 0xe0 && p[0] <= 0xef &&
-		       (p[0] != 0xe0 || p[1] >= 0xa0) &&
-		       (p[0] != 0xed || p[1] < 0xa0);
-	return p[0] >= 0xf0 && p[0] <= 0xf4 &&
-	       (p[0] != 0xf0 || p[1] >= 0x90) &&
-	       (p[0] != 0xf4 || p[1] < 0x90);
+	if (length == 1)
+		return data[0] < 0x80;
+	if (length == 2)
+		return data[0] >= 0xc2 && data[0] <= 0xdf;
+	if (length == 3)
+		return data[0] >= 0xe0 && data[0] <= 0xef &&
+		       (data[0] != 0xe0 || data[1] >= 0xa0) &&
+		       (data[0] != 0xed || data[1] < 0xa0);
+	return data[0] >= 0xf0 && data[0] <= 0xf4 &&
+	       (data[0] != 0xf0 || data[1] >= 0x90) &&
+	       (data[0] != 0xf4 || data[1] < 0x90);
 }
 
 /* 每个字段在自己的子视图内读取，短字段不能向下一项借字节。 */

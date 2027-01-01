@@ -18,6 +18,17 @@
 
 首次引入本地环境、依赖工作区或产物目录的批次，应同时补齐对应的 Git 忽略规则。除经批准入库的 `third_party/` 外，不提交下载的依赖源码。安装产物、缓存、凭据、签名私钥、个人 IDE 配置和本机绝对路径一律不入库。构建不得隐式读取个人配置。
 
+### 1.1 模块头文件
+
+跨模块使用的接口及调用方需要的值类型放在 `framework/<模块>/include/entelea/`。
+调用方只将相应的 `include/` 加入搜索路径，用 `<entelea/...>` 引用。
+公开头应可独立包含，不能依赖其他文件先包含某个声明或把私有目录加入搜索路径。
+
+只服务于实现的协作函数、存储布局和可信装配细节留在本模块 `src/`，
+用双引号包含。其他模块的生产代码不能通过相对路径或额外搜索路径访问它们。
+测试需要检查内部不变量或构造规范输入时，可以只为相应测试程序提供 `-iquote`。
+文件可见性用于约束编译依赖，运行时的身份、权限和隔离仍由各自机制保证。
+
 ## 2. SDK 与工具链
 
 SDK、交叉编译器、sysroot 和完整的厂商工具链安装在仓库外。开发者或构建环境显式提供 SDK 位置，仓库内只记录所需版本、来源、目标架构及选择方式。统一用 `ENTELEA_SDK_ROOT` 表示外置 SDK 根目录；项目管理的多版本安装按 `<sdk>/<version>/<host>/` 分隔。系统或厂商管理的安装可由版本化构建预设映射到显式传入的路径，不需要复制到项目目录。
@@ -67,7 +78,7 @@ SDK、交叉编译器、sysroot 和完整的厂商工具链安装在仓库外。
 [任务槽](../framework/host/src/task_slot.c)、[生命周期](../framework/host/src/host_lifecycle.c)
 和[任务管理](../framework/host/src/host_task.c)各自单独编译。私有头文件与实现放在
 同一目录，仅宿主单元和集成测试通过 `-iquote framework/host/src` 引入该目录。
-诊断和任务管理共用私有的[任务标识](../framework/host/src/task_id.h)。
+诊断、任务管理和运行时接口共用[任务标识](../framework/host/include/entelea/task_id.h)。
 生命周期和任务管理使用宿主的公开输入输出类型。任务管理另用 Broker 的公开
 期限接口。关闭时要请求停止原任务，因此两组集成测试链接同一套宿主实现。
 执行端替身只编入集成测试程序。运行脚本后，可在构建目录分别运行
@@ -112,6 +123,13 @@ Common 时间与摘要、[身份](../framework/safety-identity/src/identity.c)�
 该入口也运行[多使用方对照](../tests/integration/common/consumers.c)和
 [账本升级测试](integration/broker-lifecycle.md#journal)。固定的
 [旧账本样本](../tests/support/ledger_history.h)只含测试数据。
+同一脚本还运行[多槽宿主集成测试](integration/host-runtime.md#verification)，
+生成 `test-host-local.exe`、`test-host-actions.exe` 和 `test-host-parallel.exe`。
+[宿主调用接口](../framework/host/include/entelea/host_runtime.h)只声明运行时和配置指针所需的类型。
+宿主装配和集成测试通过[私有存储定义](../framework/host/src/runtime_storage.h)创建实例。
+宿主生产代码只使用 Broker 公开接口。测试夹具需要生成与审批一致的规范提案字节，
+因此单独通过 `-iquote framework/action-broker/src` 访问内部编码器。
+Windows 线程和事件仅用于测试。
 [故障介质](../tests/support/admission_store.c)只供测试。生产模块通过回调使用摘要服务。
 [UCRT64 测试适配器](../tests/support/sha256_ucrt64.c)用 `-lbcrypt` 连接本机
 Microsoft Windows 自带的 CNG，实测 `System32/bcrypt.dll` 文件版本 `10.0.26100.9949`。

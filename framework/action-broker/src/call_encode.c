@@ -91,22 +91,22 @@ void entelea_call_encode_request(struct entelea_call_bytes *out,
 }
 
 static void put_target(struct entelea_call_bytes *out,
-		       const struct entelea_call_target *t)
+		       const struct entelea_call_target *target)
 {
 	put(out, 0x89);
-	put_uint(out, t->device);
-	put_uint(out, t->app);
-	put_uint(out, t->manager);
-	put_uint(out, t->slot);
-	put_uint(out, t->generation);
-	put_uint(out, t->operation);
-	put_uint(out, t->version);
-	put_uint(out, t->input);
-	put_uint(out, t->output);
+	put_uint(out, target->device);
+	put_uint(out, target->app);
+	put_uint(out, target->manager);
+	put_uint(out, target->slot);
+	put_uint(out, target->generation);
+	put_uint(out, target->operation);
+	put_uint(out, target->version);
+	put_uint(out, target->input);
+	put_uint(out, target->output);
 }
 
 /* 重建确定性字节，不比较结构体填充，也不保存传入对象的地址。 */
-void entelea_call_encode(const struct entelea_action_envelope *e,
+void entelea_call_encode(const struct entelea_action_envelope *envelope,
 			 struct entelea_call_bytes *out)
 {
 	size_t i;
@@ -116,32 +116,33 @@ void entelea_call_encode(const struct entelea_action_envelope *e,
 	put(out, 1);
 	put(out, 1);
 	put(out, 2);
-	put_request(out, &e->request);
+	put_request(out, &envelope->request);
 	put(out, 3);
 	put(out, 0x82);
-	put_uint(out, e->parent_goal);
-	put_uint(out, e->origin);
+	put_uint(out, envelope->parent_goal);
+	put_uint(out, envelope->origin);
 	put(out, 4);
 	put(out, 0x82);
-	put_uint(out, e->profile);
-	put_uint(out, e->profile_epoch);
+	put_uint(out, envelope->profile);
+	put_uint(out, envelope->profile_epoch);
 	put(out, 5);
 	put(out, 0x83);
-	put_uint(out, e->requester);
-	put_uint(out, e->key_id);
-	put_bytes(out, e->auth_digest, 32);
+	put_uint(out, envelope->requester);
+	put_uint(out, envelope->key_id);
+	put_bytes(out, envelope->auth_digest, 32);
 	put(out, 6);
-	put_target(out, &e->target);
+	put_target(out, &envelope->target);
 	put(out, 7);
-	put_bytes(out, e->scope_digest, 32);
+	put_bytes(out, envelope->scope_digest, 32);
 	put(out, 8);
-	put_bytes(out, e->arguments, 16);
+	put_bytes(out, envelope->arguments, 16);
 	put(out, 9);
-	put_bytes(out, e->arguments_digest, 32);
+	put_bytes(out, envelope->arguments_digest, 32);
 	put(out, 10);
 	put(out, 0x82);
 	for (i = 0; i < ENTELEA_CALL_RESOURCES; i++) {
-		const struct entelea_resource_request *item = &e->resources[i];
+		const struct entelea_resource_request *item =
+			&envelope->resources[i];
 
 		put(out, 0x84);
 		put_uint(out, item->resource);
@@ -151,21 +152,21 @@ void entelea_call_encode(const struct entelea_action_envelope *e,
 	}
 	put(out, 11);
 	put(out, 0x82);
-	put_uint(out, e->budget.cpu_us);
-	put_uint(out, e->budget.memory_bytes);
+	put_uint(out, envelope->budget.cpu_us);
+	put_uint(out, envelope->budget.memory_bytes);
 	put(out, 12);
 	put(out, 0x82);
-	put_uint(out, e->risk);
-	put_uint(out, e->effect);
+	put_uint(out, envelope->risk);
+	put_uint(out, envelope->effect);
 	put(out, 13);
-	put_uint(out, e->idempotency_key);
+	put_uint(out, envelope->idempotency_key);
 	put(out, 14);
 	put(out, 0x83);
-	put_uint(out, e->approval);
-	put_uint(out, e->permit);
-	put_uint(out, e->work_permit);
+	put_uint(out, envelope->approval);
+	put_uint(out, envelope->permit);
+	put_uint(out, envelope->work_permit);
 	put(out, 15);
-	put_uint(out, e->observation);
+	put_uint(out, envelope->observation);
 	put(out, 16);
-	put_uint(out, e->cancel_policy);
+	put_uint(out, envelope->cancel_policy);
 }
