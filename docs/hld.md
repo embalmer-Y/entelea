@@ -558,7 +558,8 @@ Broker 准入不要求人逐次确认。已有授权覆盖的操作可以按策�
 | [Action Broker 从提案到清理](integration/broker-lifecycle.md) | 第 41 批已获所有者批准。[UCRT64 离线验证](integration/broker-lifecycle.md#acceptance)覆盖三类入口、持续授权、取消、独立证据、回执结算、额度和恢复。使用测试执行端，未完成 M3 跨模块联调与产品验收 |
 | [Common 公共表示和跨模块验证](lld/common.md#common-checks) | 第 42 批已获所有者批准。UCRT64 已验证计数边界、有界字节、摘要、定宽结果码及跨模块时基，C 与 Python 双向样例通过。[生命周期账本](integration/broker-lifecycle.md#journal)保留旧记录读取，新事件写格式 3。未验证真实介质升级、硬件或产品行为 |
 | [宿主多槽调度与动作执行](integration/host-runtime.md) | 第 43 批实现、[接口修订](coding-style.md#interfaces)和 [Broker 内部拆分](integration/broker-lifecycle.md#broker-round)已获所有者批准。宿主已分离调用接口与装配存储。[UCRT64 离线验证](integration/host-runtime.md#verification)覆盖通用槽、执行并发、独立推进、受控交接、关停与重建。未验收真实调度时限、掉电或 M3 受管实例 |
-| [App Manager 与 M3 受管调用](integration/managed-app.md) | 第 44 批合同已确认，实现待所有者集中评审。UCRT64 使用测试包、受管测试实例和内存账本，验证请求 41、单次取消、依赖与互调、后台输入、工具限制、受保护实例和三个写入边界。未验收真实隔离、设备、外发或断电持久性 |
+| [App Manager 与 M3 受管调用](integration/managed-app.md) | 第 44 批已获所有者批准。UCRT64 使用测试包、受管测试实例和内存账本，验证请求 41、单次取消、依赖与互调、后台输入、工具限制、受保护实例和三个写入边界。未验收真实隔离、设备、外发或断电持久性 |
+| [安全与身份、独立保护及输出前复核](integration/safety-identity.md) | 第 45 批整模块合同已确认，实现待所有者集中评审。UCRT64 已验证认证跨期、签署与撤权、停机中断恢复、双线程急停、实验和工作许可、交接时基变更及 P41/I42 回读对照。未验收生产信任链、实际设备、硬实时、持久介质或完整 M4 |
 | [命名与版本边界](#modular-upgrade) | 请求类型、Common 注释与测试诊断的修订已通过评审。已核对版本与请求片段的格式版本，只读操作的接口版本另行核对。[本机只读调用](lld/action-broker.md#read-only-envelope)也分别核对两种版本。回执状态和迁移规则不变 |
 | [总架构图](#architecture)与[执行入口](#action-classes)、[持续授权](lld/action-broker.md#bounded-operation)、[网络通道](lld/communication.md#network-channel)与[物理作业](lld/physical-io.md#work-permit) | 设计修订待所有者评审。[入口映射](lld/action-broker.md#target-kind)已在宿主验证。实际目标绑定、持续执行、网络与设备行为未验收 |
 | 认知、感知、生产 App 与实际 I/O | 未实现。优先验证本地闭环、能力迁移与学习对照，不将模型选型或真机性能视为已确认 |

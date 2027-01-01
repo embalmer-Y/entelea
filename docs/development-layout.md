@@ -134,13 +134,21 @@ Windows 线程和事件仅用于测试。
 同一入口编译 [App Manager](lld/app-manager.md) 的七份新增实现，链接到
 [受管实例测试](integration/managed-app.md#acceptance)。生成
 `test-app-managed.exe`、`test-app-catalog.exe` 和 `test-app-cooperation.exe`。
-只为这些测试增加 App Manager 的私有装配和宿主测试夹具搜索路径。
+[输出网关联调](integration/safety-identity.md)沿用这些装配和宿主测试夹具，
+另生成 `test-managed-output.exe`，对照受控提交和提交前撤权。
 生产模块通过公开头连接，运行时端口由可信装配提供。
 [故障介质](../tests/support/admission_store.c)只供测试。生产模块通过回调使用摘要服务。
 [UCRT64 测试适配器](../tests/support/sha256_ucrt64.c)用 `-lbcrypt` 连接本机
 Microsoft Windows 自带的 CNG，实测 `System32/bcrypt.dll` 文件版本 `10.0.26100.9949`。
 该系统组件随 Windows 许可使用，项目不分发其二进制文件。头文件和导入库来自下表的
 MinGW-w64。无需下载额外依赖。
+
+[`bash build-support/test-safety-identity-ucrt64.sh`](../build-support/test-safety-identity-ucrt64.sh)
+独立构建[安全与身份测试](../tests/unit/safety-identity/)，在
+`build/windows-x86_64/ucrt64/safety-identity/` 生成 `security.exe`、
+`protection.exe` 和 `gateway.exe`。测试装配通过 `-iquote framework/safety-identity/src`
+取得私有存储定义。签名测试复用上述本机 CNG，临时密钥仅供本次进程内使用。
+独立保护测试不链接宿主、Broker 调度或 App Manager。
 
 本次使用本机已有的工具。CPython 按本机安装信息记录，其余按 MSYS2 包元数据记录。
 GCC、Binutils、MinGW-w64 的包名前缀均为 `mingw-w64-ucrt-x86_64-`。

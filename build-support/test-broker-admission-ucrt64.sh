@@ -142,3 +142,20 @@ for suite in managed catalog cooperation; do
 		-lbcrypt -o "$test_exe"
 	"$test_exe"
 done
+
+# 安全网关联调与原受管 App 回归使用同一套宿主和 Broker 生产对象。
+guard_objects=()
+for name in guard binding security signature protection gateway; do
+	compile_module "framework/safety-identity/src/$name.c" "$identity" "$action"
+	guard_objects+=("$out/$name.o")
+done
+"$cc" "${flags[@]}" "${test_flags[@]}" "${host[@]}" \
+	-iquote framework/action-broker/src -iquote framework/app-manager/src \
+	-iquote framework/safety-identity/src -iquote tests/integration/host \
+	-iquote tests/integration/app-manager tests/integration/safety-identity/{managed,connection}.c \
+	"${host_objects[@]}" "${app_objects[@]}" "${calls[@]}" "${journal[@]}" \
+	"${objects[@]}" "${guard_objects[@]}" \
+	"$out"/{identity,delivery,app_discovery,time,action_request}.o \
+	"$out"/{action_receipt,admission_record,broker,sha256_ucrt64}.o \
+	-lbcrypt -o "$out/test-managed-output.exe"
+"$out/test-managed-output.exe"

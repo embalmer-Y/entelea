@@ -1166,7 +1166,7 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 | 项目 | 状态 |
 | --- | --- |
 | [宿主与 Broker 对接](../integration/host-runtime.md#verification) | 第 43 批实现及内部修订已获所有者批准。宿主经公开头使用 Broker。已拆分受理、复核、[单轮推进](../integration/broker-lifecycle.md#broker-round)与分段恢复，公开合同和持久格式不变。UCRT64 已验证排队预留、满载控制、按引用核对进度、退出及恢复。旧装配保持原有排队规则 |
-| [受管调用容量预留](../integration/managed-app.md#reservation) | 第 44 批待集中评审。新受管装配在受理前预留，明确未提交才撤回，存疑保留至恢复。UCRT64 已覆盖旧装配、回滚和换代 |
+| [受管调用容量预留](../integration/managed-app.md#reservation) | 第 44 批已获所有者批准。新受管装配在受理前预留，明确未提交才撤回，存疑保留至恢复。UCRT64 已覆盖旧装配、回滚和换代 |
 | LLD 术语与领域合同 | T1 已获所有者批准，Common/Broker 边界已确认 |
 | 模型提案与实际提交关联 | 设计已获所有者批准。离线核对命令摘要、预测引用和提交证据，模型端未接入 |
 | Goal 来源、Experiment profile 与 permit envelope 准入 | 设计已获所有者批准。离线核对来源、配置代次、范围、工作单和逐维预算，未实现通用许可签发 |
@@ -1206,4 +1206,5 @@ Broker 分别记录回执终态和资源占用。撤权、超时或动作终结�
 | [受理与恢复](../integration/broker-admission.md) | 第 40 批已获所有者批准。[UCRT64 集成测试](../../tests/integration/broker-admission/admission.c)已核对准入、授权查询、双线程争用、去重、故障隔离与恢复。仅到 `ACCEPTED` |
 | [从提案到清理](../integration/broker-lifecycle.md) | 第 41 批已获所有者批准。[UCRT64 场景](../integration/broker-lifecycle.md#acceptance)覆盖格式 2、三类入口、授权、一次交接、持续操作、回执结算、故障和恢复 |
 | [账本结果编码与排队号](../integration/broker-lifecycle.md#journal) | 第 42 批已获所有者批准。UCRT64 已验证格式 1、2 读取，格式 3 追加，跨版证明去重、混版拒绝和排队号耗尽。调用消息格式与回执迁移不变 |
+| [受控输出联调](../integration/safety-identity.md) | 第 45 批待集中评审。原有受理和回执合同不变。UCRT64 已对照 I42 提交后等待回读和提交前撤权，测试端分别核对尝试与实际写入 |
 | 产品接入与验收 | 未验证真实介质断电、执行端隔离、物理效果、跨设备认证或独立保护抢占 |
