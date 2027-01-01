@@ -475,6 +475,9 @@ entelea_broker_recover(struct entelea_broker *broker,
 {
 	entelea_result_t result;
 
+	if (storage && storage->runtime &&
+	    !!storage->runtime->reserve != !!storage->runtime->finish_reservation)
+		return ENTELEA_E_UNAVAILABLE;
 	if (storage && storage->host &&
 	    (!storage->host->closing || !storage->host->paused ||
 	     !storage->host->classify ||

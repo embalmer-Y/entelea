@@ -204,7 +204,7 @@ AI Core 可以直接把获准的经历摘要交给记忆服务。服务按本节
 
 | 范围 | 状态 |
 | --- | --- |
-| [第 43 批接口修订](../coding-style.md#interfaces) | 账本声明与定义统一使用 journal，补充双副本分歧时的处理说明。行为不变，待集中评审 |
+| [第 43 批接口修订](../coding-style.md#interfaces) | 账本声明与定义统一使用 journal，补充双副本分歧时的处理说明。行为不变，已获所有者批准 |
 | [受理账本](../integration/broker-admission.md#recovery) | 第 40 批已获所有者批准。[UCRT64 单元测试](../../tests/unit/storage-memory/journal.c)及集成测试已验证部分写入、写满、读回和提交点异常。介质为离线内存双副本 |
 | [动作生命周期账本](../integration/broker-lifecycle.md#journal) | 第 41 批已获所有者批准。Broker 在原双副本接口上验证分段发布、提交不明与恢复，未改变底层接口 |
 | [日志封印](common.md#digest-ref) | 第 42 批已获所有者批准。UCRT64 已验证固定长度摘要与交付端使用同一字节时的结果。双副本校验和提交规则不变，记录版本由 Broker 解释 |

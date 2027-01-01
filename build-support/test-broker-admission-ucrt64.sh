@@ -122,3 +122,23 @@ for suite in local actions parallel; do
 		-lbcrypt -o "$test_exe"
 	"$test_exe"
 done
+
+# 受管 App 复用实际宿主、Broker 与账本，仅后端证据使用测试替身。
+app_objects=()
+for name in app_manager app_catalog app_dependencies app_delegation \
+	app_admission app_execution app_events; do
+	compile_module "framework/app-manager/src/$name.c" "${broker[@]}"
+	app_objects+=("$out/$name.o")
+done
+for suite in managed catalog cooperation; do
+	test_exe="$out/test-app-$suite.exe"
+	"$cc" "${flags[@]}" "${test_flags[@]}" "${host[@]}" \
+		-iquote framework/action-broker/src -iquote framework/app-manager/src \
+		-iquote tests/integration/host "tests/integration/app-manager/$suite.c" \
+		"${host_objects[@]}" "${app_objects[@]}" "${calls[@]}" \
+		"${journal[@]}" "${objects[@]}" \
+		"$out"/{identity,delivery,app_discovery,time,action_request}.o \
+		"$out"/{action_receipt,admission_record,broker,sha256_ucrt64}.o \
+		-lbcrypt -o "$test_exe"
+	"$test_exe"
+done

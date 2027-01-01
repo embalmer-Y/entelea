@@ -130,6 +130,12 @@ Common 时间与摘要、[身份](../framework/safety-identity/src/identity.c)�
 宿主生产代码只使用 Broker 公开接口。测试夹具需要生成与审批一致的规范提案字节，
 因此单独通过 `-iquote framework/action-broker/src` 访问内部编码器。
 Windows 线程和事件仅用于测试。
+
+同一入口编译 [App Manager](lld/app-manager.md) 的七份新增实现，链接到
+[受管实例测试](integration/managed-app.md#acceptance)。生成
+`test-app-managed.exe`、`test-app-catalog.exe` 和 `test-app-cooperation.exe`。
+只为这些测试增加 App Manager 的私有装配和宿主测试夹具搜索路径。
+生产模块通过公开头连接，运行时端口由可信装配提供。
 [故障介质](../tests/support/admission_store.c)只供测试。生产模块通过回调使用摘要服务。
 [UCRT64 测试适配器](../tests/support/sha256_ucrt64.c)用 `-lbcrypt` 连接本机
 Microsoft Windows 自带的 CNG，实测 `System32/bcrypt.dll` 文件版本 `10.0.26100.9949`。

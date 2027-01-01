@@ -197,6 +197,25 @@ static entelea_result_t invoke(void *context, uint32_t operation,
 	return ENTELEA_OK;
 }
 
+/* 受理预留使用原装配上下文，不能提前创建只在交接后使用的 work。 */
+static entelea_result_t reserve_call(void *context,
+				     const struct entelea_broker_job *job)
+{
+	struct entelea_host_runtime *runtime = context;
+	const struct entelea_broker_runtime *ports = &runtime->backend;
+
+	return ports->reserve(ports->context, job);
+}
+
+static void finish_call(void *context, const struct entelea_broker_ref *ref,
+			enum entelea_reservation_outcome outcome)
+{
+	struct entelea_host_runtime *runtime = context;
+	const struct entelea_broker_runtime *ports = &runtime->backend;
+
+	ports->finish_reservation(ports->context, ref, outcome);
+}
+
 void host_install(struct entelea_host_runtime *runtime)
 {
 	runtime->binding = (struct entelea_broker_host){
@@ -210,6 +229,10 @@ void host_install(struct entelea_host_runtime *runtime)
 	runtime->ports.resolve = resolve;
 	runtime->ports.verify = verify;
 	runtime->ports.invoke = invoke;
+	if (runtime->backend.reserve) {
+		runtime->ports.reserve = reserve_call;
+		runtime->ports.finish_reservation = finish_call;
+	}
 	runtime->storage = runtime->config.storage;
 	runtime->storage.runtime = &runtime->ports;
 	runtime->storage.host = &runtime->binding;

@@ -57,7 +57,8 @@ static entelea_result_t validate(const struct entelea_host_runtime *runtime,
 	if (!config->attach || !config->detach || !config->handoff ||
 	    !config->poll || !config->stop || !config->sync || !ports ||
 	    !storage->journal || !ports->registered || !ports->resolve ||
-	    !ports->invoke || !ports->verify)
+	    !ports->invoke || !ports->verify ||
+	    !!ports->reserve != !!ports->finish_reservation)
 		return ENTELEA_E_UNAVAILABLE;
 	if (!ports->writer || storage->slots > ENTELEA_BROKER_CAPACITY)
 		return ENTELEA_E_RANGE;

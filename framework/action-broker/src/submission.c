@@ -130,6 +130,39 @@ authorize_new(struct entelea_broker *broker,
 }
 
 /*
+ * 容量预留属于本机受理事务，不能提前调用执行端的 PREPARE。
+ * 仅取消一次调用的控制项复用原执行记录，即使普通槽满也能继续。
+ */
+static entelea_result_t
+reserve_and_accept(struct entelea_broker *broker,
+		   struct entelea_admission_entry *entry,
+		   const struct broker_bytes *bytes)
+{
+	const struct entelea_broker_runtime *ports = broker->storage->runtime;
+	const struct entelea_broker_job job = {
+		.ref = entry->view.ref, .proposal = &entry->proposal,
+		.owner = &entry->owner, .revision = entry->revision,
+		.command = entry->command,
+	};
+	enum entelea_reservation_outcome outcome;
+	entelea_result_t rc;
+
+	if (!ports->reserve || entry->proposal.cancel_id)
+		return broker_accept(broker, entry, bytes);
+	rc = broker_status(ports->reserve(ports->context, &job));
+	if (rc)
+		return rc;
+
+	rc = broker_accept(broker, entry, bytes);
+	outcome = ENTELEA_RESERVATION_COMMITTED;
+	if (rc)
+		outcome = broker->blocked ? ENTELEA_RESERVATION_UNCERTAIN :
+			  ENTELEA_RESERVATION_ABORTED;
+	ports->finish_reservation(ports->context, &job.ref, outcome);
+	return rc;
+}
+
+/*
  * 写入者重启换代后，迟到的执行与清理证明仍须携带这里保存的原始引用。
  * 提交应答丢失时由 broker_accept 保留暂占，调用者不能取得成功副本。
  */
@@ -153,7 +186,7 @@ commit_admission(struct entelea_broker *broker,
 	rc = entelea_action_receipt_init(request_id, storage->source_id,
 					 &entry->receipt);
 	if (!rc)
-		rc = broker_accept(broker, entry, bytes);
+		rc = reserve_and_accept(broker, entry, bytes);
 	if (rc)
 		return rc;
 	out->receipt = entry->receipt;

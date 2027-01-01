@@ -283,6 +283,7 @@ enum entelea_broker_operation {
  * @command: 已核准的实际命令摘要。
  * @sequence: 已确认的最后一项证据序号。
  * @item: 仅逐项提交时提供本次已经核对的输入。
+ * @owner: 受理时由真实通道解析出的主体。预留和交接都要使用这份绑定。
  */
 struct entelea_broker_job {
 	struct entelea_broker_ref ref;
@@ -291,9 +292,17 @@ struct entelea_broker_job {
 	const uint8_t *command;
 	uint64_t sequence;
 	const struct entelea_broker_evidence *item;
+	const struct entelea_principal *owner;
 };
 
 struct entelea_broker_context;
+
+/* 只描述受理事务能证明的事实。存疑时不得把原容量发给另一请求。 */
+enum entelea_reservation_outcome {
+	ENTELEA_RESERVATION_ABORTED,
+	ENTELEA_RESERVATION_COMMITTED,
+	ENTELEA_RESERVATION_UNCERTAIN,
+};
 
 /**
  * struct entelea_broker_runtime - 可信宿主装配，绑定期间保持有效
@@ -309,6 +318,12 @@ struct entelea_broker_context;
  *          实际提交者必须在同一授权版本下复核时限并串行提交。
  * @verify: 独立验证事件的真实来源、完整性和类型对应的证明资格。
  *          远端证据须核对执行设备而非转发方。不能只核对消息字段。
+ * @reserve: 可选配对端口。仅新普通请求判权后、受理写入前调用。
+ *           job 只在回调中有效。成功预留本地容量，失败自行撤回并返回
+ *           负结果码。不可把请求交给后端。旧装配两个端口均为空。
+ * @finish_reservation: 成功预留后同步通知一次受理写入结果。仅更新本地
+ *                      记录，不可失败、阻塞或重入。引用只借用到返回。
+ *                      中断漏通知或结果存疑时，按原引用核对可信账本。
  */
 struct entelea_broker_runtime {
 	void *context;
@@ -326,6 +341,11 @@ struct entelea_broker_runtime {
 				   struct entelea_broker_evidence *out);
 	entelea_result_t (*verify)(
 		void *context, const struct entelea_broker_evidence *evidence);
+	entelea_result_t (*reserve)(void *context,
+				     const struct entelea_broker_job *job);
+	void (*finish_reservation)(void *context,
+				   const struct entelea_broker_ref *ref,
+				   enum entelea_reservation_outcome outcome);
 };
 
 /**

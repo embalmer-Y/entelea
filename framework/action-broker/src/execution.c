@@ -16,6 +16,7 @@ static entelea_result_t invoke(struct entelea_broker *broker,
 		.command = entry->command,
 		.sequence = entry->view.sequence,
 		.item = item,
+		.owner = &entry->owner,
 	};
 	entelea_result_t rc = broker_writer(broker);
 

@@ -69,4 +69,4 @@
 | --- | --- |
 | C 代码风格与评审规则 | 已记录 |
 | [名称与版本](#versioning) | 请求类型、注释、诊断及测试输出修订已通过评审 |
-| [接口检查](../build-support/check-interfaces.py) | 第 43 批修订待集中评审。UCRT64 三个入口启用 `-Wshadow`，自动格式化未接入 |
+| [接口检查](../build-support/check-interfaces.py) | 第 43 批修订已获所有者批准。UCRT64 三个入口启用 `-Wshadow`，自动格式化未接入 |
